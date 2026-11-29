@@ -15,7 +15,7 @@
 
 ## 隐私检查（范围：要推送的全部历史，即新历史）
 
-- [ ] P1 推送前检查对整段新历史跑通
+- [x] P1 推送前检查对整段新历史跑通（测试里一个示例路径改成检查放行的写法）；另把新历史的全部文件按全部字节、加上真名、账号、机器名、群名和任务编号再扫描一遍，没有命中
 - [x] P2 真名、邮箱、QQ 号、手机号：当前文件里没有
 - [x] P3 用户名和主目录路径、机器名：当前文件里没有（只出现在旧历史，已随旧历史去掉）
 - [x] P4 证书名、个人团队编号：只有公司的名字和团队编号
@@ -36,13 +36,52 @@
 
 ## 公证和安装包
 
-- [ ] N1 按发布脚本跑一遍签名、公证、装订、打包，不上传
-- [ ] N2 压缩包和磁盘映像通过公证，系统检查通过
-- [ ] N3 安装包里的程序过一遍隐私检查
-- [ ] N4 写清发布页里放哪些文件
+- [x] N1 按发布脚本跑了一遍（不带上传参数，约一分半）：开发者身份签名、隐私检查、公证、装订、打包，生成 `dist/UCU.zip` 和 `dist/UCU.dmg`
+- [x] N2 两次提交公证都是“通过”。压缩包和磁盘映像里的程序，系统检查都是“已公证的开发者身份”，签名者是公司，带加固运行时和时间戳，公证凭证已附上；苹果的分发检查对程序全部通过。磁盘映像本身没有签名（本机没有开发者身份的私钥），苹果的分发检查把它标为不合格，见下面“待用户定”
+- [x] N3 压缩包和磁盘映像里的程序按全部字节过了隐私检查，通过
+- [x] N4 发布页放两个文件：`UCU.dmg`（给人手动下载，里面是程序和“应用程序”文件夹的快捷方式）、`UCU.zip`（只有程序，给 OrZen 和脚本安装用，地址固定）；GitHub 另外自动附上源码的两个压缩包
+
+正式发布时在最后一个提交上打标签、推送标签，再运行 `scripts/release.sh --publish`：它会重新构建、公证，并核对标签指向当前提交。
 
 ## 要给用户看、暂不发出的东西
 
-- [ ] G1 版本标签
-- [ ] G2 发布说明
-- [ ] G3 仓库简介和主题标签
+- [x] G1 版本标签 `v0.1.0`，打在推送时的最后一个提交上；现在没有创建
+- [x] G2 发布说明（英文），标题 `UCU 0.1.0`，正文见下
+- [x] G3 仓库简介和主题标签，见下；仓库现在没有简介
+
+仓库简介：
+
+> Background computer use for macOS, shared by every agent you use. An MCP server for Claude Code, Codex, Cursor, Pi and any MCP client.
+
+主题标签：`macos` `computer-use` `mcp` `mcp-server` `ai-agents` `claude-code` `codex` `accessibility` `automation` `chrome-extension`
+
+发布说明：
+
+```markdown
+The first public release of UCU: background computer use for macOS, shared by every agent you use.
+
+UCU runs as an MCP server, so Claude Code, Codex, Cursor, Pi, Antigravity and any other MCP client can read windows, click, type and scroll in Mac apps in the background, without taking over your mouse or keyboard.
+
+## Highlights
+
+- **Background operation.** Apps are not brought forward; your pointer, keyboard focus, input method and clipboard are left alone. Windows behind a full-screen app or on another desktop work too.
+- **One set of approvals for every agent.** Each app and website needs your approval once; the UCU window lists what is always allowed or denied. Esc three times pauses every agent.
+- **An agent cursor** shows where each session is working.
+- **System prompts forwarded.** Password, Touch ID and privacy prompts can be sent to a connected app and answered from anywhere.
+- **The real mouse when needed.** `hover`, and `foreground: true` for apps that ignore background input.
+- **Chrome extension** for working in your own signed-in Chrome, on approved sites only.
+
+## Install
+
+Download **UCU.dmg**, drag UCU into Applications and open it. Requires macOS 14 or later on Apple silicon. Signed with a Developer ID and notarized by Apple.
+
+- `UCU.dmg`: for installing by hand.
+- `UCU.zip`: the same app, for scripts and other apps that install UCU.
+
+See the [README](https://github.com/aha-duoduoduo/UCU#quick-start) for permissions and connecting agents.
+```
+
+## 待用户定
+
+- 磁盘映像没有签名：要签它需要一张私钥在本机的“开发者身份应用”证书，只能由团队的账户持有人在 Xcode 里创建。不签的话，里面的程序照样是公证过的；下载后双击打开映像时系统怎样提示，要在真机上走一次下载安装才能确定。
+- 推送：主线推到 GitHub 的 `main`（`git push -u origin master:main`），推送前钩子会再检查一遍；推送后把仓库改成公开，填简介和主题标签，再按上面的步骤发布。
