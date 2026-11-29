@@ -45,15 +45,21 @@ It was written for two reasons: to give every agent the same computer-use experi
 
 Agents working on a Mac regularly run into system prompts that only you can answer: an administrator password dialog, a Touch ID prompt, a password sheet in System Settings, or a privacy prompt asking whether an app may access your files. When you are away from the Mac, the agent is stuck there, and you often find out only much later.
 
-When you connect an app to receive them, UCU forwards these prompts to it, including ones left on another desktop, each with a screenshot and, where macOS reports it, the program that asked. You decide how to answer, wherever you are, and UCU carries out your answer on the Mac: it presses the button you chose, or enters the password you typed into that prompt, and reports whether macOS accepted it. If the same program keeps asking, you can choose **Always Allow** for that prompt; only then does UCU store the password in your own keychain and enter it for that prompt, telling the connected app each time. These rules are listed in the UCU window, where you can remove them at any time.
+UCU can forward these prompts to an app you connect, so you can answer them from elsewhere:
+
+1. When a prompt appears, even on another desktop, UCU sends its screenshot and the program that asked to the connected app.
+2. In that app, you choose a button or type the password.
+3. UCU presses the button or enters the password on the Mac, and tells you whether macOS accepted it.
+
+If the same program keeps asking for a password, you can choose **Always Allow** for it: UCU then fills that prompt with the password stored in your keychain, and tells the connected app each time. These rules are listed in the UCU window, where you can remove them at any time. Without Always Allow, UCU keeps no passwords.
 
 <p align="center">
   <img src="docs/images/system-dialog.png" width="760" alt="A system password prompt on the Mac, forwarded by UCU and answered from a phone">
 </p>
 
-[OrZen](https://github.com/aha-duoduoduo/OrZen), a workspace for coding agents by the same author, is one app that connects to UCU this way. With OrZen running, these prompts, and UCU's own approvals, appear in the OrZen conversation that caused them, or as a request from that Mac, and you can answer them in OrZen on the Mac or on your iPhone, including typing the Mac's password from the phone. The interface is open: any app can receive and answer the same requests ([docs/requests.md](docs/requests.md), in Chinese). Without a connected app, the prompts stay on the Mac as usual, and UCU itself works the same with or without OrZen.
+The interface is open ([docs/requests.md](docs/requests.md), in Chinese): any app can receive and answer these prompts. With no app connected, the prompts simply stay on the Mac.
 
-<sub>OrZen for iPhone is in TestFlight. Notifications while the app is not open need a subscription.</sub>
+[OrZen](https://github.com/aha-duoduoduo/OrZen), a workspace for coding agents by the same author, is one app that already connects. While OrZen is running, system prompts and UCU's own approvals show up in OrZen: in the conversation that caused them when it can tell which one, otherwise as a request from that Mac. You can answer in OrZen on the Mac or on your iPhone, including typing the Mac's password from the phone. UCU does not depend on OrZen and works the same without it.
 
 ## The real mouse, when the background is not enough
 
