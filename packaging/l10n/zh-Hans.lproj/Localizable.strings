@@ -1,0 +1,146 @@
+/* 简体中文。左边是代码里的英文原文，右边是译文；%@、%s、%d、%[1]s 这类占位符要原样保留，
+   带编号的（%[1]s、%[2]s）可以换顺序。补齐或核对：go test ./internal/l10n/ */
+
+/* 主窗口 */
+"Permissions" = "权限";
+"Accessibility" = "辅助功能";
+"Read apps and click and type in the background" = "读取界面，在后台点击和输入";
+"Screen & System Audio Recording" = "录屏与系统录音";
+"Capture the windows agents work in" = "截取正在操作的窗口";
+"Input Monitoring" = "输入监控";
+"Let the pause shortcut work in every app" = "让暂停快捷键在任何应用里生效";
+"Allowed" = "已允许";
+"Grant…" = "授权…";
+"After you turn on screen recording, macOS asks to reopen UCU: choose Quit & Reopen." = "打开录屏权限后，macOS 会提示重新打开 UCU，选择“退出并重新打开”即可。";
+
+"All agents are paused" = "已暂停所有智能体";
+"%@ is working in the background" = "%@ 正在后台操作";
+"Two agents are working in the background" = "两个智能体正在后台操作";
+"%lu agents are working in the background" = "%lu 个智能体正在后台操作";
+"No agents are working" = "没有智能体在操作";
+"Pause All Agents" = "暂停所有智能体";
+"Resume" = "继续";
+
+"Working Now" = "正在操作";
+"%@ is %@" = "%@ 正在%@";
+"Now" = "现在";
+"%lld min" = "%lld 分钟";
+"Pause anytime with %@. Run ucu log to see every step." = "%@ 可以随时暂停。运行 ucu log 可以查看每一步。";
+"Run ucu log to see every step." = "运行 ucu log 可以查看每一步。";
+
+"Controls" = "控制";
+"Pause Shortcut" = "暂停快捷键";
+"Needs Input Monitoring" = "需要“输入监控”权限";
+"Confirm Risky Actions" = "危险操作前确认";
+"A 2-second countdown before deleting, sending or buying; payment pages need your approval" = "删除、发送、购买前倒数 2 秒；支付页面要你允许";
+"Activity Log" = "操作记录";
+"Every step agents take, live in Terminal" = "智能体做过的每一步，在终端里实时显示";
+"Show…" = "查看…";
+
+"Apps and Websites" = "应用和网站";
+"Always Allow" = "始终允许";
+"Always Deny" = "始终拒绝";
+"No apps are always allowed or denied yet" = "还没有始终允许或拒绝的应用";
+"Agents ask you the first time they use an app" = "智能体第一次要用某个应用时会先问你";
+"Deny an App" = "禁止某个应用";
+"Remove" = "移除";
+"Applies to every agent. Click + to choose an app agents may not see or use." = "对所有智能体生效。点 + 选择一个应用，禁止智能体查看或操作它。";
+"Deny" = "禁止";
+"Choose an app no agent may see or use." = "选择一个应用，所有智能体都不能查看或操作它。";
+
+"Passwords Filled In" = "自动填入密码";
+"Filled in when a system password dialog appears" = "系统弹出密码框时自动填入";
+
+"Agents" = "接入智能体";
+"Connected" = "已接入";
+"Connect" = "接入";
+"Not Installed" = "未安装";
+"Other apps that support MCP connect by running ucu mcp." = "其他支持 MCP 的应用，运行 ucu mcp 即可接入。";
+"Version %@" = "版本 %@";
+
+/* 菜单栏 */
+"Agents Can Work" = "智能体可以操作";
+"Paused. Agents wait until you turn this on." = "已暂停，智能体会等你打开开关";
+"Open UCU…" = "打开 UCU…";
+"Quit" = "退出";
+"UCU is paused" = "UCU 已暂停";
+
+/* 横幅 */
+"now" = "现在";
+"in %d s" = "%d 秒后";
+"More Options" = "更多选项";
+
+/* 授权 */
+"%[1]s wants to use %[2]s" = "%[1]s 想操作%[2]s";
+"%s wants to use the entire screen" = "%s 想操作整个屏幕";
+"%[1]s wants to access %[2]s" = "%[1]s 想访问%[2]s";
+"If you allow it, it can view the windows of %s and click and type in the background." = "允许后，它可以查看%s的窗口，并在后台点击和输入。";
+"If you allow it, it can view the entire screen and click the menu bar and Dock." = "允许后，它可以查看整个屏幕，并点击菜单栏和程序坞。";
+"If you allow it, it can read this site’s tabs through the browser extension and click and type in them." = "允许后，它可以通过浏览器扩展读取这个网站的标签页，并在其中点击和输入。";
+"Don’t Allow" = "拒绝";
+"Allow for This Session" = "允许本次会话";
+
+/* 危险操作 */
+"About to click “%[2]s” in %[1]s" = "即将在%[1]s中点击「%[2]s」";
+"About to press “%[2]s” in %[1]s" = "即将在%[1]s中按下「%[2]s」";
+"About to perform “%[2]s” in %[1]s" = "即将在%[1]s中执行「%[2]s」";
+"About to choose “%[2]s” in %[1]s" = "即将在%[1]s中选择菜单「%[2]s」";
+"%s started this and is waiting for you." = "%s 发起，等你决定。";
+"%s started this. It goes ahead unless you cancel." = "%s 发起，不取消就会执行。";
+"Cancel" = "取消";
+"Go Ahead" = "执行";
+"Go Ahead Now" = "立即执行";
+
+/* 支付页面 */
+"%s is on a payment page" = "%s 在支付页面";
+"If you allow it, it can keep clicking and typing on this page for 10 minutes." = "允许后的 10 分钟内，它可以继续在这个页面点击和输入。";
+"Block" = "阻止";
+"Allow" = "允许";
+
+/* 交给用户 */
+"%s needs you to take over" = "%s 请你接手";
+"%[1]s needs you in %[2]s" = "%[1]s 请你在%[2]s中操作";
+"Click Done when you’re finished." = "完成后点“完成”。";
+"This step has to be done on the Mac." = "这一步要回到 Mac 上操作。";
+"Done" = "完成";
+
+/* 名称 */
+"Entire Screen" = "整个屏幕";
+"Default Browser" = "默认浏览器";
+"All Apps" = "所有应用";
+"Command Line" = "命令行";
+
+/* 正在操作的动作 */
+"viewing the window" = "查看窗口";
+"viewing the screen" = "查看屏幕";
+"looking for something" = "查找内容";
+"viewing the menus" = "查看菜单";
+"clicking" = "点击";
+"using a menu" = "使用菜单";
+"typing" = "输入文字";
+"pressing keys" = "按键";
+"scrolling" = "滚动";
+"dragging" = "拖动";
+"moving the pointer" = "移动指针";
+"opening an app" = "打开应用";
+"opening a link" = "打开网址";
+"arranging windows" = "调整窗口";
+"waiting" = "等待";
+"waiting for you" = "等你操作";
+"using a web page" = "操作网页";
+"working" = "操作";
+
+/* 暂停快捷键 */
+"Esc Three Times" = "连按三次 Esc";
+"Esc Twice" = "连按两次 Esc";
+"Off" = "关闭";
+
+/* 转给手机的系统框 */
+"Enter Password" = "输入密码";
+"Always Allow %s" = "始终允许 %s";
+"Always Allow %s (including any script it runs)" = "始终允许 %s（包括它运行的任何脚本）";
+"Requested by: %s" = "请求者：%s";
+
+/* 命令行 */
+"The extension’s files are in %s\n1. In Chrome, open chrome://extensions and turn on Developer mode at the top right.\n2. Click Load unpacked and choose the folder above (in the chooser, Cmd+Shift+G lets you paste the path)." = "扩展文件在：%s\n1. 在 Chrome 中打开 chrome://extensions，打开右上角的“开发者模式”。\n2. 点击“加载未打包的扩展程序”，选择上面的文件夹（在选择窗口里按 Cmd+Shift+G 可以直接粘贴路径）。";
+"The replay reached a password step (recordings do not keep passwords). Please type it here." = "回放到了输入密码的一步（录制时不保存密码），请在这里输入。";

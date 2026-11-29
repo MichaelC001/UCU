@@ -1,0 +1,266 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"ucu/internal/engine"
+	"ucu/internal/fileutil"
+	"ucu/internal/macos"
+	"ucu/internal/version"
+)
+
+// Client talks to the daemon over one connection, starting or replacing the daemon as
+// needed. Calls from several goroutines share the connection and run side by side in
+// the daemon; each response finds its call by the request's number.
+type Client struct {
+	// Holds: this client carries its sessions for their whole life (an MCP server), so the
+	// daemon ends them when the connection closes.
+	Holds bool
+
+	mu     sync.Mutex // guards link, seq, closed and the link's pending calls
+	link   *link
+	seq    uint64
+	closed bool
+}
+
+// link is one connection and the calls waiting for an answer on it.
+type link struct {
+	conn    net.Conn
+	enc     *json.Encoder
+	pending map[uint64]chan Response
+}
+
+// handshake bounds the exchanges that a frozen daemon could otherwise hold up forever.
+const handshake = 5 * time.Second
+
+// Call runs a tool in the daemon for a session of a client.
+func (c *Client) Call(session, client, tool string, args json.RawMessage) (engine.Result, error) {
+	resp, err := c.Do(Request{Session: session, Client: client, Tool: tool, Args: args, Holds: c.Holds})
+	if err != nil {
+		return engine.Result{}, err
+	}
+	if resp.Result == nil {
+		return engine.Result{}, errors.New("daemon returned no result")
+	}
+	return *resp.Result, nil
+}
+
+// Do sends one request and waits for its response.
+func (c *Client) Do(req Request) (Response, error) {
+	answer, err := c.send(req)
+	if err != nil {
+		return Response{}, err
+	}
+	resp, ok := <-answer
+	if !ok {
+		return Response{}, errors.New("the daemon stopped before answering (it was stopped or crashed); the call may or may not have run, so check the app's state before retrying")
+	}
+	return resp, nil
+}
+
+// send writes a request and returns where its response will arrive. A connection whose
+// daemon went away (it exits when idle) is replaced once, but only when the request could
+// not be sent: a request the daemon may have started is never sent twice, since that
+// could repeat an action.
+func (c *Client) send(req Request) (chan Response, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, errors.New("the connection to the daemon is closed")
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if c.link == nil {
+			conn, dec, enc, err := connect()
+			if err != nil {
+				return nil, err
+			}
+			c.link = &link{conn: conn, enc: enc, pending: map[uint64]chan Response{}}
+			go c.read(c.link, dec)
+		}
+		c.seq++
+		req.Seq = c.seq
+		answer := make(chan Response, 1)
+		c.link.pending[req.Seq] = answer
+		if err := c.link.enc.Encode(req); err != nil {
+			delete(c.link.pending, req.Seq)
+			lastErr = err
+			c.dropLocked()
+			continue
+		}
+		return answer, nil
+	}
+	return nil, fmt.Errorf("daemon connection failed: %w", lastErr)
+}
+
+// read hands each response to its call; when the connection ends, the calls still
+// waiting on it fail.
+func (c *Client) read(l *link, dec *json.Decoder) {
+	for {
+		var resp Response
+		err := dec.Decode(&resp)
+		c.mu.Lock()
+		if err != nil {
+			if c.link == l {
+				c.link = nil
+			}
+			for _, answer := range l.pending {
+				close(answer)
+			}
+			l.pending = nil
+			c.mu.Unlock()
+			_ = l.conn.Close()
+			return
+		}
+		answer := l.pending[resp.Seq]
+		delete(l.pending, resp.Seq)
+		c.mu.Unlock()
+		if answer != nil {
+			answer <- resp
+		}
+	}
+}
+
+// Subscribe turns a connection of its own into a stream of events, handed to f as JSON
+// lines until the daemon goes away. It starts the daemon when none runs: whether it may
+// (the user may have quit UCU) is the caller's to check.
+func (c *Client) Subscribe(env []string, f func(line []byte) error) error {
+	conn, dec, enc, err := connect()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := enc.Encode(Request{Op: "requests.subscribe", OriginEnv: env}); err != nil {
+		return err
+	}
+	for {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return err
+		}
+		if err := f(raw); err != nil {
+			return err
+		}
+	}
+}
+
+// Stop shuts the daemon down and waits until it has exited.
+func (c *Client) Stop() {
+	conn, err := net.DialTimeout("unix", SocketPath(), time.Second)
+	if err != nil {
+		return
+	}
+	_ = conn.SetDeadline(time.Now().Add(handshake))
+	var resp Response
+	if json.NewEncoder(conn).Encode(Request{Op: "shutdown"}) == nil {
+		_ = json.NewDecoder(conn).Decode(&resp)
+	}
+	_ = conn.Close()
+	waitGone()
+}
+
+// Close drops the connection at once; calls still waiting on it fail, and later ones are
+// refused.
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	c.dropLocked()
+}
+
+func (c *Client) dropLocked() {
+	if c.link != nil {
+		_ = c.link.conn.Close() // its reader fails the calls still waiting
+		c.link = nil
+	}
+}
+
+// connect reaches a daemon running this exact binary, starting one if needed.
+func connect() (net.Conn, *json.Decoder, *json.Encoder, error) {
+	resident := false
+	if conn, err := net.DialTimeout("unix", SocketPath(), time.Second); err == nil {
+		dec, enc := json.NewDecoder(conn), json.NewEncoder(conn)
+		_ = conn.SetDeadline(time.Now().Add(handshake))
+		var hello Response
+		if enc.Encode(Request{Op: "hello"}) == nil && dec.Decode(&hello) == nil {
+			if hello.Version == version.Identity() {
+				_ = conn.SetDeadline(time.Time{})
+				return conn, dec, enc, nil
+			}
+			// A daemon from another build (an update) is replaced; the replacement stays
+			// in the menu bar if the old one did.
+			resident = hello.Resident
+			_ = enc.Encode(Request{Op: "shutdown"})
+			_ = dec.Decode(&hello)
+			waitGone()
+		}
+		_ = conn.Close()
+	}
+	if err := spawn(resident); err != nil {
+		return nil, nil, nil, err
+	}
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if conn, err := net.DialTimeout("unix", SocketPath(), time.Second); err == nil {
+			return conn, json.NewDecoder(conn), json.NewEncoder(conn), nil
+		}
+	}
+	return nil, nil, nil, fmt.Errorf("daemon did not start; see %s", filepath.Join(Dir(), "daemon.log"))
+}
+
+func waitGone() {
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err != nil {
+			return
+		} else {
+			conn.Close()
+		}
+	}
+}
+
+// spawn starts a detached daemon. Inside UCU.app it is started through LaunchServices,
+// so macOS attributes its privacy grants to UCU.app; a bare binary (a development build)
+// runs it as a child, inheriting the grants of the app that started the chain (terminal,
+// agent app).
+func spawn(resident bool) error {
+	exe, err := fileutil.Executable()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return err
+	}
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "UCU_") || strings.HasPrefix(k, "GORACE") {
+			env[k] = v
+		}
+	}
+	delete(env, "UCU_RESIDENT")
+	if resident {
+		env["UCU_RESIDENT"] = "1"
+	}
+	if bundle, ok := fileutil.AppBundle(exe); ok {
+		return macos.LaunchAppWith(bundle, []string{"daemon"}, env)
+	}
+	cmd := exec.Command(exe, "daemon")
+	cmd.Env = os.Environ()
+	if resident {
+		cmd.Env = append(cmd.Env, "UCU_RESIDENT=1")
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }() // reap it when it exits, so no zombie stays behind
+	return nil
+}

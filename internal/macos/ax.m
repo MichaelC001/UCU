@@ -1,0 +1,338 @@
+// Element-level entry points: reading an element by its id or at a point, and acting on
+// it (actions, values, focus, text). Element ids come from the registries (ax_registry.m);
+// attributes are read as ax_attr.m does.
+#import "ax_internal.h"
+#import "bridge.h"
+#import "util.h"
+
+static AXUIElementRef ucu_lookup(int pid, uint32_t wid, int ident, BOOL *web, char **err) {
+    UCURegistry *r = ucu_registry(pid, wid);
+    AXUIElementRef el = [r elementForId:ident];
+    if (!el) {
+        ucu_set_err(err, [NSString stringWithFormat:@"element %d is not in the latest state of this window; call get_app_state again", ident]);
+        return NULL;
+    }
+    if (web) *web = [r.web[@(ident)] boolValue];
+    CFTypeRef probe = NULL;
+    if (AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &probe) == kAXErrorInvalidUIElement) {
+        ucu_set_err(err, [NSString stringWithFormat:@"element %d no longer exists; call get_app_state again", ident]);
+        return NULL;
+    }
+    if (probe) CFRelease(probe);
+    return el;
+}
+
+char *ucu_ax_info(int pid, uint32_t wid, int ident, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        BOOL web = NO;
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, &web, err);
+        return el ? ucu_json(ucu_element_json(el, ident, web)) : NULL;
+    }
+}
+
+// The web area an element is in, itself or up to 60 parents up, or nil outside web content.
+static id ucu_web_area(AXUIElementRef el) {
+    id cur = (__bridge id)el;
+    for (int i = 0; cur && i < 60; i++) {
+        if ([ucu_attr((__bridge AXUIElementRef)cur, kAXRoleAttribute) isEqualToString:@"AXWebArea"]) return cur;
+        cur = ucu_attr((__bridge AXUIElementRef)cur, kAXParentAttribute);
+    }
+    return nil;
+}
+
+// The address of the web page an element belongs to, or NULL outside web content.
+char *ucu_ax_web_url(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        id area = el ? ucu_web_area(el) : nil;
+        id url = area ? ucu_attr((__bridge AXUIElementRef)area, kAXURLAttribute) : nil;
+        NSString *s = [url isKindOfClass:NSURL.class] ? [url absoluteString] : ([url isKindOfClass:NSString.class] ? url : nil);
+        return s.length ? ucu_cstr(s) : NULL;
+    }
+}
+
+// The deepest element under p in el's subtree; later siblings are drawn on top.
+static id ucu_deepest_at(AXUIElementRef el, CGPoint p, int depth, int *budget) {
+    if (depth > 40) return nil;
+    for (id child in [ucu_attr(el, kAXChildrenAttribute) ?: @[] reverseObjectEnumerator]) {
+        if ((*budget)-- <= 0) return nil;
+        CGRect r = ucu_frame((__bridge AXUIElementRef)child);
+        if (CGRectIsNull(r) || !CGRectContainsPoint(r, p)) continue;
+        return ucu_deepest_at((__bridge AXUIElementRef)child, p, depth + 1, budget) ?: child;
+    }
+    return nil;
+}
+
+// Element under a screen point, promoted to the nearest pressable ancestor so a
+// click on a button's label lands on the button.
+char *ucu_ax_hit(int pid, uint32_t wid, double x, double y, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef hit = NULL;
+        id chosen = nil;
+        if (AXUIElementCopyElementAtPosition(app, (float)x, (float)y, &hit) == kAXErrorSuccess && hit) {
+            CGWindowID got = 0;
+            if (_AXUIElementGetWindow(hit, &got) == kAXErrorSuccess && got == wid) chosen = (__bridge id)hit;
+            CFRelease(hit);
+        }
+        // The system hit test answers for what is on screen: another window of the app, or
+        // nothing when this window is on another Space. Search this window's own elements.
+        if (!chosen) {
+            AXUIElementRef win = ucu_window_element(app, wid);
+            if (win) {
+                int budget = 4000;
+                chosen = ucu_deepest_at(win, CGPointMake(x, y), 0, &budget);
+                CFRelease(win);
+            }
+        }
+        CFRelease(app);
+        if (!chosen) { ucu_set_err(err, @"no accessible element at that point"); return NULL; }
+        id cur = chosen;
+        for (int i = 0; cur && i < 4; i++) {
+            AXUIElementRef c = (__bridge AXUIElementRef)cur;
+            NSString *role = ucu_attr(c, kAXRoleAttribute) ?: @"";
+            if ([ucu_actions(c) containsObject:@"AXPress"] || ucu_is_text_input(role, ucu_attr(c, kAXSubroleAttribute))) {
+                chosen = cur;
+                break;
+            }
+            cur = ucu_attr(c, kAXParentAttribute);
+        }
+        AXUIElementRef el = (__bridge AXUIElementRef)chosen;
+        BOOL web = ucu_web_area(el) != nil;
+        int ident = [ucu_registry(pid, wid) idForElement:el web:web];
+        return ucu_json(ucu_element_json(el, ident, web));
+    }
+}
+
+// Whether a is b, or within b no more than `levels` parents up.
+static BOOL ucu_ax_within(AXUIElementRef a, AXUIElementRef b, int levels) {
+    AXUIElementRef cur = CFRetain(a);
+    for (int i = 0; i <= levels && cur; i++) {
+        if (CFEqual(cur, b)) { CFRelease(cur); return YES; }
+        AXUIElementRef parent = NULL;
+        if (AXUIElementCopyAttributeValue(cur, kAXParentAttribute, (CFTypeRef *)&parent) != kAXErrorSuccess) parent = NULL;
+        CFRelease(cur);
+        cur = parent;
+    }
+    if (cur) CFRelease(cur);
+    return NO;
+}
+
+// What a hit test at a screen point says about an element: 1 when it gives the element,
+// a part of it, or its container (a text in a button gives the button); 0 when something
+// else lies there; -1 when the app gives no answer, as for a window on another Space.
+int ucu_ax_hits(int pid, uint32_t wid, int ident, double x, double y) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        if (!el) return -1;
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 0.5);
+        AXUIElementRef hit = NULL;
+        AXError e = AXUIElementCopyElementAtPosition(app, (float)x, (float)y, &hit);
+        CFRelease(app);
+        if (e != kAXErrorSuccess || !hit) return -1;
+        BOOL related = ucu_ax_within(hit, el, 60) || ucu_ax_within(el, hit, 2);
+        CFRelease(hit);
+        return related ? 1 : 0;
+    }
+}
+
+char *ucu_ax_focused(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        id focused = ucu_attr(app, kAXFocusedUIElementAttribute);
+        CFRelease(app);
+        if (!focused) return NULL;
+        AXUIElementRef el = (__bridge AXUIElementRef)focused;
+        BOOL web = ucu_web_area(el) != nil;
+        int ident = [ucu_registry(pid, wid) idForElement:el web:web];
+        return ucu_json(ucu_element_json(el, ident, web));
+    }
+}
+
+static NSString *ucu_ax_name(const char *action) {
+    NSString *a = [NSString stringWithUTF8String:action];
+    return [a hasPrefix:@"AX"] ? a : [@"AX" stringByAppendingString:a];
+}
+
+static BOOL ucu_owner_differs(AXUIElementRef el, int pid) {
+    pid_t owner = 0;
+    return AXUIElementGetPid(el, &owner) == kAXErrorSuccess && owner != pid;
+}
+
+// System Settings draws some panels in an extension: the open panel behind Privacy's "+"
+// comes from SecurityPrivacyExtension (macOS 27). The app's window shows it and lists its
+// elements, but it takes no pointer or key events from the background, sent to the app or
+// to the extension: only accessibility reaches it.
+int ucu_ax_foreign(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        return el && ucu_owner_differs(el, pid);
+    }
+}
+
+// Selects the table or outline row an element sits in, as a click on it would.
+int ucu_ax_select_row(int pid, uint32_t wid, int ident, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
+        if (!el) return 0;
+        id row = (__bridge id)el;
+        for (int i = 0; row && i < 4 && ![ucu_attr((__bridge AXUIElementRef)row, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXRowRole]; i++)
+            row = ucu_attr((__bridge AXUIElementRef)row, kAXParentAttribute);
+        if (!row || ![ucu_attr((__bridge AXUIElementRef)row, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXRowRole]) {
+            ucu_set_err(err, @"not in a row");
+            return 0;
+        }
+        AXUIElementSetAttributeValue((__bridge AXUIElementRef)row, kAXSelectedAttribute, kCFBooleanTrue);
+        if (![ucu_attr((__bridge AXUIElementRef)row, kAXSelectedAttribute) boolValue]) {
+            ucu_set_err(err, @"the row cannot be selected");
+            return 0;
+        }
+        return 1;
+    }
+}
+
+// The Cancel button of a panel another process draws in the window (see ucu_ax_foreign):
+// what Escape would press. Its id, or 0.
+int ucu_ax_foreign_cancel(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element(app, wid);
+        CFRelease(app);
+        if (!win) return 0;
+        BOOL panel = NO; // such a panel's content sits right in the window
+        for (id kid in ucu_attr(win, kAXChildrenAttribute)) panel = panel || ucu_owner_differs((__bridge AXUIElementRef)kid, pid);
+        if (!panel) { CFRelease(win); return 0; }
+        NSSet *titles = [NSSet setWithObjects:@"Cancel", @"取消",
+            [[NSBundle bundleWithIdentifier:@"com.apple.AppKit"] localizedStringForKey:@"Cancel" value:@"Cancel" table:@"Common"], nil];
+        NSMutableArray *queue = [NSMutableArray arrayWithObject:CFBridgingRelease(win)];
+        for (NSUInteger i = 0; i < queue.count && i < 2000; i++) {
+            AXUIElementRef el = (__bridge AXUIElementRef)queue[i];
+            if (i > 0 && ucu_owner_differs(el, pid) && [ucu_attr(el, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXButtonRole] &&
+                [titles containsObject:ucu_attr(el, kAXTitleAttribute) ?: @""])
+                return [ucu_registry(pid, wid) idForElement:el web:NO];
+            [queue addObjectsFromArray:ucu_attr(el, kAXChildrenAttribute) ?: @[]];
+        }
+        return 0;
+    }
+}
+
+int ucu_ax_perform(int pid, uint32_t wid, int ident, const char *action, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
+        if (!el) return 0;
+        NSString *name = ucu_ax_name(action);
+        // An app-defined action is performed under its full reported name.
+        NSString *wanted = [NSString stringWithUTF8String:action];
+        for (NSString *raw in ucu_actions(el)) {
+            if ([raw hasPrefix:@"Name:"] && [ucu_action_label(raw) isEqualToString:wanted]) { name = raw; break; }
+        }
+        AXError e = AXUIElementPerformAction(el, (__bridge CFStringRef)name);
+        // Content another process draws in this window (see ucu_ax_foreign) acts and still
+        // answers this error (Open in System Settings' open panel, measured on macOS 27).
+        if (e == kAXErrorAttributeUnsupported && ucu_owner_differs(el, pid)) return 1;
+        if (e != kAXErrorSuccess) {
+            NSMutableArray *available = [NSMutableArray array];
+            for (NSString *raw in ucu_actions(el)) [available addObject:ucu_action_label(raw)];
+            ucu_set_err(err, [NSString stringWithFormat:@"%@ failed (AX error %d); available: %@", wanted, e,
+                                 [available componentsJoinedByString:@", "]]);
+            return 0;
+        }
+        return 1;
+    }
+}
+
+int ucu_ax_set_value(int pid, uint32_t wid, int ident, const char *value, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
+        if (!el) return 0;
+        NSString *s = [NSString stringWithUTF8String:value];
+        id current = ucu_attr(el, kAXValueAttribute);
+        id v = s;
+        if ([current isKindOfClass:NSNumber.class]) v = @(s.doubleValue);
+        AXError e = AXUIElementSetAttributeValue(el, kAXValueAttribute, (__bridge CFTypeRef)v);
+        if (e != kAXErrorSuccess) {
+            ucu_set_err(err, [NSString stringWithFormat:@"value is not settable (AX error %d)", e]);
+            return 0;
+        }
+        return 1;
+    }
+}
+
+// Inserts text at the element's insertion point through accessibility: no key events,
+// so input methods cannot compose it.
+int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
+        if (!el) return 0;
+        NSString *s = [NSString stringWithUTF8String:text];
+        AXError e = AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute, (__bridge CFTypeRef)s);
+        if (e != kAXErrorSuccess) {
+            ucu_set_err(err, [NSString stringWithFormat:@"text insertion is not supported here (AX error %d)", e]);
+            return 0;
+        }
+        return 1;
+    }
+}
+
+// Inserts text at the caret by rewriting the element's whole value. Chromium turns a
+// value write into a trusted "input" event, so web pages react as to typing, and no
+// input method or clipboard is involved.
+int ucu_ax_splice_value(int pid, uint32_t wid, int ident, const char *text, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
+        if (!el) return 0;
+        NSString *current = ucu_attr(el, kAXValueAttribute);
+        if (![current isKindOfClass:NSString.class]) current = @"";
+        CFRange sel = CFRangeMake((CFIndex)current.length, 0);
+        id range = ucu_attr(el, kAXSelectedTextRangeAttribute);
+        if (range) AXValueGetValue((__bridge AXValueRef)range, kAXValueTypeCFRange, &sel);
+        if (sel.location < 0 || sel.length < 0 || sel.location + sel.length > (CFIndex)current.length) sel =CFRangeMake((CFIndex)current.length, 0);
+        NSString *insert = [NSString stringWithUTF8String:text];
+        NSString *next = [current stringByReplacingCharactersInRange:NSMakeRange(sel.location, sel.length) withString:insert];
+        AXError e = AXUIElementSetAttributeValue(el, kAXValueAttribute, (__bridge CFTypeRef)next);
+        if (e != kAXErrorSuccess) {
+            ucu_set_err(err, [NSString stringWithFormat:@"the value is not writable (AX error %d)", e]);
+            return 0;
+        }
+        CFRange caret = CFRangeMake(sel.location + (CFIndex)insert.length, 0);
+        AXValueRef caretValue = AXValueCreate(kAXValueTypeCFRange, &caret);
+        AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute, caretValue);
+        CFRelease(caretValue);
+        return 1;
+    }
+}
+
+int ucu_ax_focus(int pid, uint32_t wid, int ident, char **err) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
+        if (!el) return 0;
+        AXError e = AXUIElementSetAttributeValue(el, kAXFocusedAttribute, kCFBooleanTrue);
+        if (e != kAXErrorSuccess) {
+            ucu_set_err(err, [NSString stringWithFormat:@"element cannot take focus (AX error %d)", e]);
+            return 0;
+        }
+        return 1;
+    }
+}
+
+void ucu_ax_forget(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) { ucu_registry_drop(pid, wid); }
+}

@@ -1,0 +1,37 @@
+package engine
+
+import (
+	"encoding/json"
+	"strconv"
+	"testing"
+
+	"ucu/internal/macos"
+)
+
+// A call runs on the very app that was approved: Finder by its bundle id, whatever the
+// agent called it, or by the pid it gave. An app that cannot be told is refused, not let
+// through to a looser match later.
+func TestSubjectPinsTheApp(t *testing.T) {
+	finder, err := resolveApp("com.apple.finder")
+	if err != nil {
+		t.Skip("Finder is not running")
+	}
+	for spec, want := range map[string]string{"finder": "com.apple.finder", strconv.Itoa(finder.PID): strconv.Itoa(finder.PID)} {
+		args, _ := json.Marshal(map[string]any{"app": spec, "window": "x"})
+		s, pin, ok, err := subjectOf(byApp, args)
+		if !ok || err != nil || s.ID != "com.apple.finder" || pin != want {
+			t.Errorf("%s: %+v %q %v %v", spec, s, pin, ok, err)
+		}
+		var run map[string]string
+		_ = json.Unmarshal(withApp(args, pin), &run)
+		if run["app"] != want || run["window"] != "x" {
+			t.Errorf("%s runs with %v", spec, run)
+		}
+	}
+	if _, found := macos.FindApp("no such app 2026"); found {
+		t.Skip("an app has that name")
+	}
+	if _, _, ok, err := subjectOf(byApp, json.RawMessage(`{"app":"no such app 2026"}`)); ok || err == nil {
+		t.Errorf("an app nobody can tell was let through")
+	}
+}

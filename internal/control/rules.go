@@ -1,0 +1,155 @@
+package control
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"ucu/internal/identity"
+	"ucu/internal/macos"
+)
+
+// Rules: a password dialog answered without asking, by what the user chose once. The
+// rules and the one password they fill live in the keychain.
+
+// Rule answers a password dialog without asking: the same program, the same question.
+type Rule struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
+}
+
+func (r Rule) key() string { return r.Path + "\n" + r.Text }
+
+// vaultName names a keychain item; a daemon with a directory of its own (tests) has its own.
+func vaultName(item string) string {
+	return identity.KeychainItem(item, os.Getenv("UCU_HOME"))
+}
+
+// loadRules reads the rules and the password they fill. c.mu is held.
+func (c *Controller) loadRules() {
+	if c.rulesLoaded {
+		return
+	}
+	text, found, err := macos.KeychainGet(vaultName("rules"))
+	if err != nil {
+		return // this build may not read them yet; dialogs are asked about meanwhile
+	}
+	c.rulesLoaded = true
+	c.rules = nil
+	if found {
+		if err := json.Unmarshal([]byte(text), &c.rules); err != nil {
+			log.Printf("reading rules: %v", err)
+		}
+		if len(c.rules) == 0 { // an empty list is not kept; only UCU may delete its items
+			_ = macos.KeychainDelete(vaultName("rules"))
+		}
+	}
+}
+
+// setRules stores the rules, and holds them only once stored, so the window lists what the
+// keychain has. With none left the password goes too: nothing stays in the keychain.
+// c.mu is held.
+func (c *Controller) setRules(rules []Rule) error {
+	if len(rules) == 0 {
+		err := errors.Join(macos.KeychainDelete(vaultName("rules")), macos.KeychainDelete(vaultName("password")))
+		if err == nil {
+			c.rules = nil
+		}
+		return err
+	}
+	b, _ := json.Marshal(rules)
+	if err := macos.KeychainSet(vaultName("rules"), string(b)); err != nil {
+		return err
+	}
+	c.rules = rules
+	return nil
+}
+
+// addRule remembers a dialog after the system accepted its password. Every rule fills the
+// one password, which this one replaces: it is the one the system takes now. c.mu is held.
+func (c *Controller) addRule(r Rule, password string) {
+	c.loadRules()
+	if err := macos.KeychainSet(vaultName("password"), password); err != nil {
+		log.Printf("saving the password: %v", err)
+		return
+	}
+	rules := append(slices.DeleteFunc(slices.Clone(c.rules), func(x Rule) bool { return x.key() == r.key() }), r)
+	if err := c.setRules(rules); err != nil {
+		log.Printf("saving rules: %v", err)
+	}
+	go c.push()
+}
+
+// removeRule forgets a rule, and with the last one the password. c.mu is held.
+func (c *Controller) removeRule(key string) {
+	c.loadRules()
+	if err := c.setRules(slices.DeleteFunc(slices.Clone(c.rules), func(x Rule) bool { return x.key() == key })); err != nil {
+		log.Printf("removing a rule: %v", err)
+	}
+}
+
+func (c *Controller) ruleFor(s *sysSeen) *Rule {
+	c.loadRules()
+	want := Rule{s.path, dialogText(s.dialog)}
+	for i := range c.rules {
+		if c.rules[i].key() == want.key() {
+			return &c.rules[i]
+		}
+	}
+	return nil
+}
+
+// ruleRows is the list for the UCU window, never null. c.mu is held.
+func (c *Controller) ruleRows() []ruleRow {
+	c.loadRules()
+	out := []ruleRow{}
+	for _, r := range c.rules {
+		out = append(out, ruleRow{filepath.Base(r.Path), r.key()})
+	}
+	return out
+}
+
+// autoFill answers a dialog by its rule. A password the system refused is dropped with
+// every rule, since they all fill it, and the user is asked: filling it again could lock
+// the account. A fill that could not be carried out (the user was at the keyboard, the
+// dialog would not come forward) leaves the rules as they are, and the user is asked this
+// once.
+func (c *Controller) autoFill(s *sysSeen) {
+	password, found, err := macos.KeychainGet(vaultName("password"))
+	c.mu.Lock()
+	if err != nil || !found {
+		c.openSystem(s, false)
+		c.mu.Unlock()
+		return
+	}
+	d := s.dialog
+	press, origin, rule := submitButton(d), s.origin, filepath.Base(s.path)
+	c.mu.Unlock()
+	result := c.fillDialog(d, press, password)
+	var now macos.SysDialog
+	if result == fillRejected {
+		now = c.currentDialog(d) // reads it again, so not under c.mu
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch result {
+	case fillGone:
+		s.claimed = time.Now()
+		c.publish(func(*Subscription) Event {
+			return Event{Type: "request.auto", Title: dialogTitle(d), From: &origin, Rule: rule, At: time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)}
+		})
+	case fillRejected:
+		if err := c.setRules(nil); err != nil {
+			log.Printf("dropping the rules: %v", err)
+		}
+		go c.push()
+		s.dialog = now
+		c.openSystem(s, true)
+	default:
+		c.openSystem(s, false)
+	}
+}

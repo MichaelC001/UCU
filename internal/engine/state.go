@@ -1,0 +1,310 @@
+package engine
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"ucu/internal/macos"
+)
+
+const (
+	maxNodes     = 400
+	maxDiffNodes = 40 // more changed elements than this are sent as a full listing
+
+	shotOmitted = "screenshot omitted, would be"
+)
+
+// nodeSig is what an agent sees of an element, used to report what an action changed.
+type nodeSig struct {
+	role, label, value          string
+	x, y, w, h                  int
+	focused, selected, disabled bool
+}
+
+func sigOf(n macos.Node) nodeSig {
+	return nodeSig{n.Role, n.Label, fmt.Sprint(n.Value), int(n.X), int(n.Y), int(n.W), int(n.H),
+		n.Focused, n.Selected, n.Disabled}
+}
+
+// listing is what an agent sees of a window's elements, by id: what a session was shown
+// last, or the window just before an action.
+type listing map[int]nodeSig
+
+func listingOf(nodes []macos.Node) listing {
+	l := make(listing, len(nodes))
+	for _, n := range nodes {
+		l[n.ID] = sigOf(n)
+	}
+	return l
+}
+
+// diff is how the elements now differ from the listing.
+func (l listing) diff(now listing) uiDiff {
+	d := uiDiff{touched: map[int]bool{}}
+	for id, s := range now {
+		if p, ok := l[id]; !ok {
+			d.appeared++
+			d.touched[id] = true
+		} else if p != s {
+			d.updated++
+			d.touched[id] = true
+		}
+	}
+	for id := range l {
+		if _, ok := now[id]; !ok {
+			d.gone = append(d.gone, id)
+		}
+	}
+	return d
+}
+
+var roleNames = map[string]string{
+	"AXStaticText": "text", "AXTextField": "textfield", "AXTextArea": "textarea", "AXPopUpButton": "popup",
+	"AXCheckBox": "checkbox", "AXRadioButton": "radio", "AXWebArea": "webarea", "AXScrollArea": "scrollarea",
+	"AXMenuButton": "menubutton", "AXComboBox": "combobox", "AXDisclosureTriangle": "disclosure",
+	"AXSearchField": "searchfield", "AXSecureTextField": "securefield", "AXCloseButton": "closebutton",
+}
+
+func roleName(n macos.Node) string {
+	if r, ok := roleNames[n.Sub]; ok {
+		return r
+	}
+	if r, ok := roleNames[n.Role]; ok {
+		return r
+	}
+	return strings.ToLower(strings.TrimPrefix(n.Role, "AX"))
+}
+
+func clip(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+// Actions not worth listing: pressing is what click does, scrolling is the scroll tool.
+var quietActions = map[string]bool{
+	"Press": true, "ShowMenu": true, "Confirm": true, "Raise": true, "Cancel": true, "Pick": true,
+	"ShowDefaultUI": true, "ShowAlternateUI": true, "ScrollLeftByPage": true,
+	"ScrollRightByPage": true, "ScrollUpByPage": true, "ScrollDownByPage": true,
+}
+
+func isContainer(role string) bool {
+	switch role {
+	case "AXScrollArea", "AXWebArea", "AXGroup", "AXList", "AXTable", "AXOutline":
+		return true
+	}
+	return false
+}
+
+func formatNode(n macos.Node, v View) string {
+	var b strings.Builder
+	depth := n.Depth
+	if depth > 10 {
+		depth = 10
+	}
+	b.WriteString(strings.Repeat("  ", depth))
+	b.WriteString(strconv.Itoa(n.ID))
+	b.WriteByte(' ')
+	b.WriteString(roleName(n))
+	value := ""
+	if n.Value != nil {
+		value = fmt.Sprint(n.Value)
+	}
+	if n.Role == "AXStaticText" && n.Label == "" {
+		n.Label, value = value, ""
+	}
+	if n.Role == "AXCheckBox" || n.Role == "AXRadioButton" || n.Sub == "AXSwitch" {
+		value = map[string]string{"0": "off", "1": "on", "2": "mixed"}[value]
+	}
+	if n.Label != "" {
+		b.WriteString(" " + strconv.Quote(clip(n.Label, 120)))
+	}
+	if value != "" {
+		b.WriteString(" = " + strconv.Quote(clip(value, 120)))
+	}
+	px, py := v.ToPixel(n.X+n.W/2, n.Y+n.H/2)
+	fmt.Fprintf(&b, " @%d,%d", px, py)
+	if isContainer(n.Role) {
+		fmt.Fprintf(&b, " (%dx%d)", int(n.W*v.Scale), int(n.H*v.Scale))
+	}
+	var extra []string
+	for _, a := range n.Actions {
+		if !quietActions[a] {
+			extra = append(extra, a)
+		}
+	}
+	if len(extra) > 0 {
+		b.WriteString(" actions=" + strings.Join(extra, ","))
+	}
+	for _, f := range []struct {
+		on   bool
+		name string
+	}{{n.Focused, "focused"}, {n.Selected, "selected"}, {n.Disabled, "disabled"}} {
+		if f.on {
+			b.WriteString(" " + f.name)
+		}
+	}
+	if n.More > 0 {
+		fmt.Fprintf(&b, " (+%d inside; get_app_state scope=%d expands it)", n.More, n.ID)
+	}
+	return b.String()
+}
+
+// stateText renders the window header and element list.
+func stateText(t target, snap *macos.Snapshot, shot string, extra stateExtra) string {
+	var b strings.Builder
+	w, h := t.view.PixelSize()
+	if extra.brief {
+		// The agent knows this window; only a picture that comes along needs a line.
+		if shot != shotOmitted {
+			fmt.Fprintf(&b, "Window %d: %q — %s %dx%d px.\n", t.win.ID, t.win.Title, shot, w, h)
+		}
+	} else {
+		fmt.Fprintf(&b, "App: %s (%s, pid %d)\n", t.app.Name, t.app.BundleID, t.app.PID)
+		fmt.Fprintf(&b, "Window %d: %q — %s %dx%d px. Every x,y here and in tool arguments is a screenshot pixel.\n",
+			t.win.ID, t.win.Title, shot, w, h)
+	}
+	for _, line := range extra.notes {
+		b.WriteString(line + "\n")
+	}
+	if snap != nil && !snap.Elided {
+		var main, menu []macos.Node
+		for _, n := range snap.Nodes {
+			if n.Menu {
+				menu = append(menu, n)
+			} else {
+				main = append(main, n)
+			}
+		}
+		main, menu = hideWrappers(compactNodes(main)), hideWrappers(liftDepth(menu))
+		if changed := changedLines(append(main, menu...), t.view, extra); changed != "" {
+			b.WriteString("Changed (other elements and ids are as before):\n" + changed)
+			return b.String()
+		}
+		b.WriteString("Elements (id role \"label\" = value @center):\n")
+		for _, n := range main {
+			b.WriteString(formatNode(n, t.view) + "\n")
+		}
+		if len(menu) > 0 {
+			b.WriteString("Open menu (click an item id to choose it, press_key Escape to close):\n")
+			for _, n := range menu {
+				b.WriteString(formatNode(n, t.view) + "\n")
+			}
+		}
+		if snap.Truncated {
+			fmt.Fprintf(&b, "… more elements omitted (limit %d); use overview or scope to explore the rest.\n", maxNodes)
+		}
+		if len(main) < 4 && len(extra.ocr) == 0 {
+			b.WriteString("The accessibility tree is sparse here; use the screenshot and pixel coordinates, or ocr:true.\n")
+		}
+	}
+	if len(extra.ocr) > 0 {
+		b.WriteString("Text recognized in the screenshot (click it with x,y):\n")
+		for _, tb := range extra.ocr {
+			fmt.Fprintf(&b, "  ocr %s @%d,%d\n", strconv.Quote(clip(tb.Text, 120)), tb.X+tb.W/2, tb.Y+tb.H/2)
+		}
+	}
+	if len(extra.windows) > 0 {
+		b.WriteString("Other windows of this app (pass window=<id>):")
+		for _, ow := range extra.windows {
+			fmt.Fprintf(&b, " %d %q;", ow.ID, clip(ow.Title, 40))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// changedLines lists only the elements an action changed, plus the ids that went away.
+// Empty when the full listing is wanted, or when none of the changed elements is one
+// the listing shows (wrappers), so the full listing is the honest answer.
+func changedLines(shown []macos.Node, v View, extra stateExtra) string {
+	if extra.only == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, n := range shown {
+		if extra.only[n.ID] {
+			n.Depth = 0
+			b.WriteString(formatNode(n, v) + "\n")
+		}
+	}
+	if b.Len() == 0 && len(extra.gone) == 0 {
+		return ""
+	}
+	if len(extra.gone) > 0 {
+		b.WriteString("Gone: " + idRanges(extra.gone) + "\n")
+	}
+	return b.String()
+}
+
+// idRanges writes sorted ids compactly: "12, 15-19, 23".
+func idRanges(ids []int) string {
+	sort.Ints(ids)
+	var parts []string
+	for i := 0; i < len(ids); {
+		j := i
+		for j+1 < len(ids) && ids[j+1] == ids[j]+1 {
+			j++
+		}
+		if j > i {
+			parts = append(parts, fmt.Sprintf("%d-%d", ids[i], ids[j]))
+		} else {
+			parts = append(parts, strconv.Itoa(ids[i]))
+		}
+		i = j + 1
+	}
+	return strings.Join(parts, ", ")
+}
+
+const unchangedSummary = "Elements unchanged since the last state; their ids and positions are the same."
+
+// uiDiff is how a window's elements differ from what the agent saw last.
+type uiDiff struct {
+	touched           map[int]bool // updated or new
+	updated, appeared int
+	gone              []int
+}
+
+func (d uiDiff) empty() bool { return len(d.touched)+len(d.gone) == 0 }
+
+// brief reports whether listing only the changes says it all: few elements changed and
+// most of the window is as the agent last saw it.
+func (d uiDiff) brief(total int) bool {
+	return len(d.touched) <= maxDiffNodes && len(d.touched)*2 <= total
+}
+
+func (d uiDiff) summary() string {
+	if d.empty() {
+		return unchangedSummary
+	}
+	return fmt.Sprintf("UI changed: %d updated, %d appeared, %d gone.", d.updated, d.appeared, len(d.gone))
+}
+
+// sessionListings are the elements last reported to each session, of one window.
+type sessionListings map[string]listing
+
+// diffSince compares the new element set with what the session saw of the window last
+// time and remembers the new one. known is false on the session's first look at the
+// window, though another session may have read it: element ids are shared, what each
+// session saw is its own.
+func (e *Engine) diffSince(session, window string, nodes []macos.Node) (d uiDiff, known bool) {
+	e.seenMu.Lock()
+	defer e.seenMu.Unlock()
+	if e.seen == nil {
+		e.seen = map[string]sessionListings{}
+	}
+	if e.seen[window] == nil {
+		e.seen[window] = sessionListings{}
+	}
+	prev, known := e.seen[window][session]
+	cur := listingOf(nodes)
+	e.seen[window][session] = cur
+	if !known {
+		return d, false
+	}
+	return prev.diff(cur), true
+}

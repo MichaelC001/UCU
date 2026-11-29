@@ -1,0 +1,355 @@
+// Background input routed to one process. Nothing here posts to the global HID tap,
+// so the user's pointer, keyboard focus and frontmost app stay untouched.
+//
+// Pointer events follow the SkyLight recipe from mac-computer-use (MIT), derived from
+// Cua Driver (MIT): events carry pid/window routing fields and go out through the private
+// SkyLight channel only, which reaches AppKit, Chromium, Electron and Catalyst alike
+// (adding the public per-pid channel makes AppKit see every event twice). Unlike both
+// references, a gesture does not come with a synthetic "focused" record: measured with and
+// without it, gestures land the same, and leaving activation state alone keeps the user's
+// key window and input method untouched. Web content is the exception: Chromium hands a
+// single click to a page only in its key window, so the target process alone is told its
+// window is key until the agent has left that window alone for 30 seconds (ucu_key_hold).
+// Key presses take the same private channel: WebKit pages drop keys posted to an inactive
+// app through the public per-pid one (measured on macOS 27), and AppKit, SwiftUI, Chromium
+// and Electron take them alike. Text in key events stays on the public channel, the one
+// WebKit takes it from.
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import "ax_internal.h"
+#import "bridge.h"
+#import "skylight.h"
+#import "util.h"
+
+typedef void (*SLPostToPidFn)(pid_t, CGEventRef);
+typedef void (*SLSetIntFn)(CGEventRef, uint32_t, int64_t);
+typedef void (*SLSetWindowLocFn)(CGEventRef, CGPoint);
+
+static struct {
+    SLPostToPidFn post;
+    SLSetIntFn setInt;
+    SLSetWindowLocFn setLoc;
+    UCUPostRecordFn postRecord;
+    UCUPSNForPIDFn psnForPID;
+} SL;
+
+static NSLock *ucu_input_lock;
+
+// A window that was told it is the key window, for an agent working in it (see ucu_key_hold).
+@interface UCUKeyHold : NSObject
+@property(nonatomic) pid_t pid;
+@property(nonatomic) NSData *psn;
+@property(nonatomic) CFTimeInterval touched;
+@property(nonatomic) BOOL keyed; // also made the key window, for menu key equivalents
+@end
+@implementation UCUKeyHold
+@end
+
+static NSMutableDictionary<NSNumber *, UCUKeyHold *> *gKeyHolds; // by window id
+static NSLock *gKeyLock;
+
+static void ucu_sl_load(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        ucu_input_lock = [NSLock new];
+        gKeyLock = [NSLock new];
+        gKeyHolds = [NSMutableDictionary dictionary];
+        SL.post = (SLPostToPidFn)ucu_resolve(kUCUSkyLight, "SLEventPostToPid");
+        SL.setInt = (SLSetIntFn)ucu_resolve(kUCUSkyLight, "SLEventSetIntegerValueField");
+        SL.setLoc = (SLSetWindowLocFn)ucu_resolve(kUCUSkyLight, "CGEventSetWindowLocation");
+        SL.postRecord = (UCUPostRecordFn)ucu_resolve(kUCUSkyLight, "SLPSPostEventRecordTo");
+        SL.psnForPID = (UCUPSNForPIDFn)ucu_resolve(kUCUAppServices, "GetProcessForPID");
+    });
+}
+
+int ucu_skylight_available(void) {
+    ucu_sl_load();
+    return SL.post && SL.setInt && SL.setLoc;
+}
+
+// Raw CGEvent fields used for routing.
+enum { F_PHASE = 0, F_CLICK_STATE = 1, F_BUTTON = 3, F_SUBTYPE = 7, F_TARGET_PID = 40,
+       F_WINDOW = 51, F_CLICK_GROUP = 58, F_WINDOW_UNDER = 91, F_WINDOW_HANDLING = 92 };
+
+// One gesture at a time, so concurrent sessions never interleave events.
+static BOOL ucu_begin_gesture(char **err) {
+    if (!ucu_skylight_available()) { ucu_set_err(err, @"SkyLight event routing is unavailable on this macOS"); return NO; }
+    [ucu_input_lock lock];
+    return YES;
+}
+
+static void ucu_end_gesture(void) {
+    usleep(30000);
+    [ucu_input_lock unlock];
+}
+
+// Stamps a mouse event with its routing and posts it to the process. An event that could
+// not be made (NULL) is left out.
+static void ucu_post_stamped(CGEventRef e, pid_t pid, uint32_t wid, CGPoint local,
+                             int64_t phase, int64_t clickState, int64_t button, int64_t group) {
+    if (!e) return;
+    SL.setInt(e, F_PHASE, phase);
+    SL.setInt(e, F_CLICK_STATE, clickState);
+    SL.setInt(e, F_BUTTON, button);
+    SL.setInt(e, F_SUBTYPE, 3);
+    SL.setInt(e, F_TARGET_PID, pid);
+    SL.setInt(e, F_WINDOW, wid);
+    SL.setInt(e, F_CLICK_GROUP, group);
+    SL.setInt(e, F_WINDOW_UNDER, wid);
+    SL.setInt(e, F_WINDOW_HANDLING, wid);
+    SL.setLoc(e, local);
+    SL.post(pid, e); // one channel only: AppKit accepts both and would see every event twice
+}
+
+static CGEventRef ucu_mouse(CGEventSourceRef src, CGEventType type, CGPoint p, CGMouseButton b) {
+    CGEventRef e = CGEventCreateMouseEvent(src, type, p, b);
+    if (e) CGEventSetFlags(e, 0); // never inherit modifiers the user is holding
+    return e;
+}
+
+static int64_t ucu_group_id(void) { return (int64_t)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) % 1000000000); }
+
+// The record that tells a process one of its windows gained or lost focus.
+enum { kFocusRecord = 0x0D, kFocusStateAt = 0x8A, kFocusGained = 0x01, kFocusLost = 0x02 };
+
+// Tells a process that its window is, or is no longer, the key window. Nothing is
+// raised or activated, and no other process hears of it: the user's own window stays key
+// and keeps the keyboard.
+static void ucu_tell_key(const uint8_t *psn, uint32_t wid, BOOL key) {
+    uint8_t r[kUCURecordSize] = {0};
+    r[kUCURecordSizeAt] = kUCURecordSize;
+    r[kUCURecordKindAt] = kFocusRecord;
+    memcpy(r + kUCURecordWindowAt, &wid, sizeof(wid));
+    r[kFocusStateAt] = key ? kFocusGained : kFocusLost;
+    SL.postRecord(psn, r);
+}
+
+// Chromium hands a click to the page only in a window it takes for the key window: in
+// any other the page sees nothing of a single click (a double click gets through). So
+// for web content the target is told its window is key. It stays so while the agent
+// works in that window: a page that shows a list while a field has focus closes it the
+// moment the window stops being key, before the agent can choose from it. The window
+// is told otherwise once the agent has left it alone for a while.
+static const CFTimeInterval kKeyHold = 30;
+
+// Ends a hold. A window whose app the user has since brought forward is theirs: it is
+// left as it is.
+static void ucu_key_end(NSNumber *wid) {
+    UCUKeyHold *h = gKeyHolds[wid];
+    if (!h) return;
+    if (ucu_frontmost_pid() != h.pid) ucu_tell_key(h.psn.bytes, wid.unsignedIntValue, NO);
+    [gKeyHolds removeObjectForKey:wid];
+}
+
+static void ucu_key_start_sweeping(void) {
+    static dispatch_source_t timer;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), 2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+        dispatch_source_set_event_handler(timer, ^{
+            [gKeyLock lock];
+            CFTimeInterval now = CACurrentMediaTime();
+            for (NSNumber *wid in gKeyHolds.allKeys)
+                if (now - gKeyHolds[wid].touched > kKeyHold) ucu_key_end(wid);
+            [gKeyLock unlock];
+        });
+        dispatch_resume(timer);
+    });
+}
+
+// Makes the window key in its app's eyes, or keeps it so. Told only that it has focus, an
+// app takes itself for active but keeps no key window; with makeKey it is also made its key
+// window, which a command in its menu acts on (Select All, Copy: measured on macOS 27).
+static void ucu_key_hold(pid_t pid, uint32_t wid, BOOL makeKey) {
+    if (!SL.postRecord || !SL.psnForPID || !wid) return;
+    [gKeyLock lock];
+    UCUKeyHold *h = gKeyHolds[@(wid)];
+    BOOL fresh = NO;
+    if (!h && ucu_frontmost_pid() != pid) { // in front, its key window is the user's
+        uint8_t psn[8] = {0};
+        if (SL.psnForPID(pid, psn) == 0) {
+            h = [UCUKeyHold new];
+            h.pid = pid;
+            h.psn = [NSData dataWithBytes:psn length:sizeof(psn)];
+            gKeyHolds[@(wid)] = h;
+            ucu_tell_key(psn, wid, YES);
+            fresh = YES;
+        }
+    }
+    h.touched = CACurrentMediaTime();
+    if (makeKey && h && !h.keyed) {
+        ucu_post_make_key(SL.postRecord, h.psn.bytes, wid);
+        h.keyed = YES;
+        fresh = YES;
+    }
+    [gKeyLock unlock];
+    if (fresh) {
+        ucu_key_start_sweeping();
+        usleep(12000); // the page learns of the focus before the press arrives
+    }
+}
+
+// Makes the window its app's key window until the agent has left it alone for a while: a
+// key combination with Command is a command in the app's menu, which a background app
+// carries out only in its key window.
+void ucu_key_window(int pid, uint32_t wid) {
+    UCU_POOL;
+    ucu_sl_load();
+    ucu_key_hold(pid, wid, YES);
+}
+
+// The agent is still working in this window: a hold on it lasts on.
+void ucu_key_touch(uint32_t wid) {
+    UCU_POOL;
+    ucu_sl_load();
+    [gKeyLock lock];
+    gKeyHolds[@(wid)].touched = CACurrentMediaTime();
+    [gKeyLock unlock];
+}
+
+// Ends every hold: the daemon is leaving.
+void ucu_key_release_all(void) {
+    UCU_POOL;
+    ucu_sl_load();
+    [gKeyLock lock];
+    for (NSNumber *wid in gKeyHolds.allKeys) ucu_key_end(wid);
+    [gKeyLock unlock];
+}
+
+int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double wy,
+                    int button, int count, int primer, char **err) {
+    UCU_POOL;
+    if (!ucu_begin_gesture(err)) return 0;
+    CGPoint screen = CGPointMake(x, y), local = CGPointMake(wx, wy), off = CGPointMake(-1, -1);
+    wid = ucu_input_window(pid, wid, &local);
+    if (primer) ucu_key_hold(pid, wid, NO);
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    int64_t group = ucu_group_id();
+    BOOL right = button == 1;
+    CGMouseButton mb = right ? kCGMouseButtonRight : kCGMouseButtonLeft;
+    CGEventType down = right ? kCGEventRightMouseDown : kCGEventLeftMouseDown;
+    CGEventType up = right ? kCGEventRightMouseUp : kCGEventLeftMouseUp;
+
+    // A leading move primes AppKit's cursor tracking so the down hit-tests the right view.
+    CGEventRef move = ucu_mouse(src, kCGEventMouseMoved, screen, kCGMouseButtonLeft);
+    ucu_post_stamped(move, pid, wid, local, 2, 0, 0, group);
+    if (move) CFRelease(move);
+    usleep(15000);
+
+    // Off-window down/up satisfies Chromium's user-activation gate without hitting the page.
+    if (primer && !right) {
+        CGEventRef pd = ucu_mouse(src, kCGEventLeftMouseDown, off, kCGMouseButtonLeft);
+        CGEventRef pu = ucu_mouse(src, kCGEventLeftMouseUp, off, kCGMouseButtonLeft);
+        ucu_post_stamped(pd, pid, wid, off, 1, 1, 0, group);
+        usleep(1000);
+        ucu_post_stamped(pu, pid, wid, off, 2, 1, 0, group);
+        if (pd) CFRelease(pd);
+        if (pu) CFRelease(pu);
+        usleep(100000);
+    }
+
+    int n = MAX(1, MIN(count, 3));
+    for (int i = 1; i <= n; i++) {
+        CGEventRef d = ucu_mouse(src, down, screen, mb);
+        CGEventRef u = ucu_mouse(src, up, screen, mb);
+        ucu_post_stamped(d, pid, wid, local, 3, i, right ? 1 : 0, group);
+        usleep(30000); // NSButton's tracking loop must see the down before the up
+        ucu_post_stamped(u, pid, wid, local, 3, i, right ? 1 : 0, group);
+        if (d) CFRelease(d);
+        if (u) CFRelease(u);
+        if (i < n) usleep(80000);
+    }
+    if (src) CFRelease(src);
+    ucu_end_gesture();
+    return 1;
+}
+
+int ucu_scroll(int pid, uint32_t wid, double x, double y, double wx, double wy,
+               int dx, int dy, char **err) {
+    UCU_POOL;
+    if (!ucu_begin_gesture(err)) return 0;
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGPoint screen = CGPointMake(x, y), local = CGPointMake(wx, wy);
+    wid = ucu_input_window(pid, wid, &local);
+    int steps = ucu_scroll_steps(dx, dy);
+    for (int i = 0; i < steps; i++) {
+        CGEventRef e = CGEventCreateScrollWheelEvent2(src, kCGScrollEventUnitPixel, 2,
+                                                      ucu_scroll_part(dy, steps, i), ucu_scroll_part(dx, steps, i), 0);
+        if (!e) continue;
+        CGEventSetFlags(e, 0);
+        CGEventSetLocation(e, screen);
+        SL.setInt(e, F_TARGET_PID, pid);
+        SL.setInt(e, F_WINDOW, wid);
+        SL.setInt(e, F_WINDOW_UNDER, wid);
+        SL.setInt(e, F_WINDOW_HANDLING, wid);
+        SL.setLoc(e, local);
+        SL.post(pid, e);
+        CFRelease(e);
+        usleep(16000);
+    }
+    if (src) CFRelease(src);
+    ucu_end_gesture();
+    return 1;
+}
+
+int ucu_drag(int pid, uint32_t wid, double x1, double y1, double x2, double y2,
+             double win_x, double win_y, char **err) {
+    UCU_POOL;
+    if (!ucu_begin_gesture(err)) return 0;
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    int64_t group = ucu_group_id();
+    CGPoint shift = CGPointZero;
+    wid = ucu_input_window(pid, wid, &shift);
+    void (^post)(CGEventType, double, double) = ^(CGEventType type, double px, double py) {
+        CGEventRef e = ucu_mouse(src, type, CGPointMake(px, py), kCGMouseButtonLeft);
+        ucu_post_stamped(e, pid, wid, CGPointMake(px - win_x + shift.x, py - win_y + shift.y), 3, 1, 0, group);
+        if (e) CFRelease(e);
+    };
+    post(kCGEventMouseMoved, x1, y1);
+    usleep(15000);
+    post(kCGEventLeftMouseDown, x1, y1);
+    usleep(60000);
+    const int steps = 24;
+    for (int i = 1; i <= steps; i++) {
+        double t = (double)i / steps;
+        post(kCGEventLeftMouseDragged, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+        usleep(10000);
+    }
+    post(kCGEventLeftMouseUp, x2, y2);
+    usleep(60000);
+    if (src) CFRelease(src);
+    ucu_end_gesture();
+    return 1;
+}
+
+// ucu_post_key sends a key press to one process through the private channel, or the
+// public one where SkyLight is missing.
+static void ucu_post_key(pid_t pid, CGEventRef e) {
+    ucu_sl_load();
+    if (SL.post && SL.setInt) {
+        SL.setInt(e, F_TARGET_PID, pid);
+        SL.post(pid, e);
+    } else {
+        CGEventPostToPid(pid, e);
+    }
+}
+
+void ucu_key_event(int pid, int keycode, uint64_t flags, int down) {
+    CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)keycode, down != 0);
+    if (!e) return;
+    CGEventSetFlags(e, (CGEventFlags)flags);
+    ucu_post_key(pid, e);
+    CFRelease(e);
+}
+
+void ucu_unicode_event(int pid, const uint16_t *chars, int len) {
+    for (int down = 1; down >= 0; down--) {
+        CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down != 0);
+        if (!e) return;
+        CGEventSetFlags(e, 0);
+        CGEventKeyboardSetUnicodeString(e, (UniCharCount)len, chars);
+        CGEventPostToPid(pid, e);
+        CFRelease(e);
+    }
+}

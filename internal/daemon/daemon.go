@@ -1,0 +1,280 @@
+// Package daemon runs the shared engine process and connects clients to it.
+//
+// One daemon per user owns accessibility, capture, input and the cursor overlay, so any
+// number of MCP sessions and CLI calls share element ids and never interleave events.
+// It listens on a unix socket in UCU's own directory and exits when idle.
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"ucu/internal/browser"
+	"ucu/internal/control"
+	"ucu/internal/engine"
+	"ucu/internal/fileutil"
+	"ucu/internal/journal"
+	"ucu/internal/macos"
+	"ucu/internal/version"
+)
+
+const idleExit = 30 * time.Minute
+
+// Request is one message from a client.
+type Request struct {
+	// Op names a request; a tool call has none. "hello", "doctor", "pause", "resume",
+	// "setup", "show", "shutdown", "record_start", "record_stop", "locate",
+	// "requests.answer", "requests.screenshot"; "requests.subscribe" and "browser_link"
+	// turn the connection into an event stream and the extension's link.
+	Op      string          `json:"op,omitempty"`
+	Session string          `json:"session,omitempty"`
+	Client  string          `json:"client,omitempty"` // the program behind the call, named in prompts
+	Name    string          `json:"name,omitempty"`   // record_start
+	Mark    *engine.Mark    `json:"mark,omitempty"`   // locate
+	PID     int             `json:"pid,omitempty"`    // browser_link: the browser process
+	Tool    string          `json:"tool,omitempty"`
+	Args    json.RawMessage `json:"args,omitempty"`
+	// Seq numbers the requests of a connection; tool calls run side by side and each
+	// response carries the number of its request.
+	Seq uint64 `json:"seq,omitempty"`
+	// Holds: the connection carries the session for the session's whole life (an MCP
+	// server), so the session ends when the connection closes.
+	Holds bool `json:"holds,omitempty"`
+
+	OriginEnv []string        `json:"originEnv,omitempty"` // requests.subscribe
+	Answer    *control.Answer `json:"answer,omitempty"`    // requests.answer
+	ID        string          `json:"id,omitempty"`        // requests.screenshot
+}
+
+// Response answers one Request.
+type Response struct {
+	Version  string         `json:"version"`
+	Seq      uint64         `json:"seq,omitempty"`
+	Result   *engine.Result `json:"result,omitempty"`
+	Info     string         `json:"info,omitempty"`
+	Resident bool           `json:"resident,omitempty"` // opened by the user: stays in the menu bar
+	Error    string         `json:"error,omitempty"`    // the request failed
+	PNG      []byte         `json:"png,omitempty"`      // requests.screenshot
+	Found    map[string]any `json:"found,omitempty"`    // locate: where the marked element is now
+}
+
+// Dir is where the socket, lock and log live. Not the cache directory: a cleaning tool that
+// empties it takes the lock and socket from a running daemon, and the next client starts a
+// second one. UCU_HOME gives tests a daemon of their own.
+func Dir() string { return control.Home() }
+
+// SocketPath is the daemon's socket, which clients and the browser extension's native
+// messaging host connect to.
+func SocketPath() string { return filepath.Join(Dir(), "ucu.sock") }
+
+func quitPath() string { return filepath.Join(Dir(), "quit") }
+
+// QuitByUser reports that the user quit UCU from the menu bar and has not opened it since.
+func QuitByUser() bool {
+	_, err := os.Stat(quitPath())
+	return err == nil
+}
+
+// InstallExtension puts the browser extension shipped in UCU.app where Chrome loads it
+// from, and registers this binary with Chrome as the extension's host. A daemon with a
+// directory of its own (UCU_HOME, tests) leaves Chrome's settings alone.
+func InstallExtension() (string, error) {
+	exe, err := fileutil.Executable()
+	if err != nil {
+		return "", err
+	}
+	bundled := filepath.Join(filepath.Dir(filepath.Dir(exe)), "Resources", "chrome-extension")
+	return browser.Install(control.Home(), bundled, exe, os.Getenv("UCU_HOME") == "")
+}
+
+// LogPath is the action log: one line per tool call.
+func LogPath() string { return filepath.Join(Dir(), "actions.jsonl") }
+
+// ErrRunning: another daemon holds the lock for this directory.
+var ErrRunning = errors.New("another ucu daemon is already running")
+
+// daemon is the running daemon: its engine and controls, and what keeps it running.
+type daemon struct {
+	eng *engine.Engine
+	ctl *control.Controller
+	ln  net.Listener
+	// resident: the user opened UCU.app, so the daemon stays instead of exiting when idle.
+	resident atomic.Bool
+	// agents counts open connections that called a tool. An MCP session keeps its
+	// connection for the whole conversation, so the daemon (and what the user allowed for
+	// that session) stays until it ends.
+	agents atomic.Int32
+	// subscribers counts programs following what waits for the user; they keep the daemon.
+	subscribers atomic.Int32
+	last        atomic.Int64 // when a client last did something (Unix nanoseconds)
+	stopping    sync.Once
+}
+
+// Serve runs the daemon. It must be called on the main OS thread, which it gives to AppKit.
+// app is set when the user opened UCU.app itself: it shows its window and stays running
+// instead of exiting when idle.
+func Serve(app bool) error {
+	d := &daemon{}
+	d.resident.Store(app || os.Getenv("UCU_RESIDENT") == "1") // a replaced resident daemon passes this on
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(Dir(), "ucu.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	// A daemon that was just told to stop may still hold the lock for a moment.
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return ErrRunning
+		}
+	}
+	redirectOutput(filepath.Join(Dir(), "daemon.log")) // only now: it may clear the log of a running daemon
+	_ = lock.Truncate(0)
+	_, _ = lock.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0) // who holds the lock
+	_ = os.Remove(SocketPath())
+	if d.ln, err = net.Listen("unix", SocketPath()); err != nil {
+		return err
+	}
+	_ = os.Chmod(SocketPath(), 0o600)
+
+	_ = os.Remove(quitPath())
+	macos.InitApp()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	go func() {
+		log.Printf("%v, exiting", <-signals)
+		d.stop()
+	}()
+	macos.SetQuietApps(engine.QuietApps)
+	d.ctl = control.New()
+	d.eng = engine.New(d.ctl)
+	d.ctl.Start(control.Hooks{
+		RealInput: d.eng.RealInputToDialog,
+		Opened:    func() { d.resident.Store(true) },
+		Quit: func() {
+			_ = os.WriteFile(quitPath(), nil, 0o600) // the user's choice: a subscriber does not start it again
+			d.stop()
+		},
+	})
+	d.eng.Journal = journal.Open(LogPath())
+	if d.eng.CursorEnabled() {
+		macos.OverlayStart()
+	}
+	d.touch()
+	// UCU.app shows its window when opened by the user, and on its own when it lacks the
+	// permissions it needs (first launch), asking for each one in turn.
+	if exe, err := fileutil.Executable(); err == nil && (app || os.Getenv("UCU_HOME") == "") {
+		if _, inApp := fileutil.AppBundle(exe); app || (inApp && !macos.EssentialPermissions()) {
+			macos.ShowMainWindow(!macos.EssentialPermissions() || !macos.InputMonitoringGranted())
+		}
+	}
+	go d.exitWhenIdle()
+	go d.accept()
+	if _, err := InstallExtension(); err != nil {
+		log.Printf("browser extension: %v", err)
+	}
+	go func() { // the first text recognition of a new build takes about a minute
+		start := time.Now()
+		macos.WarmOCR()
+		log.Printf("text recognition ready after %s", time.Since(start).Round(time.Second))
+	}()
+	log.Printf("ucu %s daemon listening on %s", version.Identity(), SocketPath())
+	macos.RunApp()          // returns only through stop, which exits the process
+	runtime.KeepAlive(lock) // collected, the file would close and give up the lock while running
+	return nil
+}
+
+// touch notes that a client did something: the daemon is idle only from its last request.
+func (d *daemon) touch() { d.last.Store(time.Now().UnixNano()) }
+
+// exitWhenIdle ends a daemon that nobody opened once no agent or subscriber has been
+// connected for idleExit.
+func (d *daemon) exitWhenIdle() {
+	for range time.Tick(time.Minute) {
+		if !d.resident.Load() && d.agents.Load() == 0 && d.subscribers.Load() == 0 && time.Since(time.Unix(0, d.last.Load())) > idleExit {
+			log.Printf("idle for %s, exiting", idleExit)
+			d.stop()
+			return
+		}
+	}
+}
+
+func (d *daemon) accept() {
+	for {
+		conn, err := d.ln.Accept()
+		if err != nil {
+			return
+		}
+		go d.serve(conn)
+	}
+}
+
+// stop ends the daemon, however it was asked to. Stopping AppKit exits the process
+// without returning from its main loop, so what has to happen on the way out is done
+// first: no new connections (closing the listener removes the socket) and no window left
+// believing it is the key window.
+func (d *daemon) stop() {
+	d.stopping.Do(func() {
+		_ = d.ln.Close()
+		macos.KeyReleaseAll()
+		macos.StopApp()
+	})
+}
+
+// Doctor reports the permissions of the calling process.
+func Doctor() string {
+	mark := func(ok bool) string {
+		if ok {
+			return "granted"
+		}
+		return "MISSING"
+	}
+	return fmt.Sprintf("Accessibility: %s\nScreen Recording: %s\nInput Monitoring (pause shortcut): %s\nBackground pointer routing (SkyLight): %s\n",
+		mark(macos.AccessibilityTrusted(false)), mark(macos.ScreenRecordingGranted(false)),
+		mark(macos.InputMonitoringGranted()), mark(macos.SkyLightAvailable()))
+}
+
+// redirectOutput sends the daemon's log and any crash output to a file: started through
+// LaunchServices it has no terminal. The file is cleared once it passes 1 MB.
+func redirectOutput(path string) {
+	if info, err := os.Stat(path); err == nil && info.Size() > 1<<20 {
+		_ = os.Remove(path)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	_ = syscall.Dup2(int(f.Fd()), 1)
+	_ = syscall.Dup2(int(f.Fd()), 2)
+	_ = f.Close() // the log goes on through stderr
+}
+
+// setup asks macOS for each permission the daemon lacks; the system shows its prompts.
+// Only on the user's request (ucu setup).
+func setup() {
+	if !macos.AccessibilityTrusted(false) {
+		macos.AccessibilityTrusted(true)
+	}
+	if !macos.ScreenRecordingGranted(false) {
+		macos.ScreenRecordingGranted(true)
+	}
+	if !macos.InputMonitoringGranted() {
+		macos.RequestInputMonitoring()
+	}
+}

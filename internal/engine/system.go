@@ -1,0 +1,416 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"ucu/internal/macos"
+)
+
+func (e *Engine) listApps() Result {
+	apps, err := macos.Apps()
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	sort.Slice(apps, func(i, j int) bool { return strings.ToLower(apps[i].Name) < strings.ToLower(apps[j].Name) })
+	front := macos.FrontmostPID()
+	var b strings.Builder
+	for _, a := range apps {
+		fmt.Fprintf(&b, "%s (%s, pid %d)", a.Name, a.BundleID, a.PID)
+		if a.PID == front {
+			b.WriteString(" [user's frontmost app]")
+		}
+		if a.Hidden {
+			b.WriteString(" [hidden]")
+		}
+		b.WriteByte('\n')
+	}
+	return Result{Text: b.String()}
+}
+
+func (e *Engine) listWindows(a appArgs) Result {
+	app, err := resolveApp(a.App)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	wins, err := macos.Windows(app.PID)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	sort.Slice(wins, func(i, j int) bool { return wins[i].Order < wins[j].Order })
+	var b strings.Builder
+	fmt.Fprintf(&b, "Windows of %s (pid %d), front to back:\n", app.Name, app.PID)
+	for _, w := range wins {
+		if !usableWindow(w) {
+			continue
+		}
+		state := "visible"
+		if !w.Onscreen {
+			state = "not on screen"
+		}
+		fmt.Fprintf(&b, "%d %q %dx%d pt at %d,%d %s\n", w.ID, w.Title, int(w.W), int(w.H), int(w.X), int(w.Y), state)
+	}
+	return Result{Text: b.String()}
+}
+
+type openArgs struct {
+	App string `json:"app"`
+}
+
+// openApp launches without activating, then returns the first window's state.
+func (e *Engine) openApp(session string, a openArgs) Result {
+	if strings.TrimSpace(a.App) == "" {
+		return errorResult("app is required")
+	}
+	// Apps that activate themselves on launch (Chromium, Electron) start only once the
+	// user pauses; any app that takes the keyboard anyway is sent back behind theirs.
+	if _, err := resolveApp(a.App); err != nil && macos.SelfActivates(a.App) { // not running yet
+		if err := waitUserIdle(); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	prev := macos.KeyboardPID()
+	pid, err := macos.LaunchApp(a.App)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	note := ""
+	giveBack := func() {
+		if prev != 0 && prev != pid && inFront(pid) {
+			_ = macos.Activate(prev, 0)
+			note = " It brought itself forward; your app was put back in front."
+		}
+	}
+	// Cursor comes forward only once its window has loaded, after this call has returned.
+	defer guardFocusFrom(pid, prev, 10*time.Second)
+	pidSpec := strconv.Itoa(pid)
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		giveBack()
+		if t, err := targetNoReopen(pidSpec, ""); err == nil {
+			time.Sleep(300 * time.Millisecond)
+			giveBack()
+			opened := fmt.Sprintf("Opened %s in the background (pid %d).%s", t.app.Name, pid, note)
+			if h := e.hintOnce(session, t.app); h != "" {
+				opened += "\nTip: " + h
+			}
+			return e.state(t, opened, appArgs{}.optsFor(session, false))
+		}
+	}
+	giveBack()
+	return Result{Text: fmt.Sprintf("Started %s (pid %d) in the background; it has no visible window yet.%s", a.App, pid, note)}
+}
+
+type actionArgs struct {
+	appArgs
+	Element flexInt `json:"element"`
+	Target  string  `json:"target"`
+	Action  string  `json:"action"`
+}
+
+func (e *Engine) performAction(session string, a actionArgs) Result {
+	if isDesktop(a.App) {
+		return e.desktopPress(session, int(a.Element), a.Action, a.AllowFocusChange)
+	}
+	t, err := resolveTarget(a.App, a.Window)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	n, err := elementFor(t, a.Element, a.Target, "")
+	if err == nil && n == nil {
+		err = fmt.Errorf("pass element (an id from get_app_state) or target (its label)")
+	}
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	opening := strings.EqualFold(strings.TrimPrefix(a.Action, "AX"), "ShowMenu")
+	if opening {
+		if err := focusGate(a.AllowFocusChange, "ShowMenu opens a menu, which"); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+		return errorResult("%v", err)
+	}
+	switch act := strings.TrimPrefix(a.Action, "AX"); act {
+	case "Press", "Confirm", "Pick":
+		if err := e.confirmRisky(session, t, "perform", n.Label); err != nil {
+			return errorResult("%v", err)
+		}
+		if err := e.confirmPayment(session, t, n); err != nil {
+			return errorResult("%v", err)
+		}
+	default: // an action of the app's own says what it does by its name ("Delete")
+		if err := e.confirmRisky(session, t, "perform", act); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	opt := a.optsFor(session, true)
+	e.begin(t, n.X+n.W/2, n.Y+n.H/2, true, &opt)
+	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, t.win.ID)
+	if err := macos.AXPerform(t.app.PID, t.win.ID, n.ID, a.Action); err != nil {
+		e.cursorFail(session)
+		return errorResult("%v", err)
+	}
+	e.cursorClick(session)
+	if opening {
+		e.menus.arm(t.app.PID)
+	}
+	settleDirect(&opt)
+	return e.state(t, fmt.Sprintf("Performed %s on %s.", a.Action, describe(n, t, 0, 0)), opt)
+}
+
+type menuArgs struct {
+	appArgs
+	Path string `json:"path"`
+}
+
+func (e *Engine) invokeMenu(session string, a menuArgs) Result {
+	t, err := resolveTarget(a.App, a.Window)
+	if err != nil {
+		// The menu bar belongs to the app, so a windowless app (just launched, or with
+		// its last document closed) can still be asked for "File > New".
+		app, aerr := resolveApp(a.App)
+		if aerr != nil || a.Window != "" {
+			return errorResult("%v", err)
+		}
+		return e.invokeMenuWindowless(session, app, a)
+	}
+	path := menuPath(a.Path)
+	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+		return errorResult("%v", err)
+	}
+	if len(path) > 0 {
+		if err := e.confirmRisky(session, t, "choose", path[len(path)-1]); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	opt := a.optsFor(session, true)
+	e.begin(t, 0, 0, false, &opt)
+	var err2 error
+	if a.Foreground {
+		// An active app refreshes which items apply to its document and selection.
+		err = e.inForeground(t, nil, func() {
+			for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(100 * time.Millisecond) {
+				if err2 = macos.AXMenu(t.app.PID, path); err2 != macos.ErrMenuDisabled || time.Now().After(deadline) {
+					return
+				}
+			}
+		})
+		if err == nil {
+			err = err2
+		}
+	} else {
+		// A background app applies items that act on a document or selection (Bold, Select
+		// All, Close) to its key window only, and keeps them disabled while it has none.
+		macos.KeyWindow(t.app.PID, t.win.ID)
+		for deadline := time.Now().Add(300 * time.Millisecond); ; time.Sleep(100 * time.Millisecond) {
+			if err = macos.AXMenu(t.app.PID, path); !errors.Is(err, macos.ErrMenuDisabled) || time.Now().After(deadline) {
+				break
+			}
+		}
+		if errors.Is(err, macos.ErrMenuDisabled) {
+			err = fmt.Errorf("menu item is disabled for this window (it may not apply to what is selected); foreground=true brings the app forward and tries again")
+		}
+	}
+	if err != nil {
+		e.cursorFail(session)
+		return errorResult("%v", err)
+	}
+	settle()
+	return e.state(t, fmt.Sprintf("Chose menu %s.", strings.Join(path, " > ")), opt)
+}
+
+func menuPath(spec string) []string {
+	var path []string
+	for _, p := range strings.Split(spec, ">") {
+		if p = strings.TrimSpace(p); p != "" {
+			path = append(path, p)
+		}
+	}
+	return path
+}
+
+func (e *Engine) invokeMenuWindowless(session string, app macos.App, a menuArgs) Result {
+	path := menuPath(a.Path)
+	if err := yieldToUser(app.PID, app.Name); err != nil {
+		return errorResult("%v", err)
+	}
+	if len(path) > 0 {
+		if err := e.confirmRisky(session, target{app: app}, "choose", path[len(path)-1]); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	if !a.AllowFocusChange {
+		guardFocus(app.PID)
+	}
+	if err := macos.AXMenu(app.PID, path); err != nil {
+		return errorResult("%v", err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if t, err := targetNoReopen(strconv.Itoa(app.PID), ""); err == nil {
+			return e.state(t, fmt.Sprintf("Chose menu %s; it opened this window.", strings.Join(path, " > ")), a.opts(true))
+		}
+	}
+	return Result{Text: fmt.Sprintf("Chose menu %s in %s; it has no window yet.", strings.Join(path, " > "), app.Name)}
+}
+
+type stateArgs struct {
+	appArgs
+	Scope    flexInt   `json:"scope"`
+	Overview bool      `json:"overview"`
+	OCR      *bool     `json:"ocr"`
+	Annotate bool      `json:"annotate"`
+	Zoom     []float64 `json:"zoom"`
+}
+
+func (e *Engine) getAppState(session string, a stateArgs) Result {
+	t, err := resolveTarget(a.App, a.Window)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	if len(a.Zoom) > 0 {
+		return e.zoom(t, a.Zoom)
+	}
+	opt := a.optsFor(session, false)
+	opt.scope, opt.overview, opt.annotate = int(a.Scope), a.Overview, a.Annotate
+	if a.OCR != nil {
+		opt.ocr = ocrOff
+		if *a.OCR {
+			opt.ocr = ocrOn
+		}
+	}
+	note := ""
+	if h := e.hintOnce(session, t.app); h != "" {
+		note = "Tip: " + h
+	}
+	return e.state(t, note, opt)
+}
+
+type windowArgs struct {
+	appArgs
+	Action string  `json:"action"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// manageWindow minimizes, restores, moves, resizes or raises a window in the
+// background; raising only reorders the app's own windows.
+func (e *Engine) manageWindow(session string, a windowArgs) Result {
+	t, err := resolveTarget(a.App, a.Window)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	x, y, w, h := a.X, a.Y, a.Width, a.Height
+	if a.Action == "resize" && (w <= 0 || h <= 0) {
+		return errorResult("resize needs width and height in points")
+	}
+	if !a.AllowFocusChange {
+		guardFocus(t.app.PID)
+	}
+	if err := macos.AXWindow(t.app.PID, t.win.ID, a.Action, x, y, w, h); err != nil {
+		return errorResult("%v", err)
+	}
+	// Apps can accept the request and ignore it (a window that cannot minimize, a
+	// minimum size); read the window back before reporting success.
+	took := func() bool {
+		switch a.Action {
+		case "minimize", "unminimize":
+			return macos.AXWindowMinimized(t.app.PID, t.win.ID) == (a.Action == "minimize")
+		case "close":
+			_, open := appWindows(t.app.PID)[t.win.ID]
+			return !open
+		case "move", "resize":
+			now, err := resolveWindow(t.app, strconv.Itoa(int(t.win.ID)))
+			if err != nil {
+				return false
+			}
+			if a.Action == "move" {
+				return math.Abs(now.X-x) < 2 && math.Abs(now.Y-y) < 2
+			}
+			return math.Abs(now.W-w) < 2 && math.Abs(now.H-h) < 2
+		}
+		return true
+	}
+	ok := false
+	wait := 1500 * time.Millisecond
+	if a.Action == "close" {
+		wait = 3 * time.Second // closing animates; Finder takes over 1.5 s
+	}
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline) && !ok; time.Sleep(100 * time.Millisecond) {
+		ok = took()
+	}
+	switch {
+	case !ok && a.Action == "close":
+		note := "The window did not close."
+		if snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
+			for _, n := range snap.Nodes {
+				if n.Role == "AXSheet" {
+					note = "The window is still open: the app asks about unsaved changes in the sheet below."
+					break
+				}
+			}
+		}
+		return e.state(t, note, a.optsFor(session, true))
+	case !ok:
+		return errorResult("%s was accepted but the window did not change (the app may not allow it)", a.Action)
+	case a.Action == "close":
+		return Result{Text: fmt.Sprintf("Closed window %d %q of %s.", t.win.ID, t.win.Title, t.app.Name)}
+	}
+	return e.state(t, fmt.Sprintf("Window %s done.", a.Action), a.optsFor(session, true))
+}
+
+type menusArgs struct {
+	App  string `json:"app"`
+	Path string `json:"path"`
+}
+
+// listMenus shows an app's menu bar, or one menu, without opening anything.
+func (e *Engine) listMenus(session string, a menusArgs) Result {
+	app, err := resolveApp(a.App)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	path := menuPath(a.Path)
+	if w, err := resolveWindow(app, ""); err == nil {
+		macos.KeyWindow(app.PID, w.ID) // items listed as invoke_menu finds them (see invokeMenu)
+	}
+	items, err := macos.AXMenus(app.PID, path)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	var b strings.Builder
+	if len(path) == 0 {
+		fmt.Fprintf(&b, "Menus of %s (pass path to list one):\n", app.Name)
+	} else {
+		fmt.Fprintf(&b, "%s menu %s (invoke_menu takes these titles joined by >):\n", app.Name, strings.Join(path, " > "))
+	}
+	writeMenus(&b, items, 1)
+	return Result{Text: b.String()}
+}
+
+func writeMenus(b *strings.Builder, items []macos.MenuItem, depth int) {
+	for _, it := range items {
+		if it.Separator {
+			continue
+		}
+		b.WriteString(strings.Repeat("  ", depth) + it.Title)
+		if it.Shortcut != "" {
+			b.WriteString("  " + it.Shortcut)
+		}
+		if it.Disabled {
+			b.WriteString("  (disabled)")
+		}
+		if it.Count > 0 && len(it.Items) == 0 {
+			fmt.Fprintf(b, "  ▸ %d", it.Count)
+		}
+		b.WriteString("\n")
+		writeMenus(b, it.Items, depth+1)
+	}
+}

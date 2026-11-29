@@ -1,0 +1,225 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"ucu/internal/macos"
+)
+
+type pointArgs struct {
+	Element flexInt  `json:"element"`
+	X       *float64 `json:"x"`
+	Y       *float64 `json:"y"`
+	Target  string   `json:"target"` // the element's text, instead of an id or a point
+	Role    string   `json:"role"`
+}
+
+// resolvePoint turns an element id or screenshot pixels into a global point, plus the
+// accessibility element there when one is known.
+func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *macos.Node, error) {
+	switch {
+	case p.Element == 0 && strings.TrimSpace(p.Target) != "":
+		n, err := locateText(t, p.Target, p.Role)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		return n.X + n.W/2, n.Y + n.H/2, n, nil
+	case p.Element != 0:
+		n, err := macos.AXInfo(t.app.PID, t.win.ID, int(p.Element))
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		if n.W <= 0 || n.H <= 0 {
+			return 0, 0, nil, fmt.Errorf("element %d has no on-screen frame", p.Element)
+		}
+		return n.X + n.W/2, n.Y + n.H/2, n, nil
+	case p.X != nil && p.Y != nil:
+		if !t.view.Contains(*p.X, *p.Y) {
+			w, h := t.view.PixelSize()
+			return 0, 0, nil, fmt.Errorf("(%g,%g) is outside the %dx%d screenshot of this window", *p.X, *p.Y, w, h)
+		}
+		gx, gy := t.view.ToGlobal(*p.X, *p.Y)
+		n, _ := macos.AXHit(t.app.PID, t.win.ID, gx, gy)
+		return gx, gy, n, nil
+	case required:
+		return 0, 0, nil, errors.New("pass element (an id from get_app_state) or x and y")
+	}
+	return t.win.X + t.win.W/2, t.win.Y + t.win.H/2, nil, nil
+}
+
+func describe(n *macos.Node, t target, gx, gy float64) string {
+	if n == nil {
+		px, py := t.view.ToPixel(gx, gy)
+		return fmt.Sprintf("(%d,%d)", px, py)
+	}
+	s := fmt.Sprintf("%d %s", n.ID, roleName(*n))
+	if n.Label != "" {
+		s += " " + strconv.Quote(clip(n.Label, 60))
+	}
+	return s
+}
+
+type scrollArgs struct {
+	appArgs
+	pointArgs
+	Direction string  `json:"direction"`
+	Amount    float64 `json:"amount"`
+}
+
+func (e *Engine) scroll(session string, a scrollArgs) Result {
+	t, err := resolveTarget(a.App, a.Window)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	gx, gy, node, err := resolvePoint(t, a.pointArgs, false)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	pages := a.Amount
+	if pages <= 0 {
+		pages = 1
+	}
+	pages = math.Min(pages, 10)
+	// A page is the scroll area's at the point, else the window's: what a point hits is
+	// mostly a row or a button, and a page of that is a few points.
+	scroller := node != nil && (node.Role == "AXScrollArea" || node.Role == "AXWebArea")
+	span := t.win.H
+	if scroller && node.H > 0 {
+		span = math.Min(node.H, t.win.H)
+	}
+	if a.Direction == "left" || a.Direction == "right" {
+		span = t.win.W
+		if scroller && node.W > 0 {
+			span = math.Min(node.W, t.win.W)
+		}
+	}
+	dist := int(pages * span * 0.8)
+	dx, dy := 0, 0
+	switch a.Direction {
+	case "", "down":
+		dy = -dist
+	case "up":
+		dy = dist
+	case "left":
+		dx = dist
+	case "right":
+		dx = -dist
+	default:
+		return errorResult("direction must be up, down, left or right")
+	}
+	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+		return errorResult("%v", err)
+	}
+	opt := a.optsFor(session, true)
+	opt.blind = true // what a scroll does shows in the picture; the elements often stay the same
+	e.begin(t, gx, gy, true, &opt)
+	e.moveCursor(session, gx, gy, t.win.ID)
+	scroll := func() error { return macos.Scroll(t.input(), gx, gy, dx, dy) }
+	if a.Foreground {
+		scroll = func() error {
+			return e.inForeground(t, [][2]float64{{gx, gy}}, func() { macos.HIDScroll(gx, gy, dx, dy) })
+		}
+	}
+	if err := scroll(); err != nil {
+		e.cursorFail(session)
+		return errorResult("scroll failed: %v", err)
+	}
+	settle()
+	return e.state(t, fmt.Sprintf("Scrolled %s by %g page(s) at %s.", a.Direction, pages, describe(node, t, gx, gy)), opt)
+}
+
+type hoverArgs struct {
+	appArgs
+	pointArgs
+	Seconds float64 `json:"seconds"`
+}
+
+// hover rests the real pointer on a point so the app shows what it shows on hover: a
+// tooltip, a highlighted row, a web page's hover menu or :hover style. Apps track only
+// the real pointer, and only in the active window, so this cannot be done in the
+// background: like foreground=true it waits for the user to pause, brings the app
+// forward, and puts the user's app and pointer back afterwards. The state and the
+// screenshot are taken while the pointer is still there.
+func (e *Engine) hover(session string, a hoverArgs) Result {
+	t, err := resolveTarget(a.App, a.Window)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	gx, gy, node, err := resolvePoint(t, a.pointArgs, true)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	dwell := a.Seconds
+	if dwell <= 0 {
+		dwell = 0.6
+	}
+	dwell = math.Min(dwell, 5)
+	opt := a.optsFor(session, true)
+	opt.takesFocus = true
+	if a.Screenshot == nil {
+		opt.shot = shotAlways // what hovering shows is mostly visual
+	}
+	var r Result
+	err = e.inForeground(t, [][2]float64{{gx, gy}}, func() {
+		macos.HIDMove(gx, gy)
+		time.Sleep(time.Duration(dwell * float64(time.Second)))
+		r = e.state(t, fmt.Sprintf("Hovering over %s with the real pointer; this is the window while it rests there. "+
+			"The user's app and pointer were put back afterwards.", describe(node, t, gx, gy)), opt)
+	})
+	if err != nil {
+		return errorResult("hover failed: %v", err)
+	}
+	return r
+}
+
+type dragArgs struct {
+	appArgs
+	FromX float64 `json:"from_x"`
+	FromY float64 `json:"from_y"`
+	ToX   float64 `json:"to_x"`
+	ToY   float64 `json:"to_y"`
+}
+
+func (e *Engine) drag(session string, a dragArgs) Result {
+	t, err := resolveTarget(a.App, a.Window)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	if !t.view.Contains(a.FromX, a.FromY) || !t.view.Contains(a.ToX, a.ToY) {
+		w, h := t.view.PixelSize()
+		return errorResult("drag points must lie inside the %dx%d screenshot", w, h)
+	}
+	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+		return errorResult("%v", err)
+	}
+	opt := a.optsFor(session, true)
+	opt.blind = true
+	e.begin(t, 0, 0, false, &opt)
+	x1, y1 := t.view.ToGlobal(a.FromX, a.FromY)
+	x2, y2 := t.view.ToGlobal(a.ToX, a.ToY)
+	e.moveCursor(session, x1, y1, t.win.ID)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { // the cursor travels with the drag
+		defer wg.Done()
+		e.moveCursor(session, x2, y2, t.win.ID)
+	}()
+	if a.Foreground {
+		err = e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() { macos.HIDDrag(x1, y1, x2, y2) })
+	} else {
+		err = macos.Drag(t.input(), x1, y1, x2, y2)
+	}
+	wg.Wait()
+	if err != nil {
+		e.cursorFail(session)
+		return errorResult("drag failed: %v", err)
+	}
+	settle()
+	return e.state(t, fmt.Sprintf("Dragged from (%g,%g) to (%g,%g).", a.FromX, a.FromY, a.ToX, a.ToY), opt)
+}

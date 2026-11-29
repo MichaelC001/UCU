@@ -1,0 +1,66 @@
+// Accessibility internals shared by the ax*.m files and the files that reach windows and
+// elements through them (desktop.m, foreground.m, input.m, sysdialog.m).
+#ifndef UCU_AX_INTERNAL_H
+#define UCU_AX_INTERNAL_H
+
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+
+// Private: the window an element belongs to.
+extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identifier);
+
+// ax_registry.m: element registries, the per-app lock, and each process's web accessibility.
+
+// Elements handed out for one window. Ids survive across snapshots while the
+// underlying element is alive, so an agent's earlier ids keep pointing at the same control.
+@interface UCURegistry : NSObject
+@property(nonatomic) int nextId;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *elements;  // id -> AXUIElementRef
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *web; // id -> inside web content
+- (int)idForElement:(AXUIElementRef)el web:(BOOL)web;
+- (AXUIElementRef)elementForId:(int)ident;
+// Replaces the element set with a fresh walk while keeping ids of surviving elements.
+- (void)beginSnapshot;
+- (void)endSnapshot;
+@end
+
+id ucu_ax_lock(int pid); // guards the registries of one app (0: the desktop)
+UCURegistry *ucu_registry(int pid, uint32_t wid);
+void ucu_registry_drop(int pid, uint32_t wid);
+BOOL ucu_enable_web_accessibility(int pid, AXUIElementRef app); // YES when newly enabled
+double ucu_web_warmup_age(int pid); // seconds since web accessibility was enabled, -1 if never
+BOOL ucu_web_settled(int pid, BOOL settle); // a process whose empty groups were already waited for
+
+// ax_window.m: the element of a window, also on another Space or shown inside another window.
+AXUIElementRef ucu_window_element(AXUIElementRef app, uint32_t wid); // +1 retained or NULL
+AXUIElementRef ucu_window_element_own(AXUIElementRef app, uint32_t wid); // the same, without searching other Spaces
+uint32_t ucu_hosted_window(int pid, uint32_t host, CGPoint *offset); // the hidden window a frame shows, or 0
+uint32_t ucu_hosted_window_in(NSArray *list, int pid, uint32_t host, CGPoint *offset); // the same, in a window list read already
+uint32_t ucu_window_id_of(AXUIElementRef el);
+uint32_t ucu_input_window(int pid, uint32_t wid, CGPoint *local); // the window that takes input for wid
+
+// ax_attr.m: attributes, read and turned into what agents see.
+id ucu_attr(AXUIElementRef el, CFStringRef name);
+NSString *ucu_nonempty(id v); // a string with something in it, or nil
+CGRect ucu_rect(id position, id size); // from AXValues; CGRectNull when either is missing
+CGRect ucu_frame(AXUIElementRef el);
+NSArray<NSString *> *ucu_actions(AXUIElementRef el);
+// The name an agent sees for an action: "AX" dropped, and for an app-defined action
+// (reported as "Name:Copy\nTarget:0x0\nSelector:(null)") only its name.
+NSString *ucu_action_label(NSString *raw);
+NSString *ucu_label(AXUIElementRef el, NSString *role);
+id ucu_value_json(id value, NSString *role, NSString *subrole);
+BOOL ucu_is_text_input(NSString *role, NSString *subrole);
+BOOL ucu_is_rich_editor(AXUIElementRef el, NSString *role);
+// An element as agents get it, in the one form snapshots and single elements share: id,
+// role and frame, then subrole, label, value, actions (by their labels, scrolling into
+// view left out), web, text input and rich editor where there are. Callers add the rest.
+NSMutableDictionary *ucu_node_json(AXUIElementRef el, int ident, NSString *role, NSString *subrole,
+                                   NSString *label, id value, CGRect frame, NSArray<NSString *> *actions, BOOL web);
+NSDictionary *ucu_element_json(AXUIElementRef el, int ident, BOOL web); // read here, with its focus and window
+
+// app.m: whether a running app is built on Chromium (Electron too), whose web content
+// has an accessibility tree only once asked for.
+BOOL ucu_app_is_chromium(int pid);
+
+#endif

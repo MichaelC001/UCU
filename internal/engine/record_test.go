@@ -1,0 +1,63 @@
+package engine
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// What goes into a password field, typed or set, never reaches the recording, while other
+// steps keep their text; a step that finishes after the stop is not saved.
+func TestRecordingKeepsNoPassword(t *testing.T) {
+	e := &Engine{}
+	dir, err := e.StartRecording(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := e.rec.Load()
+	password := &Mark{App: "com.example", Role: "AXTextField", Label: "Password", Secure: true}
+	rec.save("type_text", json.RawMessage(`{"app":"Example","target":"Password","text":"hunter2"}`), password, Result{})
+	rec.save("set_value", json.RawMessage(`{"app":"Example","element":5,"value":"hunter2"}`), password, Result{})
+	rec.save("type_text", json.RawMessage(`{"app":"Example","text":"hello"}`), &Mark{App: "com.example"}, Result{})
+	info, err := e.StopRecording()
+	if err != nil || !strings.HasSuffix(info, "(3 steps)") {
+		t.Fatalf("stop: %q, %v", info, err)
+	}
+	rec.save("type_text", json.RawMessage(`{"app":"Example","text":"late"}`), nil, Result{})
+
+	b, err := os.ReadFile(filepath.Join(dir, "steps.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := string(b)
+	if strings.Contains(saved, "hunter2") {
+		t.Errorf("the password was saved:\n%s", saved)
+	}
+	if !strings.Contains(saved, `"text":"hello"`) || strings.Count(saved, `"secure":true`) != 2 {
+		t.Errorf("other text and the password marks must be kept:\n%s", saved)
+	}
+	if strings.Contains(saved, "late") || strings.Count(saved, "\n") != 3 {
+		t.Errorf("only the steps before the stop are saved:\n%s", saved)
+	}
+}
+
+// Replay aims a step at the element found anew, keeps where manage_window puts a window on
+// the screen, and hands what went into a password field to the user.
+func TestReplanned(t *testing.T) {
+	found := map[string]any{"app": "42", "window": "7", "element": 12}
+	tool, a := Replanned("click", Mark{}, map[string]any{"app": "Notes", "window": "3", "x": 10, "y": 20}, found)
+	if tool != "click" || a["element"] != 12 || a["x"] != nil || a["y"] != nil || a["app"] != "42" || a["window"] != "7" {
+		t.Errorf("click: %s %v", tool, a)
+	}
+	_, a = Replanned("manage_window", Mark{}, map[string]any{"app": "Notes", "action": "move", "x": 10, "y": 20}, found)
+	if a["x"] != 10 || a["y"] != 20 || a["element"] != nil {
+		t.Errorf("manage_window: %v", a)
+	}
+	for _, tool := range []string{"type_text", "set_value"} {
+		if got, a := Replanned(tool, Mark{Secure: true}, map[string]any{"app": "Notes", "element": 5}, found); got != "ask_user" || a["window"] != "7" {
+			t.Errorf("%s into a password field: %s %v", tool, got, a)
+		}
+	}
+}

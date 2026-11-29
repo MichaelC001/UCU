@@ -1,0 +1,284 @@
+package engine
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"ucu/internal/macos"
+)
+
+// stateOpts shapes the state returned after a call.
+type stateOpts struct {
+	// What the caller is sent.
+	shot     shotMode // the screenshot
+	ocr      ocrMode  // text recognized on the screenshot
+	annotate bool     // element boxes and ids drawn on the screenshot
+	scope    int      // only this element's subtree
+	overview bool     // shallow listing with descendant counts
+	session  string   // whose view this is: changes are listed against what it saw last; "" lists all
+
+	// The action the state follows, if any; begin and settleDirect fill in the rest.
+	action     bool          // the call changed something: lead with what changed
+	takesFocus bool          // the agent allowed this action to bring the app forward
+	blind      bool          // the action went to bare coordinates: only pixels can confirm it
+	probe      *probe        // the window just before the action, for the verdict
+	retry      time.Duration // read once more after this long if the elements show no change yet
+}
+
+// shotMode is when the caller is sent the screenshot.
+type shotMode int
+
+const (
+	shotNever shotMode = iota
+	shotAlways
+	shotIfUnchanged // only when the elements cannot show what the action did
+)
+
+// ocrMode is when text is recognized on the screenshot.
+type ocrMode int
+
+const (
+	ocrAuto ocrMode = iota // when the screenshot is sent and the elements say too little
+	ocrOn
+	ocrOff
+)
+
+// stateExtra is what the listing shows besides the elements.
+type stateExtra struct {
+	notes   []string
+	ocr     []macos.TextBox
+	windows []macos.Window
+
+	only  map[int]bool // list only these elements: the ones an action changed
+	gone  []int        // ids that disappeared, listed with them
+	brief bool         // the agent knows this window: one header line is enough
+}
+
+type appArgs struct {
+	App              string `json:"app"`
+	Window           string `json:"window"`
+	Screenshot       *bool  `json:"screenshot"`
+	AllowFocusChange bool   `json:"allow_focus_change"`
+	Foreground       bool   `json:"foreground"`
+}
+
+// opts are the state options of a call whose listing is always a full one.
+func (a appArgs) opts(action bool) stateOpts { return a.optsFor("", action) }
+
+// optsFor are the state options of a session's call: after an action, the listing holds
+// what changed since the session last looked. Unless the agent says otherwise, looking at
+// a window sends its screenshot; an action sends it only when the elements show no change.
+func (a appArgs) optsFor(session string, action bool) stateOpts {
+	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session}
+	switch {
+	case a.Screenshot != nil && *a.Screenshot:
+		o.shot = shotAlways
+	case a.Screenshot != nil:
+		o.shot = shotNever
+	case action:
+		o.shot = shotIfUnchanged
+	default:
+		o.shot = shotAlways
+	}
+	return o
+}
+
+const overviewDepth = 3
+
+// state reads the window and puts it to the session: the note, whether the action did
+// anything, the elements (only those that changed when the session knows the window),
+// and the screenshot when it is sent.
+func (e *Engine) state(t target, note string, opt stateOpts) Result {
+	e.forgetClosed()
+	return e.present(e.observe(t, opt), note, opt)
+}
+
+// observation is the window as read for a state, before it is put to any session.
+type observation struct {
+	t          target         // with the frame read again: an action may have moved or resized it
+	notes      []string       // a window now in front of it, or that it is minimized
+	windows    []macos.Window // the app's other windows, when looking rather than acting
+	minimized  bool
+	snap       *macos.Snapshot
+	axErr      error
+	png        []byte // the picture: to send, to compare with the one before the action, or to read text in
+	captureErr error
+	send       bool // the picture goes to the caller
+	ocr        []macos.TextBox
+}
+
+// observe reads the window: the elements, and the picture and the text in it as far as
+// the options need them. After an action the elements come first, since they decide
+// whether the picture is needed; when looking, both are read side by side.
+func (e *Engine) observe(t target, opt stateOpts) observation {
+	if w, err := resolveWindow(t.app, strconv.Itoa(int(t.win.ID))); err == nil {
+		t.win = w
+		t.view = NewView(w.X, w.Y, w.W, w.H)
+	}
+	o := observation{t: t}
+	if opt.action {
+		// A dialog or new window the action opened now fronts the app.
+		if front, err := resolveWindow(t.app, ""); err == nil && front.ID != t.win.ID {
+			o.notes = append(o.notes, fmt.Sprintf("Window %d %q is now in front of this app; pass window=%d to work in it.", front.ID, front.Title, front.ID))
+		}
+	} else {
+		o.windows = otherWindows(t)
+	}
+	o.minimized = macos.AXWindowMinimized(t.app.PID, t.win.ID)
+	if o.minimized {
+		o.notes = append(o.notes, "This window is minimized: it has no picture, but its elements still work. manage_window action=unminimize restores it.")
+	}
+
+	readTree := func() {
+		depth := 0
+		if opt.overview {
+			depth = overviewDepth
+		}
+		start := time.Now()
+		o.snap, o.axErr = macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, opt.scope, depth)
+		trace("ax snapshot", start)
+	}
+	capture := func() {
+		if o.minimized {
+			return
+		}
+		pw, ph := t.view.PixelSize()
+		start := time.Now()
+		o.png, o.captureErr = macos.CaptureWindow(t.win.ID, pw, ph)
+		trace("capture", start)
+	}
+
+	o.send = opt.shot == shotAlways
+	if !opt.action && (o.send || opt.ocr == ocrOn) {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			readTree()
+		}()
+		capture()
+		<-done
+	} else {
+		readTree()
+		if opt.retry > 0 && opt.probe != nil && o.snap != nil && !opt.probe.treeChanged(o.snap) {
+			// The action returned before the app showed anything: wait the rest once.
+			time.Sleep(opt.retry)
+			readTree()
+		}
+		if opt.shot == shotIfUnchanged && (opt.probe == nil || o.snap == nil || !opt.probe.treeChanged(o.snap)) {
+			o.send = true // the elements do not tell what happened; the picture has to
+		}
+		if o.send || opt.ocr == ocrOn || opt.probe != nil && opt.probe.png != nil {
+			capture()
+		}
+	}
+
+	if o.png != nil && (opt.ocr == ocrOn || opt.ocr == ocrAuto && o.send && sparse(o.snap)) {
+		start := time.Now()
+		if boxes, err := macos.OCR(o.png); err == nil {
+			o.ocr = boxes
+		}
+		trace("ocr", start)
+	}
+	return o
+}
+
+// present puts an observation to the session the options name.
+func (e *Engine) present(o observation, note string, opt stateOpts) Result {
+	t, snap := o.t, o.snap
+	extra := stateExtra{notes: o.notes, ocr: o.ocr, windows: o.windows}
+	shot := shotOmitted
+	if o.send && !o.minimized {
+		if o.png != nil {
+			shot = "screenshot"
+		} else if o.captureErr != nil {
+			shot = "no screenshot (" + o.captureErr.Error() + "), would be"
+		}
+	}
+	var b strings.Builder
+	if note != "" {
+		b.WriteString(note + "\n")
+	}
+	if opt.probe != nil {
+		b.WriteString(opt.probe.verdict(snap, o.png) + "\n")
+	}
+	if snap != nil && opt.scope == 0 && !opt.overview && opt.session != "" {
+		d, known := e.diffSince(opt.session, t.key(), snap.Nodes)
+		if opt.action && known {
+			// The verdict above tells whether anything changed; this tells of the elements,
+			// when there is no verdict or they are as before. A window without elements (an
+			// app read from screenshots) has none to tell of.
+			if opt.probe == nil && !d.empty() || d.empty() && len(snap.Nodes) > 0 {
+				b.WriteString(d.summary() + "\n")
+			}
+			// After an action the agent already holds this window's elements: send what changed.
+			switch {
+			case d.empty():
+				snap = &macos.Snapshot{Title: snap.Title, Elided: true}
+				extra.brief = true
+			case d.brief(len(snap.Nodes)):
+				extra.only, extra.gone, extra.brief = d.touched, d.gone, true
+			}
+		}
+	}
+	b.WriteString(stateText(t, snap, shot, extra))
+	if o.axErr != nil {
+		b.WriteString("Accessibility tree unavailable: " + o.axErr.Error() + "\n")
+	}
+	r := Result{Text: b.String()}
+	if o.send && o.png != nil {
+		png := o.png
+		if opt.annotate && o.snap != nil {
+			png = macos.Annotate(png, annotationBoxes(o.snap.Nodes, t.view))
+		}
+		r.Images = [][]byte{png}
+	}
+	return r
+}
+
+// sparse reports a window whose accessibility tree says too little to act on.
+func sparse(s *macos.Snapshot) bool {
+	if s == nil {
+		return true
+	}
+	useful := 0
+	for _, n := range s.Nodes {
+		if n.Label != "" || n.Value != nil {
+			useful++
+		}
+	}
+	return useful < 4
+}
+
+func otherWindows(t target) []macos.Window {
+	all, err := macos.Windows(t.app.PID)
+	if err != nil {
+		return nil
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Order < all[j].Order })
+	var out []macos.Window
+	for _, w := range all {
+		if w.ID != t.win.ID && usableWindow(w) && w.Title != "" {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+const (
+	settleTime  = 150 * time.Millisecond
+	briefSettle = 40 * time.Millisecond
+)
+
+// settle gives the app a moment to react before the state is read back.
+func settle() { time.Sleep(settleTime) }
+
+// settleDirect is settle for an action delivered through accessibility: that call returns
+// once the app has handled it, so a short wait usually shows the result. If the elements
+// show no change yet, state waits out the rest of the usual time and reads once more.
+func settleDirect(opt *stateOpts) {
+	time.Sleep(briefSettle)
+	opt.retry = settleTime - briefSettle
+}

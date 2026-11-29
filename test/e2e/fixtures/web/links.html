@@ -1,0 +1,21 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Links Fixture</title></head>
+<body><h2>Links Fixture</h2>
+<p><a id="blank" target="_blank">New tab link</a></p>
+<p><a id="wrapped" target="_blank"><button>Button in a link</button></a></p>
+<form action="index.html" target="_blank"><input type="hidden" name="host" id="form"><button>Search in a new tab</button></form>
+<p><button id="pop">Pop up</button></p>
+<p><a id="same">Same tab link</a></p>
+<script>
+// The pages each element opens are named after this page (?host=), so the test tells
+// which page opened them.
+const host = new URLSearchParams(location.search).get('host') || '?';
+function log(type, e, extra) {
+  fetch('/log', {method: 'POST', body: JSON.stringify(Object.assign({host, type, trusted: e ? e.isTrusted : null}, extra || {}))});
+}
+for (const id of ['blank', 'wrapped', 'same']) document.getElementById(id).href = `index.html?host=${host}-${id}`;
+document.getElementById('form').value = `${host}-form`;
+document.addEventListener('click', e => log('click', e, {}));
+// A page that opens its own window from a click, as many sign-in and share buttons do.
+document.getElementById('pop').addEventListener('click', () => { window.open(`index.html?host=${host}-popup`); });
+log('load', null, {});
+</script></body></html>

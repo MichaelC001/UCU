@@ -1,0 +1,147 @@
+package control
+
+import (
+	"log"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"ucu/internal/agents"
+	"ucu/internal/l10n"
+	"ucu/internal/macos"
+	"ucu/internal/version"
+)
+
+// status is what the menu bar item, its panel and the window show. The native side reads
+// it in one place (internal/macos/ui_state.m), by these JSON names.
+type status struct {
+	Paused               bool           `json:"paused"`
+	Shortcut             string         `json:"shortcut"`
+	Shortcuts            [][2]string    `json:"shortcuts"` // the choices: value, title
+	Confirm              bool           `json:"confirm"`
+	Approvals            []approval     `json:"approvals"`
+	Activity             []activity     `json:"activity"`
+	Rules                []ruleRow      `json:"rules"`
+	NeedsInputMonitoring bool           `json:"needs_input_monitoring"`
+	Integrations         []agents.Agent `json:"integrations"`
+	Version              string         `json:"version"`
+}
+
+// approval is an app or site agents may always or never operate.
+type approval struct {
+	Label string `json:"label"`
+	Key   string `json:"key"`
+	Allow bool   `json:"allow"`
+}
+
+// ruleRow is a password dialog filled in without asking.
+type ruleRow struct {
+	Label string `json:"label"`
+	Key   string `json:"key"`
+}
+
+// push sends the current state to the menu bar item. Only copying the state holds c.mu:
+// naming apps, reading the keychain and the agents' settings can be slow, and pausing,
+// answers and approvals wait for c.mu. Pushes take turns, so the last state shown is the
+// latest.
+func (c *Controller) push() {
+	c.pushMu.Lock()
+	defer c.pushMu.Unlock()
+	c.mu.Lock()
+	cfg, paused, activities, names, rules := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows()
+	c.mu.Unlock()
+	approvals := []approval{} // an empty list, never null
+	for _, list := range []struct {
+		ids   []string
+		allow bool
+	}{{cfg.Allow, true}, {cfg.Deny, false}} {
+		for _, id := range list.ids {
+			approvals = append(approvals, approval{label(id, names), id, list.allow})
+		}
+	}
+	slices.SortStableFunc(approvals, func(a, b approval) int { return strings.Compare(a.Label, b.Label) })
+	macos.StatusUpdate(status{
+		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
+		Approvals: approvals, Activity: activities, Rules: rules,
+		NeedsInputMonitoring: !macos.InputMonitoringGranted(), Integrations: agents.List(false), Version: version.Version,
+	})
+}
+
+// label names an app or site in the lists of the menu and window, by the names agents
+// used for it when known.
+func label(id string, names map[string]string) string {
+	switch {
+	case id == "*":
+		return l10n.T("All Apps")
+	case id == Desktop.ID:
+		return Desktop.Name
+	case strings.HasPrefix(id, SitePrefix):
+		return strings.TrimPrefix(strings.TrimPrefix(id, SitePrefix), "https://")
+	case names[id] != "":
+		return names[id]
+	}
+	return macos.AppNameForBundle(id)
+}
+
+// statusAction applies a choice from the menu bar item.
+func (c *Controller) statusAction(action, arg string) {
+	switch action {
+	case "pause", "resume":
+		c.SetPaused(action == "pause")
+		return
+	case "quit":
+		if c.hooks.Quit != nil {
+			c.hooks.Quit()
+		}
+		return
+	case "opened":
+		if c.hooks.Opened != nil {
+			c.hooks.Opened()
+		}
+		return
+	case "connect": // may wait seconds on another agent's command line: not ahead of a pause
+		go func() {
+			if err := agents.Connect(arg); err != nil {
+				log.Printf("connecting %s: %v", arg, err)
+			}
+			agents.List(true)
+			c.push()
+		}()
+		return
+	case "rule_remove":
+		c.mu.Lock()
+		c.removeRule(arg)
+		c.mu.Unlock()
+		c.push()
+		return
+	case "input_monitoring_watch":
+		go func() { // install the shortcut as soon as the user grants access
+			for i := 0; i < 60 && !c.installShortcut(); i++ {
+				time.Sleep(3 * time.Second)
+			}
+			c.push()
+		}()
+		return
+	}
+	c.mu.Lock()
+	c.reload()
+	next := c.cfg.clone()
+	switch action {
+	case "shortcut":
+		next.PauseShortcut = arg
+	case "confirm":
+		on := arg == "on"
+		next.ConfirmRisky = &on
+	case "allow", "deny": // arg is a bundle id or "site:<origin>"
+		next.decide(arg, action == "allow")
+	case "revoke":
+		next.forget(arg)
+	}
+	if err := c.saveConfig(next); err != nil {
+		log.Printf("saving settings: %v", err)
+	}
+	c.mu.Unlock()
+	c.installShortcut()
+	c.push()
+}

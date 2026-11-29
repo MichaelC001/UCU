@@ -1,0 +1,234 @@
+// The accessibility element of a window: on the current Space, on another one, or shown
+// inside a larger window (an alert on macOS 27); and window management through it.
+#import "ax_internal.h"
+#import "bridge.h"
+#import "util.h"
+
+extern AXUIElementRef _AXUIElementCreateWithRemoteToken(CFDataRef token);
+
+uint32_t ucu_window_id_of(AXUIElementRef el) {
+    CGWindowID wid = 0;
+    if (_AXUIElementGetWindow(el, &wid) == kAXErrorSuccess) return wid;
+    id win = ucu_attr(el, kAXWindowAttribute);
+    if (win && _AXUIElementGetWindow((__bridge AXUIElementRef)win, &wid) == kAXErrorSuccess) return wid;
+    return 0;
+}
+
+static BOOL ucu_is_window(AXUIElementRef el, uint32_t wid) {
+    CGWindowID got = 0;
+    return _AXUIElementGetWindow(el, &got) == kAXErrorSuccess && got == wid &&
+           [ucu_attr(el, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXWindowRole];
+}
+
+// AXWindows lists only windows on the current Space. A window on another Space (one
+// opened behind a full-screen app, say) is reached by building elements from remote
+// tokens (pid, "coco", element id) and keeping the one that is this window; the layout
+// follows yabai (MIT). Found elements are cached, since the search makes many calls.
+static AXUIElementRef ucu_window_by_token(pid_t pid, uint32_t wid) {
+    static NSMutableDictionary<NSString *, id> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
+    NSString *key = [NSString stringWithFormat:@"%d:%u", pid, wid];
+    @synchronized (cache) {
+        id hit = cache[key];
+        if (hit && ucu_is_window((__bridge AXUIElementRef)hit, wid)) return (AXUIElementRef)CFRetain((__bridge CFTypeRef)hit);
+        [cache removeObjectForKey:key];
+    }
+    uint8_t token[20] = {0};
+    memcpy(token, &pid, sizeof(pid));
+    uint32_t magic = 0x636f636f;
+    memcpy(token + 8, &magic, sizeof(magic));
+    for (uint64_t elementID = 0; elementID < 0x2000; elementID++) {
+        memcpy(token + 12, &elementID, sizeof(elementID));
+        CFDataRef data = CFDataCreate(NULL, token, sizeof(token));
+        AXUIElementRef el = _AXUIElementCreateWithRemoteToken(data);
+        CFRelease(data);
+        if (!el) continue;
+        if (ucu_is_window(el, wid)) {
+            @synchronized (cache) { cache[key] = (__bridge id)el; }
+            return el;
+        }
+        CFRelease(el);
+    }
+    return NULL;
+}
+
+AXUIElementRef ucu_window_element_own(AXUIElementRef app, uint32_t wid) {
+    NSArray *windows = ucu_attr(app, kAXWindowsAttribute);
+    for (id w in windows) {
+        CGWindowID got = 0;
+        if (_AXUIElementGetWindow((__bridge AXUIElementRef)w, &got) == kAXErrorSuccess && got == wid)
+            return (AXUIElementRef)CFRetain((__bridge CFTypeRef)w);
+    }
+    // Off the current Space: the focused or main window is answered directly (and asking
+    // makes the app create the element).
+    for (NSString *name in @[(__bridge NSString *)kAXFocusedWindowAttribute, (__bridge NSString *)kAXMainWindowAttribute]) {
+        id w = ucu_attr(app, (__bridge CFStringRef)name);
+        if (w && ucu_is_window((__bridge AXUIElementRef)w, wid)) return (AXUIElementRef)CFRetain((__bridge CFTypeRef)w);
+    }
+    return NULL;
+}
+
+// An app's alert on macOS 27 (Electron's "open this file?" in Cursor, measured) shows in
+// a larger window around it, on the same centre, with no elements, while the alert's own
+// window is listed off screen: that one has the elements and takes clicks. Returns it for
+// the window that shows, with its offset inside, or 0.
+uint32_t ucu_hosted_window(int pid, uint32_t host, CGPoint *offset) {
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+    return ucu_hosted_window_in(list, pid, host, offset);
+}
+
+uint32_t ucu_hosted_window_in(NSArray *list, int pid, uint32_t host, CGPoint *offset) {
+    CGRect outer = CGRectNull;
+    for (NSDictionary *w in list) {
+        if ([w[(id)kCGWindowNumber] unsignedIntValue] != host) continue;
+        if (![w[(id)kCGWindowIsOnscreen] boolValue] ||
+            !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &outer)) return 0;
+    }
+    if (CGRectIsNull(outer)) return 0;
+    for (NSDictionary *w in list) {
+        if ([w[(id)kCGWindowOwnerPID] intValue] != pid || [w[(id)kCGWindowIsOnscreen] boolValue]) continue;
+        CGRect inner = CGRectNull;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &inner) ||
+            inner.size.width < 40 || inner.size.height < 40 || CGRectEqualToRect(inner, outer) ||
+            !CGRectContainsRect(outer, inner) ||
+            fabs(CGRectGetMidX(outer) - CGRectGetMidX(inner)) > 2 || fabs(CGRectGetMidY(outer) - CGRectGetMidY(inner)) > 2) continue;
+        if (offset) *offset = CGPointMake(inner.origin.x - outer.origin.x, inner.origin.y - outer.origin.y);
+        return [w[(id)kCGWindowNumber] unsignedIntValue];
+    }
+    return 0;
+}
+
+// The element of a hosted window: its own, or, for a sheet (a save prompt), the sheet
+// inside its document's window.
+static AXUIElementRef ucu_hosted_element(AXUIElementRef app, uint32_t inner) {
+    AXUIElementRef win = ucu_window_element_own(app, inner);
+    if (win) return win;
+    for (id w in ucu_attr(app, kAXWindowsAttribute)) {
+        for (id kid in ucu_attr((__bridge AXUIElementRef)w, kAXChildrenAttribute)) {
+            CGWindowID got = 0;
+            if ([ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXSheetRole] &&
+                _AXUIElementGetWindow((__bridge AXUIElementRef)kid, &got) == kAXErrorSuccess && got == inner)
+                return (AXUIElementRef)CFRetain((__bridge CFTypeRef)kid);
+        }
+    }
+    return NULL;
+}
+
+AXUIElementRef ucu_window_element(AXUIElementRef app, uint32_t wid) {
+    AXUIElementRef win = ucu_window_element_own(app, wid);
+    if (win) return win;
+    pid_t pid = 0;
+    AXUIElementGetPid(app, &pid);
+    if (!pid) return NULL;
+    uint32_t inner = ucu_hosted_window(pid, wid, NULL);
+    if (inner && (win = ucu_hosted_element(app, inner))) return win;
+    return ucu_window_by_token(pid, wid); // other windows off the current Space
+}
+
+// The window that takes input for the one an agent sees: the hosted alert if it shows in
+// another, with the point moved into it.
+uint32_t ucu_input_window(int pid, uint32_t wid, CGPoint *local) {
+    if (ucu_ax_quiet(pid)) return wid;
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 1.0);
+    AXUIElementRef own = ucu_window_element_own(app, wid);
+    CGPoint offset;
+    uint32_t inner = own ? 0 : ucu_hosted_window(pid, wid, &offset);
+    AXUIElementRef hosted = inner ? ucu_hosted_element(app, inner) : NULL;
+    CFRelease(app);
+    if (own) CFRelease(own);
+    if (!hosted) return wid;
+    CFRelease(hosted);
+    local->x -= offset.x;
+    local->y -= offset.y;
+    return inner;
+}
+
+// Whether the app has an accessibility element for a window. A window the user closed
+// that the app keeps for later is still in the window list, off screen, without one.
+int ucu_ax_window_present(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element(app, wid);
+        CFRelease(app);
+        if (!win) return 0;
+        CFRelease(win);
+        return 1;
+    }
+}
+
+// The window the app has focus in, on any desktop: the one its keys would go to, a panel
+// it opened over its other windows included.
+uint32_t ucu_ax_focused_window(int pid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        id win = ucu_attr(app, kAXFocusedWindowAttribute);
+        CFRelease(app);
+        CGWindowID wid = 0;
+        if (win) _AXUIElementGetWindow((__bridge AXUIElementRef)win, &wid);
+        return wid;
+    }
+}
+
+// Window management through accessibility: minimize, restore, move, resize, and raise
+// within the app (without activating the app). Minimized windows stay in AXWindows,
+// so they can be restored even though they cannot be captured.
+int ucu_ax_window(int pid, uint32_t wid, const char *action, double x, double y, double w, double h, char **err) {
+    UCU_POOL;
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementRef win = ucu_window_element(app, wid);
+    CFRelease(app);
+    if (!win) {
+        ucu_set_err(err, @"the app exposes no accessibility element for this window (it may be closing)");
+        return 0;
+    }
+    NSString *a = [NSString stringWithUTF8String:action];
+    AXError e = kAXErrorSuccess;
+    if ([a isEqualToString:@"minimize"] || [a isEqualToString:@"unminimize"]) {
+        e = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute, [a isEqualToString:@"minimize"] ? kCFBooleanTrue : kCFBooleanFalse);
+    } else if ([a isEqualToString:@"move"]) {
+        CGPoint p = CGPointMake(x, y);
+        AXValueRef v = AXValueCreate(kAXValueTypeCGPoint, &p);
+        e = AXUIElementSetAttributeValue(win, kAXPositionAttribute, v);
+        CFRelease(v);
+    } else if ([a isEqualToString:@"resize"]) {
+        CGSize s = CGSizeMake(w, h);
+        AXValueRef v = AXValueCreate(kAXValueTypeCGSize, &s);
+        e = AXUIElementSetAttributeValue(win, kAXSizeAttribute, v);
+        CFRelease(v);
+    } else if ([a isEqualToString:@"raise"]) {
+        e = AXUIElementPerformAction(win, kAXRaiseAction);
+    } else if ([a isEqualToString:@"close"]) {
+        // The window's own close button: works while the app is in the background, when
+        // the menu's Close is disabled for lack of a key window.
+        id button = ucu_attr(win, kAXCloseButtonAttribute);
+        e = button ? AXUIElementPerformAction((__bridge AXUIElementRef)button, kAXPressAction) : kAXErrorAttributeUnsupported;
+    } else {
+        CFRelease(win);
+        ucu_set_err(err, @"action must be minimize, unminimize, move, resize, raise or close");
+        return 0;
+    }
+    CFRelease(win);
+    if (e != kAXErrorSuccess) {
+        ucu_set_err(err, [NSString stringWithFormat:@"%@ failed (AX error %d)", a, e]);
+        return 0;
+    }
+    return 1;
+}
+
+// Whether the window is minimized (it then has no capturable pixels).
+int ucu_ax_window_minimized(int pid, uint32_t wid) {
+    UCU_POOL;
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementRef win = ucu_window_element(app, wid);
+    CFRelease(app);
+    if (!win) return 0;
+    int minimized = [ucu_attr(win, kAXMinimizedAttribute) boolValue];
+    CFRelease(win);
+    return minimized;
+}

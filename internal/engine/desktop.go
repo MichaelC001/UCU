@@ -1,0 +1,114 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"ucu/internal/macos"
+)
+
+type desktopArgs struct {
+	Display    int   `json:"display"`
+	Screenshot *bool `json:"screenshot"`
+}
+
+// getDesktopState shows one display plus the desktop's own controls: menu bar status
+// items, Dock items and the front app's menu titles.
+func (e *Engine) getDesktopState(a desktopArgs) Result {
+	screens, err := macos.Screens()
+	if err != nil || a.Display < 0 || a.Display >= len(screens) {
+		return errorResult("display must be 0..%d", len(screens)-1)
+	}
+	items, err := macos.DesktopSnapshot()
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	d := screens[a.Display]
+	view := NewView(d.X, d.Y, d.W, d.H)
+	pw, ph := view.PixelSize()
+
+	var b strings.Builder
+	b.WriteString("Displays:")
+	for i, s := range screens {
+		fmt.Fprintf(&b, " %d = %dx%d pt at %d,%d;", i, int(s.W), int(s.H), int(s.X), int(s.Y))
+	}
+	var r Result
+	if a.Screenshot == nil || *a.Screenshot {
+		png, err := macos.CaptureDisplay(a.Display, pw, ph)
+		if err != nil {
+			fmt.Fprintf(&b, "\nNo screenshot: %v", err)
+		} else {
+			r.Images = [][]byte{png}
+			fmt.Fprintf(&b, "\nScreenshot of display %d: %dx%d px; @x,y below are pixels in it (items on other displays have none).", a.Display, pw, ph)
+		}
+	}
+	for _, kind := range []struct{ key, title string }{
+		{"menu", "Front app menu (use invoke_menu with that app for commands)"},
+		{"status", "Menu bar status items"},
+		{"dock", "Dock"},
+	} {
+		fmt.Fprintf(&b, "\n%s:\n", kind.title)
+		for _, it := range items {
+			if it.Kind != kind.key {
+				continue
+			}
+			fmt.Fprintf(&b, "  %d %s", it.ID, strconv.Quote(clip(it.Label, 60)))
+			if kind.key == "status" {
+				fmt.Fprintf(&b, " (%s)", it.App)
+			}
+			cx, cy := it.X+it.W/2, it.Y+it.H/2
+			if cx >= d.X && cx < d.X+d.W && cy >= d.Y && cy < d.Y+d.H {
+				px, py := view.ToPixel(cx, cy)
+				fmt.Fprintf(&b, " @%d,%d", px, py)
+			}
+			b.WriteByte('\n')
+		}
+	}
+	b.WriteString("Desktop items open menus or switch apps, which takes keyboard focus: click them with app=\"desktop\", the element id and allow_focus_change=true.\n")
+	r.Text = b.String()
+	return r
+}
+
+func isDesktop(app string) bool { return strings.EqualFold(strings.TrimSpace(app), "desktop") }
+
+// desktopPress presses a desktop item. It changes focus (a menu opens or an app comes
+// forward), so it needs explicit permission and waits until the user pauses.
+func (e *Engine) desktopPress(session string, id int, action string, allow bool) Result {
+	if !allow {
+		return errorResult("desktop items take keyboard focus when used; pass allow_focus_change=true to proceed")
+	}
+	n, err := macos.AXInfo(0, 0, id)
+	if err != nil {
+		return errorResult("%v; call get_desktop_state again", err)
+	}
+	if err := waitUserIdle(); err != nil {
+		return errorResult("%v", err)
+	}
+	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, 0) // menu bar and Dock: above all windows
+	if action == "" {
+		action = "AXPress"
+	}
+	if err := macos.AXPerform(0, 0, id, action); err != nil {
+		e.cursorFail(session)
+		return errorResult("%v", err)
+	}
+	e.cursorClick(session)
+	settle()
+	return Result{Text: fmt.Sprintf("Pressed desktop item %d %q. A menu it opened is listed by get_app_state on its app; call get_desktop_state to look again.", id, n.Label)}
+}
+
+// waitUserIdle waits until there has been no keyboard or mouse input anywhere for a
+// second, before an action that takes focus away from whatever the user is doing.
+func waitUserIdle() error {
+	deadline := time.Now().Add(5 * time.Second)
+	for macos.UserIdleSeconds() < 1.0 {
+		if time.Now().After(deadline) {
+			return errors.New("the user is typing or using the mouse; this action takes focus, so it waits for a pause. Retry shortly")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return nil
+}
