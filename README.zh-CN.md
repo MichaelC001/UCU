@@ -4,6 +4,8 @@
 
 <h1 align="center">UCU</h1>
 
+<p align="center">你看你🌚</p>
+
 <p align="center">
   <b>macOS 上的后台电脑操作，各个智能体共用一套。</b>
 </p>
