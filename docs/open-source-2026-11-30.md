@@ -2,6 +2,8 @@
 
 用户 2026-11-30 决定开源。逐项做完勾选；全部检查做完、用户确认之前不推送、不公开仓库、不创建发布。
 
+2026-11-30 用户确认后已发布：主线推到 GitHub 的 `main`，仓库公开，简介和主题标签已填，标签 `v0.1.0`，发布页 https://github.com/aha-duoduoduo/UCU/releases/tag/v0.1.0 （压缩包和磁盘映像，发布说明用下面这份）。磁盘映像不签名，用户当作下载来的文件试过，双击直接打开、没有警告。
+
 这个仓库的提交历史从 2026-11-30 的第一个提交开始。文档里在这之前写下的提交号（如审计清单里的）指的是开源前的内部历史，在这里查不到。
 
 ## 提交历史
@@ -81,7 +83,7 @@ Download **UCU.dmg**, drag UCU into Applications and open it. Requires macOS 14 
 See the [README](https://github.com/aha-duoduoduo/UCU#quick-start) for permissions and connecting agents.
 ```
 
-## 待用户定
+## 当时待用户定的（已确认）
 
 - 磁盘映像没有签名：要签它需要一张私钥在本机的“开发者身份应用”证书，只能由团队的账户持有人在 Xcode 里创建。不签的话，里面的程序照样是公证过的；下载后双击打开映像时系统怎样提示，要在真机上走一次下载安装才能确定。
 - 推送：主线推到 GitHub 的 `main`（`git push -u origin master:main`），推送前钩子会再检查一遍；推送后把仓库改成公开，填简介和主题标签，再按上面的步骤发布。
