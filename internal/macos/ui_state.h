@@ -17,7 +17,7 @@ static NSString *const UCUActionShortcut = @"shortcut";         // a shortcut's 
 static NSString *const UCUActionConfirm = @"confirm";           // "on" or "off"
 static NSString *const UCUActionAllow = @"allow";               // a bundle id or "site:<origin>"
 static NSString *const UCUActionDeny = @"deny";                 // the same
-static NSString *const UCUActionRevoke = @"revoke";             // the same
+static NSString *const UCUActionRevoke = @"revoke";             // the same, one or more, a line each
 
 // What one agent session last did.
 @interface UCUActivity : NSObject

@@ -135,8 +135,10 @@ func (c *Controller) statusAction(action, arg string) {
 		next.ConfirmRisky = &on
 	case "allow", "deny": // arg is a bundle id or "site:<origin>"
 		next.decide(arg, action == "allow")
-	case "revoke":
-		next.forget(arg)
+	case "revoke": // one or more, a line each
+		for _, id := range strings.Split(arg, "\n") {
+			next.forget(id)
+		}
 	}
 	if err := c.saveConfig(next); err != nil {
 		log.Printf("saving settings: %v", err)
