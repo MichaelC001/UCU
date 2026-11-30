@@ -44,6 +44,11 @@
 "Agents ask you the first time they use an app" = "智能体第一次要用某个应用时会先问你";
 "Deny an App" = "禁止某个应用";
 "Remove" = "移除";
+"Manage" = "管理";
+"Select All" = "全选";
+"Deselect All" = "全不选";
+"Delete" = "删除";
+"Delete (%lu)" = "删除（%lu）";
 "Applies to every agent. Click + to choose an app agents may not see or use." = "对所有智能体生效。点 + 选择一个应用，禁止智能体查看或操作它。";
 "Deny" = "禁止";
 "Choose an app no agent may see or use." = "选择一个应用，所有智能体都不能查看或操作它。";

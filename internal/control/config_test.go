@@ -40,3 +40,23 @@ func TestBrokenSettingsKept(t *testing.T) {
 		t.Errorf("saving once fixed: %v", err)
 	}
 }
+
+// Deleting several apps and sites from the window at once withdraws each decision, allowed
+// or denied, as removing one does, and leaves the others.
+func TestRevokeSeveral(t *testing.T) {
+	t.Setenv("UCU_HOME", t.TempDir())
+	c := &Controller{}
+	c.reload()
+	next := c.cfg.clone()
+	next.decide("com.example.kept", true)
+	next.decide("com.example.allowed", true)
+	next.decide("site:https://denied.example.com", false)
+	if err := c.saveConfig(next); err != nil {
+		t.Fatal(err)
+	}
+	c.statusAction("revoke", "com.example.allowed\nsite:https://denied.example.com")
+	c.reload()
+	if c.cfg.allowed("com.example.allowed") || c.cfg.denied("site:https://denied.example.com") || !c.cfg.allowed("com.example.kept") {
+		t.Errorf("after deleting two: %+v", c.cfg)
+	}
+}
