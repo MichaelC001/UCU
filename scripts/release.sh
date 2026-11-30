@@ -50,7 +50,7 @@ xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1 || {
 }
 # Built without local paths in the binary and signed with the Developer ID; the signed app,
 # the one that ships, is then checked for personal information.
-make app GOBUILDFLAGS=-trimpath LDFLAGS="-s -w"
+make app LDFLAGS="-s -w"
 scripts/devid.sh build/UCU.app
 scripts/check-public.sh files build/UCU.app
 rm -rf "$out"

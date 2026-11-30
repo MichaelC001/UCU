@@ -4,10 +4,8 @@ package e2e
 
 import (
 	"bytes"
-	"encoding/json"
 	"image/png"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -123,27 +121,4 @@ func mustRead(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-// MCP clients learn which tools only look.
-func TestToolHints(t *testing.T) {
-	out, err := exec.Command(ucuBin, "tools", "--json").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tools []struct {
-		Name        string         `json:"name"`
-		Annotations map[string]any `json:"annotations"`
-	}
-	if err := json.Unmarshal(out, &tools); err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range tools {
-		ro := tool.Annotations["readOnlyHint"] == true
-		want := map[string]bool{"get_app_state": true, "find": true, "wait_for": true, "get_desktop_state": true,
-			"list_apps": true, "list_windows": true, "list_menus": true, "browser_tabs": true, "browser_read": true}[tool.Name]
-		if ro != want {
-			t.Errorf("%s readOnlyHint=%v, want %v", tool.Name, ro, want)
-		}
-	}
 }

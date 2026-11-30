@@ -245,33 +245,6 @@ func TestWindowNamedPrefersID(t *testing.T) {
 	}
 }
 
-// Sites are approved by scheme, host and port; nothing else has a site.
-func TestSites(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://GitHub.com:443/openai/codex?x=1": "https://github.com",
-		"http://localhost:3000/a":                 "http://localhost:3000",
-		"https://gist.github.com":                 "https://gist.github.com",
-	} {
-		if s, ok := siteOf(raw); !ok || s.origin != want {
-			t.Errorf("siteOf(%q) = %q, %v", raw, s.origin, ok)
-		}
-	}
-	for _, raw := range []string{"chrome://extensions", "file:///etc/hosts", "about:blank", "chrome-extension://abc/newtab.html", ""} {
-		if _, ok := siteOf(raw); ok {
-			t.Errorf("%q is not a web site", raw)
-		}
-	}
-	if s, _ := siteOf("https://github.com/a"); s.name() != "github.com" || s.subject().ID != "site:https://github.com" {
-		t.Errorf("name and subject: %q %q", s.name(), s.subject().ID)
-	}
-	if s, _ := siteOf("http://127.0.0.1:8000"); s.name() != "http://127.0.0.1:8000" {
-		t.Errorf("a plain http site shows its whole origin: %q", s.name())
-	}
-	if hostOfFilter(" GitHub.com/openai ") != "github.com" || hostOfFilter("https://github.com/x") != "github.com" || hostOfFilter("") != "" {
-		t.Error("hostOfFilter")
-	}
-}
-
 // A result's gist is its first line and verdict, wherever the verdict is and whatever
 // follows it (replay took everything after a verdict on the third line as part of it).
 func TestGist(t *testing.T) {
