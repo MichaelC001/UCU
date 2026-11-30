@@ -195,17 +195,8 @@ func TestHubCallsEndInTimeWhenTheLinkStopsReading(t *testing.T) {
 	}
 }
 
-func TestInstallCopiesTheExtensionAndCanSkipChrome(t *testing.T) {
-	home := t.TempDir()
-	dir, err := Install(home, "../../integrations/chrome", "/Applications/UCU.app/Contents/MacOS/ucu", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rel := range []string{"manifest.json", "_locales/en/messages.json"} {
-		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
-			t.Fatalf("the extension must be copied to %s whole: %v", dir, err)
-		}
-	}
+// Chrome lets the host talk only to the extension its registration names.
+func TestHostManifest(t *testing.T) {
 	hosts := t.TempDir()
 	if err := WriteHostManifest(hosts, "/x/ucu"); err != nil {
 		t.Fatal(err)

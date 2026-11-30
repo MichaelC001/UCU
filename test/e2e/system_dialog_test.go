@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"fmt"
 	"image/png"
 	"os"
 	"os/exec"
@@ -219,17 +220,19 @@ func TestHostedDialogGrows(t *testing.T) {
 	if !req.Screenshot {
 		t.Fatalf("offered without a picture: %+v", req)
 	}
-	time.Sleep(5 * time.Second) // grown, and read again
-	r := p.send(t, map[string]any{"screenshot": req.ID})
-	if !r.OK {
-		t.Fatalf("screenshot after growing: %q", r.Error)
-	}
-	img, err := png.Decode(bytes.NewReader(r.PNG))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b := img.Bounds(); b.Dy()*10 < b.Dx()*8 { // 300x208 points before, 300x288 after
-		t.Errorf("the picture has the dialog's old shape: %dx%d", b.Dx(), b.Dy())
+	// It grows after a second; once it is read again, the picture has its new shape.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		r := p.send(t, map[string]any{"screenshot": req.ID})
+		img, err := png.Decode(bytes.NewReader(r.PNG))
+		if r.OK && err == nil && img.Bounds().Dy()*10 >= img.Bounds().Dx()*8 { // 300x208 points before, 300x288 after
+			break
+		}
+		if time.Now().After(deadline) {
+			if r.OK && err == nil {
+				err = fmt.Errorf("the picture has the dialog's old shape: %v", img.Bounds().Size())
+			}
+			t.Fatalf("screenshot after growing: %q %v", r.Error, err)
+		}
 	}
 	d.close()
 	p.nextOf(t, "request.closed")

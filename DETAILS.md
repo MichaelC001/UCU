@@ -107,13 +107,13 @@ internal/
     cursor_motion.m          光标的运动：弧线、弹簧、飞行时转头、雾的拖尾、静止时的转头，不涉及绘制
     cursor_art.m             光标的绘制（箭头、白边、蓝色的雾和亮处的压暗层、波纹），实时显示和离屏预览共用
 test/e2e/                    端到端测试（构建标签 e2e）
-  harness_test.go            测试框架：编译测试程序、启动应用、调用 ucu、检查是否打扰用户；测试结束（包括超时）时结束本次启动的全部进程，撤销对系统的改动
+  harness_test.go            测试框架：编译测试程序（按内容缓存在用户缓存目录的 ucu-e2e-fixtures，每次运行复制一份）、启动应用、调用 ucu、检查是否打扰用户；每个测试结束时关掉它打开的应用，整套测试结束、到时限或被外部结束时结束本次启动的全部进程，撤销对系统的改动
   relay_test.go              接入协议的测试客户端：读事件、发回答，等待都有期限
   mcp_test.go                MCP 的测试客户端，随测试结束
   devtools_test.go           经 Chrome 开发者工具的管道，在无界面浏览器里替用户做手动操作（拖出组、关标签页、查窗口）
   extension_test.go          浏览器扩展：无界面浏览器里的开页、标签组、点出来的新页、会话结束时关页；有界面的网页光标（需 UCU_E2E_FOCUS=1）
   e2e_test.go                AppKit、SwiftUI、Chrome、Electron、WebKit、MCP 各项测试
-  find_test.go               find、wait_for、batch、按文字指定、list_menus、zoom、annotate、只读标注
+  find_test.go               find、wait_for、batch、按文字指定、list_menus、zoom、annotate
   actions_test.go            动作结果核对、菜单授权、前台兜底、浏览器（转移焦点的部分需 UCU_E2E_FOCUS=1）
   control_test.go            应用授权、倒计时确认、交给用户、暂停（暂停快捷键的测试需 UCU_E2E_FOCUS=1）
   system_dialog_test.go      系统弹窗：替身密码框、宿主密码框、跨桌面；真实系统框需 UCU_E2E_FOCUS=1
@@ -146,6 +146,7 @@ LICENSE                      MIT 许可证
 CONTRIBUTING.md              参与开发的说明（英文；CONTRIBUTING.zh-CN.md 是中文）
 docs/release.md              身份、签名、发布、推送前检查和给 OrZen 的安装约定
 docs/open-source-2026-11-30.md 开源前准备清单：新的提交历史、隐私检查、仓库、公证打包
+docs/test-trim-2026-11-30.md 精简测试清单：重复编译、用完没关的测试程序、长等待、重复和复述实现的测试
 ```
 
 ## 浏览器扩展（integrations/chrome）

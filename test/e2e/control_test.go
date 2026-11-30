@@ -115,6 +115,12 @@ func TestApproval(t *testing.T) {
 
 // A connected program sees who asks, and its answer counts; the Mac's panel closes with it.
 func TestRelayAnswer(t *testing.T) {
+	os.Setenv("UCU_CALL_WAIT", "5s") // how long a call nobody answers waits, 45 s by default
+	restartDaemon(t)
+	t.Cleanup(func() {
+		os.Unsetenv("UCU_CALL_WAIT")
+		restartDaemon(t)
+	})
 	_, pid, _ := launchNotes(t)
 	state := map[string]any{"app": strconv.Itoa(pid), "screenshot": false}
 	cfgPath := filepath.Join(home, "config.json")

@@ -29,6 +29,8 @@ test/e2e/setup.sh         # downloads Chrome for Testing and Electron (once)
 make e2e                  # end-to-end tests: opens test windows on screen
 ```
 
+While working on a change, run only what it touches: `make test PKG=./internal/engine/ RUN=TestParseKey`, `make e2e RUN='TestAppKit|TestSwiftUI'`. Run everything once before a release. Builds and tests pass `-trimpath`, so every checkout of the repository shares Go's build cache; the end-to-end fixtures are compiled once and kept in `~/Library/Caches/ucu-e2e-fixtures` by the hash of their source.
+
 The end-to-end tests drive real apps of these kinds:
 - an AppKit test app, including a custom-drawn canvas with no accessibility information;
 - a SwiftUI test app, checking that text really reaches its data model;

@@ -29,6 +29,8 @@ test/e2e/setup.sh         # 下载 Chrome for Testing 和 Electron（只需一�
 make e2e                  # 端到端测试：会在屏幕上打开测试窗口
 ```
 
+改动时只跑它涉及的测试：`make test PKG=./internal/engine/ RUN=TestParseKey`、`make e2e RUN='TestAppKit|TestSwiftUI'`；完整测试在发布前跑一次。构建和测试都带 `-trimpath`，同一仓库的各个工作目录共用 Go 的编译缓存；端到端测试的测试程序只编译一次，按源码的摘要存在 `~/Library/Caches/ucu-e2e-fixtures`。
+
 端到端测试会驱动以下几类真实应用：
 - AppKit 测试程序，包含一块没有辅助功能信息的自绘画布；
 - SwiftUI 测试程序，验证文字确实写进了数据模型；

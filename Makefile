@@ -1,6 +1,8 @@
 # The Go toolchain on this machine may be x86_64; build native arm64 binaries regardless.
+# Without -trimpath Go keys its build cache by each package's folder, so every worktree
+# compiled everything again; with it, worktrees share one cache, and binaries hold no local paths.
 GOARCH ?= arm64
-GOENV := GOARCH=$(GOARCH) CGO_ENABLED=1 CC="clang -arch $(GOARCH)" CGO_CFLAGS="-O2 -g -mmacosx-version-min=14.0" CGO_LDFLAGS="-mmacosx-version-min=14.0"
+GOENV := GOARCH=$(GOARCH) GOFLAGS=-trimpath CGO_ENABLED=1 CC="clang -arch $(GOARCH)" CGO_CFLAGS="-O2 -g -mmacosx-version-min=14.0" CGO_LDFLAGS="-mmacosx-version-min=14.0"
 
 .PHONY: build extension app icon test vet e2e install clean cursor-preview version
 
@@ -13,9 +15,9 @@ VERSION := $(shell sed -n 's/^const Version = "\(.*\)"/\1/p' internal/version/ve
 BUILD := $(shell git describe --always --dirty 2>/dev/null)-$(shell date +%s)
 APP := build/UCU.app
 
-# Releases build with GOBUILDFLAGS=-trimpath LDFLAGS="-s -w" (scripts/release.sh).
+# Releases build with LDFLAGS="-s -w" (scripts/release.sh).
 build: extension
-	$(GOENV) go build $(GOBUILDFLAGS) -ldflags "-X ucu/internal/version.Build=$(BUILD) $(LDFLAGS)" -o bin/ucu ./cmd/ucu
+	$(GOENV) go build -ldflags "-X ucu/internal/version.Build=$(BUILD) $(LDFLAGS)" -o bin/ucu ./cmd/ucu
 
 # The Chrome extension with UCU's key and native messaging host.
 extension:
@@ -41,14 +43,17 @@ app: build
 version:
 	@echo $(VERSION)
 
+# Only what a change touches: make test PKG=./internal/engine/ RUN=TestParseKey, make e2e RUN=TestAppKit.
+PKG ?= ./...
+RUN ?=
 test:
-	$(GOENV) go test ./...
+	$(GOENV) go test $(if $(RUN),-run '$(RUN)') $(PKG)
 
 vet:
 	$(GOENV) go vet ./...
 
 e2e: build
-	$(GOENV) go test -tags e2e -count=1 -v ./test/e2e/
+	$(GOENV) go test -tags e2e -count=1 -v $(if $(RUN),-run '$(RUN)') ./test/e2e/
 
 # The system Applications folder when this user can write to it (admin), else ~/Applications.
 # The Developer ID signature (scripts/devid.sh, Apple signs it over the network) is the

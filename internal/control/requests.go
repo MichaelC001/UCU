@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -15,11 +16,19 @@ import (
 )
 
 const (
-	connectedTimeout = 24 * time.Hour   // how long a request stays open while a program that can answer is connected
-	callWait         = 45 * time.Second // a call returns before the agent's own limit on a tool call (Codex: one minute)
+	connectedTimeout = 24 * time.Hour // how long a request stays open while a program that can answer is connected
 	rejoinWait       = 5 * time.Second
 	awayAfter        = 2 * time.Minute // no input for this long: the user is not at the Mac
 )
+
+// callWait: a call returns before the agent's own limit on a tool call (Codex: one minute).
+// UCU_CALL_WAIT (a duration) shortens it in tests.
+var callWait = func() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("UCU_CALL_WAIT")); err == nil && d > 0 {
+		return d
+	}
+	return 45 * time.Second
+}()
 
 // Proc is one process in the chain behind a request.
 type Proc struct {
