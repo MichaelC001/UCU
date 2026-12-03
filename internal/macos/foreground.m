@@ -71,6 +71,14 @@ int ucu_same_app(int pid, int other) {
     return [holder hasPrefix:@"/System/Library/ExtensionKit/Extensions/"] && ucu_frontmost_pid() == pid;
 }
 
+// Whether the app has the keyboard. Accessibility names no focused app while Chrome is in
+// front with its accessibility off (measured 2026-12-04, macOS 27.2): then the window
+// server's front process answers.
+int ucu_has_keyboard(int pid) {
+    int kb = ucu_keyboard_pid();
+    return ucu_same_app(pid, kb) || (kb == 0 && ucu_frontmost_pid() == pid);
+}
+
 // The app's frontmost window on screen, or 0: the one it comes back with when no window
 // is named (the user's app, given back after foreground input).
 static uint32_t ucu_front_window_of(pid_t pid) {
@@ -84,6 +92,7 @@ int ucu_activate(int pid, uint32_t wid, char **err) {
     UCU_POOL;
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if (!app) { ucu_set_err(err, @"app is not running"); return 0; }
+    ucu_key_forget(pid);
     if (wid && !ucu_ax_quiet(pid)) {
         AXUIElementRef ax = AXUIElementCreateApplication(pid);
         AXUIElementRef win = ucu_window_element(ax, wid);
@@ -102,7 +111,7 @@ int ucu_activate(int pid, uint32_t wid, char **err) {
             uint32_t front = wid ? wid : ucu_front_window_of(pid);
             if (front) ucu_force_front(pid, front);
         }
-        if (ucu_same_app(pid, ucu_keyboard_pid())) return 1;
+        if (ucu_has_keyboard(pid)) return 1;
         usleep(25000);
     }
     char holder[PROC_PIDPATHINFO_MAXSIZE] = {0};
@@ -173,19 +182,6 @@ void ucu_hid_scroll(double x, double y, int dx, int dy) {
     }
 }
 
-void ucu_hid_drag(double x1, double y1, double x2, double y2) {
-    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x1, y1), kCGMouseButtonLeft));
-    usleep(30000);
-    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake(x1, y1), kCGMouseButtonLeft));
-    usleep(60000);
-    for (int i = 1; i <= 24; i++) {
-        double t = i / 24.0;
-        ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDragged, CGPointMake(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t), kCGMouseButtonLeft));
-        usleep(10000);
-    }
-    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, CGPointMake(x2, y2), kCGMouseButtonLeft));
-}
-
 static const CGEventFlags kUcuModifierMask = kCGEventFlagMaskCommand | kCGEventFlagMaskShift |
     kCGEventFlagMaskAlternate | kCGEventFlagMaskControl | kCGEventFlagMaskSecondaryFn;
 
@@ -210,6 +206,37 @@ static void ucu_hid_flags(CGKeyCode key, CGEventFlags flags) {
 static void ucu_hid_release(CGEventFlags held) {
     for (int i = kUcuModCount - 1; i >= 0; i--)
         if (held & kUcuMods[i].flag) { held &= ~kUcuMods[i].flag; ucu_hid_flags(kUcuMods[i].key, held); }
+}
+
+// A press with the real pointer: down at the first point, through the others at their
+// times (seconds after the press), up at `up`. Modifiers are pressed before the button and
+// let go after it, each by its own key, as a hand does.
+void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, double up, int button, uint64_t flags) {
+    if (n < 1) return;
+    BOOL right = button == 1;
+    CGMouseButton mb = right ? kCGMouseButtonRight : kCGMouseButtonLeft;
+    __block CGEventFlags held = 0;
+    void (^post)(CGEventType, double, double) = ^(CGEventType type, double px, double py) {
+        CGEventRef e = CGEventCreateMouseEvent(NULL, type, CGPointMake(px, py), mb);
+        if (e) {
+            CGEventSetFlags(e, held);
+            CGEventSetIntegerValueField(e, kCGMouseEventClickState, 1);
+        }
+        ucu_hid_post(e);
+    };
+    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(xs[0], ys[0]), kCGMouseButtonLeft));
+    usleep(30000);
+    for (int i = 0; i < kUcuModCount; i++)
+        if (flags & kUcuMods[i].flag) { held |= kUcuMods[i].flag; ucu_hid_flags(kUcuMods[i].key, held); }
+    uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    post(right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, xs[0], ys[0]);
+    for (int i = 1; i < n; i++) {
+        ucu_sleep_until(t0, ts[i]);
+        post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[i], ys[i]);
+    }
+    ucu_sleep_until(t0, up);
+    post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[n - 1], ys[n - 1]);
+    ucu_hid_release(held);
 }
 
 // A shortcut as a keyboard types it: each modifier pressed, the key, the modifiers

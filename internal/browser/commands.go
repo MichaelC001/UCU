@@ -204,3 +204,77 @@ func (h *Hub) Scroll(at At, direction string, pages float64) error {
 		Pages     float64 `json:"pages"`
 	}{at, direction, pages}, nil)
 }
+
+// PagePoint is a point of a page's viewport in CSS pixels; At is seconds after a press.
+type PagePoint struct {
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+	At float64 `json:"at"`
+}
+
+// Spots is where a press goes in a page (spotsOf in page.js) and, when Visible, how the
+// page maps onto the screen: a page point (x, y) is at Origin + (x, y) * Zoom, in Window.
+type Spots struct {
+	From    PagePoint `json:"from"`
+	To      PagePoint `json:"to"`
+	Width   float64   `json:"width"`
+	Height  float64   `json:"height"`
+	Visible bool      `json:"visible"`
+	Zoom    float64   `json:"zoom"`
+	Origin  PagePoint `json:"origin"`
+	Window  Rect      `json:"window"`
+}
+
+// Spots finds where a press from element from goes: element to's middle or, with to 0,
+// from's moved by dx, dy CSS pixels. From is scrolled into view.
+func (h *Hub) Spots(at At, from, to int, dx, dy float64) (Spots, error) {
+	var s Spots
+	err := h.call("spots", struct {
+		elementArgs
+		To int     `json:"to"`
+		DX float64 `json:"dx"`
+		DY float64 `json:"dy"`
+	}{elementArgs{at, from}, to, dx, dy}, &s)
+	return s, err
+}
+
+// Pressed is what a press in a page did: a drag and drop when what was pressed is
+// draggable, Dropped when a drop target took it.
+type Pressed struct {
+	DragAndDrop bool     `json:"dragAndDrop"`
+	Dropped     bool     `json:"dropped"`
+	Opened      []Opened `json:"opened"`
+}
+
+// Press presses an element along a path of page points with events made in the page, and
+// lets go up seconds after the press.
+func (h *Hub) Press(at At, element int, path []PagePoint, up float64, group Group) (Pressed, error) {
+	var r Pressed
+	err := h.call("press", struct {
+		elementArgs
+		Path  []PagePoint `json:"path"`
+		Up    float64     `json:"up"`
+		Group Group       `json:"group"`
+	}{elementArgs{at, element}, path, up, group}, &r)
+	return r, err
+}
+
+// Show makes the tab the one its window shows; ShowBack, given what Show returned, shows
+// the tab the window showed before.
+func (h *Hub) Show(at At) (shownBefore *int, err error) {
+	var r struct {
+		ShownBefore *int `json:"shownBefore"`
+	}
+	err = h.call("show", at, &r)
+	return r.ShownBefore, err
+}
+
+func (h *Hub) ShowBack(tabID int, shownBefore *int) error {
+	if shownBefore == nil {
+		return nil
+	}
+	return h.call("showBack", struct {
+		TabID       int  `json:"tabId"`
+		ShownBefore *int `json:"shownBefore"`
+	}{tabID, shownBefore}, nil)
+}

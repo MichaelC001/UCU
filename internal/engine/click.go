@@ -11,8 +11,10 @@ import (
 type clickArgs struct {
 	appArgs
 	pointArgs
-	Button string `json:"button"`
-	Count  int    `json:"count"`
+	Button string   `json:"button"`
+	Count  int      `json:"count"`
+	Hold   *float64 `json:"hold"`
+	Jitter bool     `json:"jitter"`
 }
 
 func (e *Engine) click(session string, a clickArgs) Result {
@@ -26,6 +28,10 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	gx, gy, node, err := resolvePoint(t, a.pointArgs, true)
 	if err != nil {
 		return errorResult("%v", err)
+	}
+	holding := a.Hold != nil && *a.Hold > 0
+	if holding && a.Count > 1 {
+		return errorResult("hold is for a single press; leave out count")
 	}
 	opening := !a.Foreground && (a.Button == "right" || (opensMenu(node) && a.Count <= 1))
 	if opening {
@@ -51,12 +57,15 @@ func (e *Engine) click(session string, a clickArgs) Result {
 		plain.Actions = nil
 		node = &plain
 	}
-	if node != nil && !a.Foreground && a.X == nil && needsPointer(node, a.Button == "right", a.Count) {
+	if node != nil && !a.Foreground && a.X == nil && (holding || needsPointer(node, a.Button == "right", a.Count)) {
 		gx, gy = uncoveredPoint(t, node, gx, gy)
 	}
 	opt := a.optsFor(session, true)
 	opt.blind = node == nil
 	e.begin(t, gx, gy, true, &opt)
+	if holding {
+		return e.holdAt(session, t, gx, gy, node, a, opt)
+	}
 	start := time.Now()
 	e.moveCursor(session, gx, gy, t.win.ID)
 	trace("cursor glide", start)
@@ -88,6 +97,25 @@ func (e *Engine) click(session string, a clickArgs) Result {
 		settle()
 	}
 	return e.state(t, fmt.Sprintf("Clicked %s via %s.", describe(node, t, gx, gy), method), opt)
+}
+
+// holdAt presses at a point for a.Hold seconds and lets go: a long press. It is always a
+// pointer press, never an accessibility action.
+func (e *Engine) holdAt(session string, t target, gx, gy float64, node *macos.Node, a clickArgs, opt stateOpts) Result {
+	button := 0
+	if a.Button == "right" {
+		button = 1
+	}
+	p := makePress(gx, gy, gx, gy, pathOpts{hold: *a.Hold, jitter: a.Jitter}, windowBounds(t), newRand())
+	method, err := e.sendPress(session, t, p, button, 0, a.Foreground)
+	if err != nil {
+		e.cursorFail(session)
+		return errorResult("press failed: %v", err)
+	}
+	opt.blind = true
+	opt.ignored = pressIgnored(a.Foreground)
+	settle()
+	return e.state(t, fmt.Sprintf("Held %s down for %.1f s via %s.", describe(node, t, gx, gy), p.up, method), opt)
 }
 
 // needsPointer reports whether a click on the element travels as a pointer event at a

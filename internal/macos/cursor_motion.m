@@ -36,6 +36,8 @@ static const double kTurnPeriod = 0.26, kTurnDamping = 0.85;
 static const double kPressPeriod = 0.16, kPressDamping = 0.62;
 static const double kShakePeriod = 0.11, kShakeDamping = 0.18;
 static const double kClickPress = 0.86; // body scale the moment a click lands
+static const double kHoldPress = 0.78;  // body scale while the button is held
+static const double kHoldPulse = 1.0;   // how deep the fog stays while the button is held
 static const double kShakeKick = 260;   // points per second a failure's shake starts with
 
 // The fog trails the motion by up to kFogLagMax points, kFogLag seconds of travel behind.
@@ -127,6 +129,21 @@ void ucu_motion_click(UCUMotion *m) {
 
 void ucu_motion_fail(UCUMotion *m) { m->shakeV = kShakeKick; }
 
+void ucu_motion_hold(UCUMotion *m) {
+    m->flying = NO;
+    m->landed = YES;
+    m->held = YES;
+    m->goal = m->pos;
+    m->pulse = 1;
+}
+
+void ucu_motion_follow(UCUMotion *m, CGPoint p) { m->goal = p; }
+
+void ucu_motion_let_go(UCUMotion *m, double now) {
+    m->held = NO;
+    m->idleAt = now;
+}
+
 void ucu_motion_step(UCUMotion *m, double dt, double now) {
     CGPoint before = m->pos;
     // One spring step per frame comes apart below about 35 Hz (a 30 Hz display, or the
@@ -143,6 +160,7 @@ void ucu_motion_step(UCUMotion *m, double dt, double now) {
             m->idleAt = now;
         }
     }
+    if (m->held) m->pos = m->goal;
     m->vx = m->vx * 0.6 + (m->pos.x - before.x) / dt * 0.4; // smoothed over frames
     m->vy = m->vy * 0.6 + (m->pos.y - before.y) / dt * 0.4;
     double speed = hypot(m->vx, m->vy);
@@ -157,7 +175,7 @@ void ucu_motion_step(UCUMotion *m, double dt, double now) {
     }
     for (int i = 0; i < n; i++) {
         ucu_spring(&m->angle, &m->angleV, turn, kTurnPeriod, kTurnDamping, dt / n);
-        ucu_spring(&m->press, &m->pressV, 1, kPressPeriod, kPressDamping, dt / n);
+        ucu_spring(&m->press, &m->pressV, m->held ? kHoldPress : 1, kPressPeriod, kPressDamping, dt / n);
         ucu_spring(&m->shake, &m->shakeV, 0, kShakePeriod, kShakeDamping, dt / n);
     }
 
@@ -166,7 +184,8 @@ void ucu_motion_step(UCUMotion *m, double dt, double now) {
     m->fogY += ((speed > 1 ? -m->vy / speed * lag : 0) - m->fogY) * k;
     m->fogSpeed += (speed - m->fogSpeed) * k;
     m->pulse *= exp(-dt / kPulseDecay);
-    m->idle += ((m->flying ? 0 : 1) - m->idle) * ucu_clamp(dt / kIdleFade, 0, 1);
+    if (m->held) m->pulse = MAX(m->pulse, kHoldPulse);
+    m->idle += ((m->flying || m->held ? 0 : 1) - m->idle) * ucu_clamp(dt / kIdleFade, 0, 1);
 }
 
 UCUPose ucu_motion_pose(const UCUMotion *m, double now) {

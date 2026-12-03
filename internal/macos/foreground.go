@@ -18,6 +18,10 @@ func Activate(pid int, wid uint32) error {
 // SameApp reports whether other is pid or a process inside pid's app bundle.
 func SameApp(pid, other int) bool { return C.ucu_same_app(C.int(pid), C.int(other)) != 0 }
 
+// HasKeyboard reports whether keyboard input goes to the app now: the place real input
+// lands.
+func HasKeyboard(pid int) bool { return C.ucu_has_keyboard(C.int(pid)) != 0 }
+
 // KeyboardPID is the app receiving keyboard input right now (accessibility, never stale).
 func KeyboardPID() int { return int(C.ucu_keyboard_pid()) }
 
@@ -44,9 +48,14 @@ func HIDScroll(x, y float64, dx, dy int) {
 	C.ucu_hid_scroll(C.double(x), C.double(y), C.int(dx), C.int(dy))
 }
 
-// HIDDrag drags with the real pointer.
-func HIDDrag(x1, y1, x2, y2 float64) {
-	C.ucu_hid_drag(C.double(x1), C.double(y1), C.double(x2), C.double(y2))
+// HIDPress is Press with the real pointer, in whatever app is in front. Modifiers in flags
+// are held with their keys for the press and let go after it.
+func HIDPress(pts []PathPoint, up float64, button int, flags uint64) {
+	if len(pts) == 0 {
+		return
+	}
+	xs, ys, ts := cPath(pts)
+	C.ucu_hid_path(&xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up), C.int(button), C.uint64_t(flags))
 }
 
 // HIDCombo types a key with modifiers into whatever app is in front, pressing and

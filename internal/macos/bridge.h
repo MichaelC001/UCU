@@ -90,8 +90,9 @@ int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double
                     int button, int count, int primer, char **err);
 int ucu_scroll(int pid, uint32_t wid, double x, double y, double wx, double wy,
                int dx, int dy, char **err);
-int ucu_drag(int pid, uint32_t wid, double x1, double y1, double x2, double y2,
-             double win_x, double win_y, char **err);
+int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, const double *ts, int n,
+                   double up, double win_x, double win_y, int button, uint64_t flags, int key, char **err);
+void ucu_sleep_until(uint64_t t0, double at);
 void ucu_key_event(int pid, int keycode, uint64_t flags, int down);
 void ucu_unicode_event(int pid, const uint16_t *chars, int len);
 void ucu_key_touch(uint32_t wid);
@@ -102,12 +103,14 @@ void ucu_key_release_all(void);
 int ucu_activate(int pid, uint32_t wid, char **err);
 int ucu_keyboard_pid(void);
 int ucu_same_app(int pid, int other);
+int ucu_has_keyboard(int pid);
+void ucu_key_forget(int pid);
 void ucu_mouse_location(double *x, double *y);
 void ucu_mouse_warp(double x, double y);
 void ucu_hid_move(double x, double y);
 void ucu_hid_click(double x, double y, int button, int count);
 void ucu_hid_scroll(double x, double y, int dx, int dy);
-void ucu_hid_drag(double x1, double y1, double x2, double y2);
+void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, double up, int button, uint64_t flags);
 void ucu_hid_combo(int keycode, uint64_t flags);
 uint64_t ucu_modifiers_held(void);
 void ucu_release_modifiers(void);
@@ -134,6 +137,7 @@ int ucu_keychain_delete(const char *service);
 void ucu_overlay_start(void);
 int ucu_overlay_move(const char *session, double x, double y, int timeout_ms, uint32_t wid);
 void ucu_overlay_click(const char *session);
+void ucu_overlay_press(const char *session, const double *xs, const double *ys, const double *ts, int n, double up);
 void ucu_overlay_fail(const char *session);
 void ucu_overlay_end(const char *session);
 // The color a session's cursor fog shows (assigned on first use, like the cursor's).

@@ -60,7 +60,8 @@ func (p *probe) treeChanged(after *macos.Snapshot) bool { return p.changedElemen
 
 // verdict states whether the action visibly did something, including windows it opened
 // or closed (a new document, a dialog), which the target window's own tree cannot show.
-func (p *probe) verdict(after *macos.Snapshot, afterPNG []byte) string {
+// ignored is the advice for when nothing did, "" for the usual.
+func (p *probe) verdict(after *macos.Snapshot, afterPNG []byte, ignored string) string {
 	changed := p.changedElements(after)
 	var windows strings.Builder
 	now := appWindows(p.pid)
@@ -90,7 +91,10 @@ func (p *probe) verdict(after *macos.Snapshot, afterPNG []byte) string {
 	case far:
 		return "Result: the window's picture changed, though not near the point; the screenshot shows whether this action did it."
 	}
-	return "Result: no visible change. The app may have ignored the input; check the screenshot, try another way, or retry with foreground=true."
+	if ignored == "" {
+		ignored = "The app may have ignored the input; check the screenshot, try another way, or retry with foreground=true."
+	}
+	return "Result: no visible change. " + ignored
 }
 
 // picturesChanged compares two screenshots: near is a change around (x,y), or anywhere
