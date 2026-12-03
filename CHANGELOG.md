@@ -1,6 +1,6 @@
 # Changelog
 
-Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is in [docs/release.md](docs/release.md#release-notes).
+Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
 ## 0.2.0
 

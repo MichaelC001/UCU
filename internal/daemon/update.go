@@ -64,6 +64,17 @@ func (d *daemon) startUpdates() {
 	}()
 }
 
+// updateStatus is the doctor's line about updates.
+func (d *daemon) updateStatus() string {
+	switch {
+	case d.updater == nil:
+		return "Updates: not checked (not a release build)"
+	case d.updater.Ready() != "":
+		return "Updates: " + d.updater.Ready() + " downloaded, installed when agents are idle"
+	}
+	return "Updates: checked daily"
+}
+
 // updateWhenIdle installs a downloaded update when no call runs, nothing waits for the
 // user and no agent has called for updateIdle. It reports whether this daemon handed over.
 func (d *daemon) updateWhenIdle() bool {

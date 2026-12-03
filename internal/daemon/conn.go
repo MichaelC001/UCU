@@ -143,7 +143,7 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		if d.resident.Load() {
 			stays = "yes"
 		}
-		resp.Info = Doctor() + "Stays in the menu bar: " + stays + "\n"
+		resp.Info = Doctor() + "Stays in the menu bar: " + stays + "\n" + "Version: " + version.Version + "\n" + d.updateStatus() + "\n"
 	case "pause", "resume":
 		d.ctl.SetPaused(req.Op == "pause")
 	case "setup":
