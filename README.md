@@ -123,7 +123,7 @@ The extension lets agents read and operate web pages in your own Chrome, tab by 
 4. To check that it works, ask an agent to list your Chrome tabs. Tabs on sites you have not approved are only counted; the first time the agent needs one of them, UCU asks you.
 
 - Nothing else needs configuring: each time UCU starts, it registers itself with Chrome as the extension's native messaging host.
-- When UCU is updated, it copies the new extension files into the same folder. If Chrome still shows the old version, click the reload button on UCU's card in `chrome://extensions`.
+- When UCU is updated, it copies the new extension files into the same folder, and the extension reloads itself within half a minute.
 - Only Google Chrome is supported for now.
 
 ## Safety and privacy

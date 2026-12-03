@@ -138,6 +138,16 @@ static UCUMenuRow *ucu_pop_item(NSString *title, void (^action)(void)) {
         [groups addObject:g];
     }
 
+    // A newer version, downloaded: it is installed when agents are idle, or now.
+    if (state.update.length) {
+        NSStackView *row = ucu_pop_line(@[ucu_pop_text([NSString stringWithFormat:NSLocalizedString(@"Version %@ Available", nil), state.update], 13, NSFontWeightRegular, NSColor.labelColor)], 30);
+        UCUButton *now = [UCUButton buttonWithTitle:NSLocalizedString(@"Update Now", nil) target:self action:@selector(updateNow:)];
+        now.controlSize = NSControlSizeSmall;
+        [now setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [row addView:now inGravity:NSStackViewGravityTrailing];
+        [groups addObject:@[row]];
+    }
+
     [groups addObject:@[ucu_pop_item(NSLocalizedString(@"Open UCU…", nil), ^{ [weakSelf openWindow]; }), ucu_pop_item(NSLocalizedString(@"Quit", nil), ^{ [weakSelf quit]; })]];
 
     NSMutableArray *views = [NSMutableArray array];
@@ -213,6 +223,10 @@ static UCUMenuRow *ucu_pop_item(NSString *title, void (^action)(void)) {
 }
 
 - (void)toggle:(NSSwitch *)sender { ucu_status_send(sender.state == NSControlStateValueOn ? UCUActionResume : UCUActionPause, @""); }
+- (void)updateNow:(id)sender {
+    [self close];
+    ucu_status_send(UCUActionUpdateNow, @"");
+}
 - (void)openWindow {
     [self close];
     ucu_main_window_show_now(NO);

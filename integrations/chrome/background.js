@@ -26,11 +26,29 @@ function connect() {
   port = link;
 }
 
+// UCU rewrites this extension's files when it is updated or reinstalled, the manifest last,
+// with a new version_name. Chrome keeps running the loaded copy until the extension is
+// reloaded, so it reloads itself once the manifest on disk is not the one it loaded.
+async function reloadIfUpdated() {
+  try {
+    const response = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" });
+    const onDisk = await response.json();
+    if (onDisk.version_name && onDisk.version_name !== chrome.runtime.getManifest().version_name) {
+      chrome.runtime.reload();
+    }
+  } catch {
+    // Being rewritten right now: the next alarm looks again.
+  }
+}
+
 // The host is not registered until UCU has run once; keep trying.
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
-chrome.alarms.onAlarm.addListener(connect);
+chrome.alarms.onAlarm.addListener(() => {
+  reloadIfUpdated();
+  connect();
+});
 connect();
 
 class CommandError extends Error {

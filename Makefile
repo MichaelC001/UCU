@@ -11,20 +11,20 @@ include internal/identity/identity.env
 
 # The version is written once, in internal/version; the app, the extension and the
 # release script (make -s version) take it from here.
-VERSION := $(shell sed -n 's/^const Version = "\(.*\)"/\1/p' internal/version/version.go)
+VERSION := $(shell sed -n 's/^var Version = "\(.*\)"/\1/p' internal/version/version.go)
 BUILD := $(shell git describe --always --dirty 2>/dev/null)-$(shell date +%s)
 APP := build/UCU.app
 
 # Releases build with LDFLAGS="-s -w" (scripts/release.sh).
 build: extension
-	$(GOENV) go build -ldflags "-X ucu/internal/version.Build=$(BUILD) $(LDFLAGS)" -o bin/ucu ./cmd/ucu
+	$(GOENV) go build -ldflags "-X ucu/internal/version.Version=$(VERSION) -X ucu/internal/version.Build=$(BUILD) $(LDFLAGS)" -o bin/ucu ./cmd/ucu
 
 # The Chrome extension with UCU's key and native messaging host.
 extension:
 	rm -rf bin/chrome-extension
 	mkdir -p bin
 	cp -R integrations/chrome bin/chrome-extension
-	sed -i '' -e 's|UCU_EXTENSION_KEY|$(UCU_EXTENSION_KEY)|' -e 's|UCU_VERSION|$(VERSION)|' bin/chrome-extension/manifest.json
+	sed -i '' -e 's|UCU_EXTENSION_KEY|$(UCU_EXTENSION_KEY)|' -e 's|UCU_VERSION|$(VERSION)|' -e 's|UCU_BUILD|$(BUILD)|' bin/chrome-extension/manifest.json
 	sed -i '' 's|UCU_BROWSER_HOST|$(UCU_BROWSER_HOST)|' bin/chrome-extension/background.js
 
 # UCU.app holds macOS permissions itself (the daemon is started through LaunchServices).

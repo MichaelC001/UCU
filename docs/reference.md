@@ -6,6 +6,7 @@ English | [简体中文](reference.zh-CN.md)
 - [The command line](#the-command-line)
 - [Tools](#tools)
 - [Settings](#settings)
+- [Updates](#updates)
 - [Browser extension](#browser-extension)
 - [Known limitations](#known-limitations)
 
@@ -127,6 +128,10 @@ Environment variables: `UCU_CURSOR=0` turns the virtual cursor off; `UCU_SESSION
 
 Starting at login: write a launch agent `~/Library/LaunchAgents/<bundle id>.plist` that runs `/Applications/UCU.app/Contents/MacOS/ucu daemon` with the environment variable `UCU_RESIDENT=1` (stays in the menu bar), `RunAtLoad` on, and `KeepAlive` only after an abnormal exit (`SuccessfulExit` false: restarted after a crash, not after quitting from the menu bar). Not a login item: opened as an app, UCU shows its window each time. To undo: `launchctl bootout gui/$(id -u)/<bundle id>`, then delete the file.
 
+## Updates
+
+UCU downloaded from the releases page checks for a new release once a day. A new one is downloaded in the background and kept only if it is UCU, signed with the same Developer ID and notarized by Apple. It is installed once no agent has worked for 30 minutes; a dot on the menu bar icon shows that one is ready, and **Update Now** in the menu bar panel installs it at once. UCU restarts on its own, keeps its permissions and settings, and connected agents carry on with their next call (an app allowed only for that session is asked about again). Builds from source do not check. UCU 0.1.0 cannot update itself: install a later release once by hand.
+
 ## Browser extension
 
 UCU comes with a Chrome extension so agents can read and operate web pages tab by tab, instead of treating all of Chrome as one window.
@@ -152,7 +157,7 @@ Installing it, for now in Chrome's Developer mode:
 4. To check that it works, ask an agent to list your Chrome tabs. Tabs on sites you have not approved are only counted; the first time the agent needs one of them, UCU asks you.
 
 - Nothing else needs configuring: each time UCU starts, it registers itself with Chrome as the extension's native messaging host.
-- When UCU is updated, it copies the new extension files into the same folder. If Chrome still shows the old version, click the reload button on UCU's card in `chrome://extensions`.
+- When UCU is updated, it copies the new extension files into the same folder, and the extension reloads itself within half a minute.
 - Only Google Chrome is supported for now.
 
 ## Known limitations

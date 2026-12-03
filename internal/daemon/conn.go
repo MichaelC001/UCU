@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"sync"
 	"syscall"
+	"time"
 
 	"ucu/internal/browser"
 	"ucu/internal/control"
@@ -84,8 +85,12 @@ func (c *connection) call(req Request) {
 		c.held[req.Session] = true
 	}
 	c.d.ctl.NoteCaller(req.Session, peerPID(c.conn))
+	c.d.calls.Add(1)
 	go func() {
 		r := runTool(c.d.eng, req)
+		c.d.calls.Add(-1)
+		c.d.lastCall.Store(time.Now().UnixNano())
+		c.d.touch()
 		_ = c.write(Response{Version: version.Identity(), Seq: req.Seq, Result: &r}) // fails only when the client is gone
 	}()
 }
@@ -140,7 +145,7 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		if d.resident.Load() {
 			stays = "yes"
 		}
-		resp.Info = Doctor() + "Stays in the menu bar: " + stays + "\n"
+		resp.Info = Doctor() + "Stays in the menu bar: " + stays + "\n" + "Version: " + version.Version + "\n" + d.updateStatus() + "\n"
 	case "pause", "resume":
 		d.ctl.SetPaused(req.Op == "pause")
 	case "setup":

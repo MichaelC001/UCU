@@ -1,7 +1,9 @@
 #!/bin/sh
 # Builds a release: UCU.app signed with the team's Developer ID (hardened runtime, secure
-# timestamp), notarized by Apple and stapled, in dist/UCU.zip and dist/UCU.dmg.
-# With --publish it also uploads both to the GitHub release v<version> of UCU_RELEASES.
+# timestamp), notarized by Apple and stapled, in dist/UCU.zip and dist/UCU.dmg. The app checks
+# GitHub's latest release of UCU_RELEASES for updates (internal/update, docs/updates.md).
+# With --publish it also uploads both to the GitHub release v<version> of UCU_RELEASES, with
+# the section "## <version>" of CHANGELOG.md as its notes.
 #
 # The Developer ID signature comes from scripts/devid.sh, the same as `make install`.
 #
@@ -11,7 +13,8 @@
 #   - the team's notary credentials under the keychain profile UCU_NOTARY_PROFILE:
 #     xcrun notarytool store-credentials <profile> ...;
 #   - .git/info/personal-patterns, for the check that nothing personal ships (check-public.sh).
-# Publishing also needs the tag v<version> on the commit being built, pushed to UCU_RELEASES.
+# Publishing also needs the tag v<version> on the commit being built, pushed to UCU_RELEASES,
+# and the version's notes in CHANGELOG.md.
 #
 # Usage: scripts/release.sh [--publish]
 set -eu
@@ -26,6 +29,12 @@ case $# in
 *) echo "usage: scripts/release.sh [--publish]" >&2; exit 2 ;;
 esac
 out=dist
+if [ -z "$UCU_RELEASES" ]; then
+	echo "release: UCU_RELEASES (owner/repo) is not set in the identity" >&2
+	exit 1
+fi
+# The notes: the lines under "## <version>" up to the next version.
+notes=$(awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md | sed '/./,$!d')
 
 if [ -n "$(git status --porcelain)" ]; then
 	echo "release: commit or drop the changes first; a release is built from a commit" >&2
@@ -33,8 +42,8 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 # A published release holds what its tag holds: the tag on GitHub must name this commit.
 if [ -n "$publish" ]; then
-	if [ -z "$UCU_RELEASES" ]; then
-		echo "release: UCU_RELEASES (owner/repo) is not set in the identity" >&2
+	if [ -z "$notes" ]; then
+		echo "release: CHANGELOG.md has no notes under \"## $version\"" >&2
 		exit 1
 	fi
 	head=$(git rev-parse HEAD)
@@ -48,9 +57,10 @@ xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1 || {
 	echo "release: no notary credentials under \"$profile\" (xcrun notarytool store-credentials $profile ...)" >&2
 	exit 1
 }
-# Built without local paths in the binary and signed with the Developer ID; the signed app,
+# Built without local paths in the binary, with the feed it checks for updates, and signed with
+# the Developer ID; the signed app,
 # the one that ships, is then checked for personal information.
-make app LDFLAGS="-s -w"
+make app LDFLAGS="-s -w -X ucu/internal/update.Feed=https://api.github.com/repos/$UCU_RELEASES/releases/latest"
 scripts/devid.sh build/UCU.app
 scripts/check-public.sh files build/UCU.app
 rm -rf "$out"
@@ -88,6 +98,6 @@ rm -rf "$out/notarize.zip" "$out/notary.json" "$stage"
 echo "built UCU $version: $out/UCU.zip, $out/UCU.dmg"
 
 if [ -n "$publish" ]; then
-	gh release create "v$version" "$out/UCU.zip" "$out/UCU.dmg" --repo "$UCU_RELEASES" \
-		--title "UCU $version" --notes "UCU $version" --verify-tag
+	printf '%s\n' "$notes" | gh release create "v$version" "$out/UCU.zip" "$out/UCU.dmg" --repo "$UCU_RELEASES" \
+		--title "UCU $version" --notes-file - --verify-tag
 fi

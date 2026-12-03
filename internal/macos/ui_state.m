@@ -51,7 +51,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
 @interface UCUState ()
 @property(nonatomic) NSDictionary *json; // as it came, for drawnAt:
 @property(nonatomic, readwrite) BOOL paused, confirm, needsInputMonitoring;
-@property(nonatomic, readwrite) NSString *shortcut, *version;
+@property(nonatomic, readwrite) NSString *shortcut, *version, *update;
 @property(nonatomic, readwrite) NSArray *shortcuts, *approvals, *activity, *rules, *integrations;
 @end
 
@@ -66,6 +66,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
     s.needsInputMonitoring = ucu_bool(j, @"needs_input_monitoring");
     s.shortcut = ucu_str(j, @"shortcut");
     s.version = ucu_str(j, @"version");
+    s.update = ucu_str(j, @"update");
     NSMutableArray *shortcuts = [NSMutableArray array];
     for (id pair in [j[@"shortcuts"] isKindOfClass:NSArray.class] ? j[@"shortcuts"] : @[]) {
         if (![pair isKindOfClass:NSArray.class] || [pair count] != 2) continue;

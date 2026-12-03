@@ -11,7 +11,12 @@ internal/
     identity.go              编译时嵌入 identity.env，扩展编号由公钥算出
   daemon/
     daemon.go                守护进程：unix socket、单实例锁、空闲退出、AppKit 主循环；一条连接上的工具调用并行执行，按请求编号回复；工具内部出错只让该次调用失败；各种退出方式共用一个收尾
-    client.go                客户端：连接、按身份替换旧守护进程、自动启动；多个调用共用一条连接，各自按编号等回复
+    client.go                客户端：连接、按身份替换旧守护进程（自己的程序文件已被更新换掉时不替换）、自动启动；多个调用共用一条连接，各自按编号等回复
+    update.go                自动更新的时机：每小时看一次是否该检查，空闲时或“立即更新”时安装，交给新版本并确认它接手，失败时拿回锁和通信文件
+  update/                    自动更新（见 docs/updates.md）
+    update.go                更新源、每天一次的检查、下载（核对大小和摘要）、版本比较
+    verify.go                校验下载的程序：包标识、版本号、团队的开发者身份签名、公证
+    install.go               复制到 UCU.app 旁边，原子对换；新版不接手时换回
   mcp/server.go              MCP stdio 服务（JSON-RPC），把调用转发给守护进程
   l10n/l10n.go               界面文字的翻译：按 UCU 或系统的语言读 Localizable.strings，Go 和原生界面共用（见 docs/localization.md）
   journal/journal.go         动作日志：每次调用一行 JSON，文字只记长度（批量调用的各步也一样），网址去掉查询参数；按文件位置跟随新记录
@@ -97,11 +102,11 @@ internal/
     form.h / form.m          窗口分组表单的部件：圆角分组、行（图标、标题、说明、行尾控件）、单色符号、“已允许”状态
     permissions.m            窗口列出的三项权限：是否已授权、首次弹系统框、之后打开系统设置
     harness_icon.m           接入的智能体（Claude Code、Codex、Pi）的单色标志，按矢量路径绘制
-    popover.m                点菜单栏图标弹出的面板，写法同系统的 Wi‑Fi 菜单：UCU 加开关（关掉即暂停）、正在操作的应用、打开 UCU、退出；设置都在窗口里
+    popover.m                点菜单栏图标弹出的面板，写法同系统的 Wi‑Fi 菜单：UCU 加开关（关掉即暂停）、正在操作的应用、新版本和“立即更新”、打开 UCU、退出；设置都在窗口里
     uikit.h / uikit.m        原生界面的公共部分：系统按钮（第一下就能点）、玻璃材质、按中文词断行的文字、单色符号、应用图标、浮动面板、从上往下排的视图
     ui_state.h / ui_state.m  主程序推来的状态（控制层的状态结构）在原生侧唯一的读取处，和回传给主程序的动作名
     ui_internal.h            菜单栏、面板、窗口之间互调的函数
-    status.m                 菜单栏图标、暂停快捷键的按键监听（其他应用里和 UCU 自己的窗口里）
+    status.m                 菜单栏图标（有新版本时右上角带小圆点）、暂停快捷键的按键监听（其他应用里和 UCU 自己的窗口里）
     control.go / callbacks.go  提示横幅、菜单栏、锁屏和输入监控的 Go 接口；面板选项和快捷键回调
     overlay_internal.h       光标的内部声明
     overlay.m / overlay.go   光标的窗口、窗口所在的桌面空间、帧循环（显示器刷新信号加慢速定时器）、会话颜色（取自壁纸）、C 入口
@@ -147,7 +152,10 @@ scripts/release.sh           发布：开发者身份签名、苹果公证、生
 scripts/check-public.sh      推送前检查：提交的作者、说明、改动和文件里有个人信息就拒绝推送；也检查发布的程序
 LICENSE                      MIT 许可证
 CONTRIBUTING.md              参与开发的说明（英文；CONTRIBUTING.zh-CN.md 是中文）
-docs/release.md              身份、签名、发布、推送前检查和给 OrZen 的安装约定
+docs/release.md              身份、签名、发布、发布说明的格式、推送前检查和给 OrZen 的安装约定
+docs/updates.md              自动更新：检查、校验、替换、重启、扩展重新加载，怎么验证
+docs/auto-update-2026-12-04.md 自动更新的清单
+CHANGELOG.md                 各版本的发布说明（英文在前、中文在后），发版脚本从这里取
 docs/open-source-2026-11-30.md 开源前准备清单：新的提交历史、隐私检查、仓库、公证打包
 docs/test-trim-2026-11-30.md 精简测试清单：重复编译、用完没关的测试程序、长等待、重复和复述实现的测试
 ```
