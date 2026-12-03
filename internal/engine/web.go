@@ -260,13 +260,33 @@ func browserWindow(pid int, b browser.Rect) uint32 {
 }
 
 type webClickArgs struct {
-	TabID   flexInt `json:"tab_id"`
-	Element flexInt `json:"element"`
+	TabID   flexInt  `json:"tab_id"`
+	Element flexInt  `json:"element"`
+	Hold    *float64 `json:"hold"`
+	Jitter  bool     `json:"jitter"`
+	Mode    string   `json:"mode"`
 }
+
+// webClickPress is a click as long as a hand's quick one, for a click through the window.
+const webClickPress = 0.03
 
 func (e *Engine) webClick(session string, a webClickArgs) Result {
 	if a.Element == 0 {
 		return errorResult("pass element (the number in brackets from the page)")
+	}
+	holding := a.Hold != nil && *a.Hold > 0
+	if holding || a.Mode != "" && a.Mode != "page" {
+		hold := webClickPress
+		verb := fmt.Sprintf("Clicked element %d", a.Element)
+		if holding {
+			hold = *a.Hold
+			verb = fmt.Sprintf("Held element %d down for %g s", a.Element, hold)
+		}
+		o, mode, err := webPressArgs{Hold: &hold, Jitter: a.Jitter, Mode: a.Mode}.press()
+		if err != nil {
+			return errorResult("%v", err)
+		}
+		return e.webPressIn(session, a.TabID, webPress{from: int(a.Element), opts: o, mode: mode, verb: verb})
 	}
 	return e.webAct(session, a.TabID, a.Element, actClick, fmt.Sprintf("Clicked element %d.", a.Element),
 		func(at browser.At) ([]browser.Opened, error) {

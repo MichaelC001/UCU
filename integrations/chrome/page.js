@@ -384,3 +384,120 @@ export function scrollPage(expectOrigin, direction, pages) {
   scrollBy({ top: innerHeight * 0.85 * pages * (direction === "up" ? -1 : 1), behavior: "instant" });
   return { done: true };
 }
+
+/**
+ * Where a press goes, in CSS pixels of the viewport: the middle of element `from` (scrolled
+ * into view), and the middle of element `to` or, without one, `from`, moved by dx, dy.
+ */
+export function spotsOf(expectOrigin, from, to, dx, dy) {
+  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const middle = (number) => {
+    const el = globalThis.__ucu?.byId.get(number);
+    if (!el || !el.isConnected) return null;
+    const rect = el.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  };
+  const start = globalThis.__ucu?.byId.get(from);
+  if (!start || !start.isConnected) return { error: "stale_element", message: `element ${from} is gone; read the page again` };
+  start.scrollIntoView({ block: "center", inline: "center" });
+  const a = middle(from);
+  const b = to ? middle(to) : { ...a };
+  if (!b) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+  return { from: a, to: { x: b.x + dx, y: b.y + dy }, width: innerWidth, height: innerHeight };
+}
+
+/**
+ * Presses element `number` along a path of viewport points ({x, y, at}: seconds after the
+ * press) and lets go `up` seconds after it, with the events a mouse makes: pointer and
+ * mouse events at the element under each point (or the one that captured the pointer), and,
+ * when what is pressed is draggable, a drag and drop as Chrome starts one once the pointer
+ * has moved a few pixels. A press that does not move ends with a click. These events are
+ * not trusted: a page that checks for that ignores them.
+ */
+export async function pressAlong(expectOrigin, number, path, up) {
+  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const el = globalThis.__ucu?.byId.get(number);
+  if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+
+  // Chrome runs a hidden tab's timers at most once a second, so the wait yields through a
+  // message channel instead, which it does not hold back; the page's own timers still run.
+  const t0 = performance.now();
+  const channel = new MessageChannel();
+  const yieldOnce = () => new Promise((resolve) => {
+    channel.port1.onmessage = resolve;
+    channel.port2.postMessage(0);
+  });
+  const until = async (at) => {
+    while (performance.now() < t0 + at * 1000) await yieldOnce();
+  };
+  const under = (p) => document.elementFromPoint(p.x, p.y) ?? document.documentElement;
+  const mouse = (p, buttons) => ({
+    bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons,
+    clientX: p.x, clientY: p.y, screenX: screenX + p.x, screenY: screenY + p.y,
+  });
+  const pointer = (p, buttons) => ({ ...mouse(p, buttons), pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1, pressure: buttons ? 0.5 : 0 });
+  const fire = (target, Kind, type, init) => target.dispatchEvent(new Kind(type, init));
+
+  const first = path[0];
+  let target = under(first);
+  if (!el.contains(target)) target = el; // something lies over it: press the element itself
+  fire(target, PointerEvent, "pointermove", pointer(first, 0));
+  fire(target, MouseEvent, "mousemove", mouse(first, 0));
+  fire(target, PointerEvent, "pointerdown", pointer(first, 1));
+  if (fire(target, MouseEvent, "mousedown", mouse(first, 1))) target.closest?.("input,textarea,select,button,a[href],[tabindex],[contenteditable]")?.focus?.({ preventScroll: true });
+  const captor = () => {
+    for (let node = target; node; node = node.parentElement) if (node.hasPointerCapture?.(1)) return node;
+    return null;
+  };
+
+  // A drag and drop starts from what is draggable once the pointer has moved 4 pixels.
+  let source = null;
+  for (let node = target; node; node = node.parentElement) if (node.draggable) { source = node; break; }
+  const data = new DataTransfer();
+  const drag = (p) => ({ ...mouse(p, 1), dataTransfer: data });
+  let dragging = false;
+  let over = null;
+  let accepted = false;
+  let moved = false;
+  let last = first;
+
+  for (const p of path.slice(1)) {
+    await until(p.at);
+    last = p;
+    if (Math.hypot(p.x - first.x, p.y - first.y) > 4) moved = true;
+    if (moved && source && !dragging) {
+      source = fire(source, DragEvent, "dragstart", drag(first)) ? source : null;
+      if (source) {
+        dragging = true;
+        fire(captor() ?? target, PointerEvent, "pointercancel", pointer(p, 0));
+      }
+    }
+    if (dragging) {
+      fire(source, DragEvent, "drag", drag(p));
+      const now = under(p);
+      if (now !== over) {
+        if (over) fire(over, DragEvent, "dragleave", drag(p));
+        fire(now, DragEvent, "dragenter", drag(p));
+        over = now;
+      }
+      accepted = !fire(over, DragEvent, "dragover", drag(p)); // a drop target cancels dragover
+      continue;
+    }
+    const at = captor() ?? under(p);
+    fire(at, PointerEvent, "pointermove", pointer(p, 1));
+    fire(at, MouseEvent, "mousemove", mouse(p, 1));
+  }
+  await until(up);
+
+  if (dragging) {
+    if (accepted) fire(over, DragEvent, "drop", drag(last));
+    else if (over) fire(over, DragEvent, "dragleave", drag(last));
+    fire(source, DragEvent, "dragend", drag(last));
+    return { done: true, dragAndDrop: true, dropped: accepted };
+  }
+  const end = captor() ?? under(last);
+  fire(end, PointerEvent, "pointerup", pointer(last, 0));
+  fire(end, MouseEvent, "mouseup", mouse(last, 0));
+  if (!moved && (end === target || target.contains(end))) fire(target, MouseEvent, "click", mouse(last, 0));
+  return { done: true, dragAndDrop: false };
+}

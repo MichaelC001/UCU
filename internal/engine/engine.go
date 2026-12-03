@@ -192,6 +192,13 @@ func (e *Engine) cursorClick(session string) {
 	}
 }
 
+// cursorPress has the cursor follow a press from where it is.
+func (e *Engine) cursorPress(session string, p press) {
+	if e.cursor {
+		macos.OverlayPress(session, p.pts, p.up)
+	}
+}
+
 func (e *Engine) cursorFail(session string) {
 	if e.cursor {
 		macos.OverlayFail(session)

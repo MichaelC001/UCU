@@ -34,7 +34,7 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func()) error {
 	// A window on another desktop, or a full-screen one, arrives with the system's slide
 	// between desktops, which takes about a second: wait for it rather than give up.
 	arrived := func() (int, bool) {
-		if !macos.SameApp(t.app.PID, macos.KeyboardPID()) {
+		if !macos.HasKeyboard(t.app.PID) {
 			return -1, false
 		}
 		for i, p := range points {

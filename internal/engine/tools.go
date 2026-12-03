@@ -115,7 +115,10 @@ var (
 	pTab        = prop("integer", "Tab number from browser_tabs or browser_open.")
 	pWebURL     = prop("string", "Full http or https address.")
 	pWebElement = prop("integer", "Element number, the one in brackets in the page text.")
-	pointed     = with(acting, map[string]any{"element": pElement, "x": pX, "y": pY, "target": pTarget, "role": pRole, "foreground": pFore})
+	pWebMode    = map[string]any{"type": "string", "enum": []string{"page", "window", "foreground"}, "description": "page (default): events made in the page, the tab may stay in the background; pages that check for real input ignore them. " +
+		"window: real events sent to the browser window from the background; the tab is shown for the moment, the user's pointer is untouched. " +
+		"foreground: the real pointer; waits for the user to pause and brings the browser forward for the moment."}
+	pointed = with(acting, map[string]any{"element": pElement, "x": pX, "y": pY, "target": pTarget, "role": pRole, "foreground": pFore})
 )
 
 // Tools is the tool catalog in display order.
@@ -183,6 +186,8 @@ var Tools = []ToolSpec{
 			"app": pAppOrDesk, "allow_focus_change": pFocus,
 			"button": map[string]any{"type": "string", "enum": []string{"left", "right"}, "description": "Default left."},
 			"count":  prop("integer", "2 double click, 3 triple click (selects a line or paragraph)."),
+			"hold":   prop("number", "Seconds to keep the button down: a long press (press-and-hold menus, buttons that repeat). Always a pointer press, never an accessibility action."),
+			"jitter": prop("boolean", "With hold and foreground: a hand's very slight tremor while holding. Default off."),
 		})),
 		run:    bind((*Engine).click),
 		record: true,
@@ -228,10 +233,18 @@ var Tools = []ToolSpec{
 		aims: true,
 	},
 	{
-		Name:        "drag",
-		Description: "Press at one screenshot pixel point, move to another and release (sliders, selections, drag and drop within the window).",
-		InputSchema: schema([]string{"app", "from_x", "from_y", "to_x", "to_y"}, with(acting, map[string]any{
-			"from_x": prop("number", ""), "from_y": prop("number", ""), "to_x": prop("number", ""), "to_y": prop("number", ""),
+		Name: "drag",
+		Description: "Press at an element or screenshot pixel point, move to another and release, in the background: sliders, selecting text, moving things within a window, drawing. " +
+			"An app's own tracking takes background events; a system drag and drop mostly does not (moving files in Finder, dragging selected text): " +
+			"when the Result shows no change, retry with foreground=true, which waits for the user to pause and uses the real pointer. " +
+			"Both ends are in the same window: dragging into another app or window is not supported. For web pages use browser_drag.",
+		InputSchema: schema([]string{"app"}, with(acting, map[string]any{
+			"from_element": pElement, "from_x": pX, "from_y": pY,
+			"to_element": pElement, "to_x": pX, "to_y": pY,
+			"hold":       prop("number", "Seconds the button stays down before moving (default 0.06). Long-press drags, such as reordering in some lists, need 0.5 to 1."),
+			"path":       map[string]any{"type": "string", "enum": []string{"straight", "human"}, "description": "straight (default): a quick straight line. human: a curve at a hand's pace that slows down at the end, for pages and apps that check how the pointer moves."},
+			"jitter":     prop("boolean", "A hand's slight tremor along the way and while holding. Default off."),
+			"modifiers":  prop("string", "Keys held during the drag, e.g. \"option\" or \"cmd+shift\"."),
 			"foreground": pFore,
 		})),
 		run:    bind((*Engine).drag),
@@ -326,9 +339,32 @@ var Tools = []ToolSpec{
 	{
 		Name:        "browser_click",
 		Description: "Click an element of a page by its number. Returns what changed on the page, and the tabs the click opened (in the background, in your tab group).",
-		InputSchema: schema([]string{"tab_id", "element"}, map[string]any{"tab_id": pTab, "element": pWebElement}),
-		run:         bind((*Engine).webClick),
-		admitBy:     bySelf,
+		InputSchema: schema([]string{"tab_id", "element"}, map[string]any{
+			"tab_id": pTab, "element": pWebElement,
+			"hold":   prop("number", "Seconds to keep the button down: a long press."),
+			"jitter": prop("boolean", "With hold: a hand's very slight tremor while holding. Default off."),
+			"mode":   pWebMode,
+		}),
+		run:     bind((*Engine).webClick),
+		admitBy: bySelf,
+	},
+	{
+		Name: "browser_drag",
+		Description: "Drag an element of a page (a slider's handle, a card, a list item) onto another element or by dx, dy CSS pixels, then return what changed. " +
+			"By default the page gets pointer, mouse and, for draggable elements, drag and drop events made in it, with the tab in the background. " +
+			"Some pages accept only real input (canvases, slider puzzles, checks that the input is real): when the page does not react, retry with mode=window, then mode=foreground.",
+		InputSchema: schema([]string{"tab_id", "element"}, map[string]any{
+			"tab_id": pTab, "element": pWebElement,
+			"to_element": prop("integer", "Element number to drop on."),
+			"dx":         prop("number", "CSS pixels to move right (negative: left), from to_element's middle or, without it, from where the drag starts."),
+			"dy":         prop("number", "CSS pixels to move down (negative: up)."),
+			"hold":       prop("number", "Seconds the button stays down before moving (default 0.06)."),
+			"path":       map[string]any{"type": "string", "enum": []string{"straight", "human"}, "description": "straight (default), or human: a curve at a hand's pace that slows down at the end, for pages that check how the pointer moves."},
+			"jitter":     prop("boolean", "A hand's slight tremor along the way and while holding. Default off."),
+			"mode":       pWebMode,
+		}),
+		run:     bind((*Engine).webDrag),
+		admitBy: bySelf,
 	},
 	{
 		Name:        "browser_type",

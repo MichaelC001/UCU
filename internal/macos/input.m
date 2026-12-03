@@ -208,6 +208,19 @@ void ucu_key_touch(uint32_t wid) {
     [gKeyLock unlock];
 }
 
+// Forgets the holds on the app's windows without telling it: the app is being brought
+// forward, and once it is sent back it keeps no key window of ours (measured 2026-12-04:
+// after a foreground drag in TextEdit, background drags selected nothing until the window
+// was made key again).
+void ucu_key_forget(int pid) {
+    UCU_POOL;
+    ucu_sl_load();
+    [gKeyLock lock];
+    for (NSNumber *wid in gKeyHolds.allKeys)
+        if (gKeyHolds[wid].pid == pid) [gKeyHolds removeObjectForKey:wid];
+    [gKeyLock unlock];
+}
+
 // Ends every hold: the daemon is leaving.
 void ucu_key_release_all(void) {
     UCU_POOL;
@@ -293,30 +306,43 @@ int ucu_scroll(int pid, uint32_t wid, double x, double y, double wx, double wy,
     return 1;
 }
 
-int ucu_drag(int pid, uint32_t wid, double x1, double y1, double x2, double y2,
-             double win_x, double win_y, char **err) {
+// Sleeps until `at` seconds after t0 (uptime nanoseconds), so a path keeps its pace however
+// long posting takes.
+void ucu_sleep_until(uint64_t t0, double at) {
+    uint64_t due = t0 + (uint64_t)(at * 1e9), now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (due > now) usleep((useconds_t)((due - now) / 1000));
+}
+
+int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, const double *ts, int n,
+                   double up, double win_x, double win_y, int button, uint64_t flags, int key, char **err) {
     UCU_POOL;
+    if (n < 1) { ucu_set_err(err, @"no points"); return 0; }
     if (!ucu_begin_gesture(err)) return 0;
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     int64_t group = ucu_group_id();
     CGPoint shift = CGPointZero;
     wid = ucu_input_window(pid, wid, &shift);
-    void (^post)(CGEventType, double, double) = ^(CGEventType type, double px, double py) {
-        CGEventRef e = ucu_mouse(src, type, CGPointMake(px, py), kCGMouseButtonLeft);
-        ucu_post_stamped(e, pid, wid, CGPointMake(px - win_x + shift.x, py - win_y + shift.y), 3, 1, 0, group);
+    // A view takes a press in a window that is not key only if it accepts the first mouse,
+    // which a text view does not: its text was not selected (measured on macOS 27).
+    if (key) ucu_key_hold(pid, wid, YES);
+    BOOL right = button == 1;
+    CGMouseButton mb = right ? kCGMouseButtonRight : kCGMouseButtonLeft;
+    void (^post)(CGEventType, double, double, int64_t) = ^(CGEventType type, double px, double py, int64_t clicks) {
+        CGEventRef e = ucu_mouse(src, type, CGPointMake(px, py), mb);
+        if (e && type != kCGEventMouseMoved) CGEventSetFlags(e, (CGEventFlags)flags);
+        ucu_post_stamped(e, pid, wid, CGPointMake(px - win_x + shift.x, py - win_y + shift.y), 3, clicks, right ? 1 : 0, group);
         if (e) CFRelease(e);
     };
-    post(kCGEventMouseMoved, x1, y1);
+    post(kCGEventMouseMoved, xs[0], ys[0], 1);
     usleep(15000);
-    post(kCGEventLeftMouseDown, x1, y1);
-    usleep(60000);
-    const int steps = 24;
-    for (int i = 1; i <= steps; i++) {
-        double t = (double)i / steps;
-        post(kCGEventLeftMouseDragged, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
-        usleep(10000);
+    uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    post(right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, xs[0], ys[0], 1);
+    for (int i = 1; i < n; i++) {
+        ucu_sleep_until(t0, ts[i]);
+        post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[i], ys[i], 1);
     }
-    post(kCGEventLeftMouseUp, x2, y2);
+    ucu_sleep_until(t0, up);
+    post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[n - 1], ys[n - 1], 1);
     usleep(60000);
     if (src) CFRelease(src);
     ucu_end_gesture();

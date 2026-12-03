@@ -26,6 +26,18 @@ func OverlayClick(session string) {
 	C.ucu_overlay_click(s)
 }
 
+// OverlayPress has the cursor follow a press from where it is: pressed at the first point,
+// along the others at their times, let go up seconds after it starts. It returns at once.
+func OverlayPress(session string, pts []PathPoint, up float64) {
+	if len(pts) == 0 {
+		return
+	}
+	s, fs := cstr(session)
+	defer fs()
+	xs, ys, ts := cPath(pts)
+	C.ucu_overlay_press(s, &xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up))
+}
+
 // OverlayFail shakes the cursor.
 func OverlayFail(session string) {
 	s, fs := cstr(session)

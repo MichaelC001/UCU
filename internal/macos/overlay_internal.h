@@ -24,6 +24,9 @@
 - (void)flyTo:(CGPoint)target window:(uint32_t)wid arrival:(dispatch_semaphore_t)arrival now:(CFTimeInterval)now;
 - (void)clickAt:(CFTimeInterval)now;
 - (void)failAt:(CFTimeInterval)now;
+// Follows a press from where the cursor is: its points (global) at their times in seconds,
+// the button let go at `up`. `path` holds x, y, t for each point.
+- (void)pressAlong:(NSData *)path up:(double)up now:(CFTimeInterval)now;
 // Fades out for good, as its session has ended; once it is hidden, -close takes its window down.
 - (void)end;
 @property(nonatomic, readonly) BOOL ending;
@@ -63,6 +66,8 @@ typedef struct {
     double angle, angleV, press, pressV, shake, shakeV;
     double fogX, fogY, fogSpeed, pulse, idle, idleAt;
     BOOL flying, landed;
+    BOOL held;                    // following a press: the tip is put at `goal`, the body kept pressed
+    CGPoint goal;
 } UCUMotion;
 
 // How the art is drawn for one frame.
@@ -81,6 +86,11 @@ void ucu_motion_init(UCUMotion *m);
 void ucu_motion_fly(UCUMotion *m, CGPoint target, BOOL appearing);
 void ucu_motion_click(UCUMotion *m);
 void ucu_motion_fail(UCUMotion *m);
+// A press the cursor follows: the body stays pressed and the tip goes where it is put, until
+// the button is let go.
+void ucu_motion_hold(UCUMotion *m);
+void ucu_motion_follow(UCUMotion *m, CGPoint p);
+void ucu_motion_let_go(UCUMotion *m, double now);
 // Advances by dt. `landed` turns YES as the tip reaches the target, before it has settled.
 void ucu_motion_step(UCUMotion *m, double dt, double now);
 UCUPose ucu_motion_pose(const UCUMotion *m, double now);

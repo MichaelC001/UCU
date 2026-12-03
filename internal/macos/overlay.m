@@ -268,6 +268,20 @@ void ucu_overlay_click(const char *session) {
     ucu_on_main(s, ^{ [ucu_cursor_for(s) clickAt:CACurrentMediaTime()]; });
 }
 
+void ucu_overlay_press(const char *session, const double *xs, const double *ys, const double *ts, int n, double up) {
+    UCU_POOL;
+    NSString *s = ucu_ns(session);
+    NSMutableData *path = [NSMutableData dataWithLength:(NSUInteger)MAX(n, 0) * 3 * sizeof(double)];
+    double *p = path.mutableBytes;
+    for (int i = 0; i < n; i++) {
+        p[3 * i] = xs[i];
+        p[3 * i + 1] = ys[i];
+        p[3 * i + 2] = ts[i];
+    }
+    if (n < 1) return;
+    ucu_on_main(s, ^{ [ucu_cursor_for(s) pressAlong:path up:up now:CACurrentMediaTime()]; });
+}
+
 void ucu_overlay_fail(const char *session) {
     UCU_POOL;
     NSString *s = ucu_ns(session);

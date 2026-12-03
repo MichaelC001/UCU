@@ -91,6 +91,7 @@ func TestBrowserExtension(t *testing.T) {
 		t.Errorf("the tab list says which tabs the agent opened:\n%s", out)
 	}
 	sessionTabsClose(t, user, links)
+	pressesInPages(t)
 
 	// Acting returns only what changed; the numbers of the other elements still hold.
 	inc := webElement(t, page, "button", "Increment")
@@ -127,6 +128,39 @@ func TestBrowserExtension(t *testing.T) {
 		t.Errorf("a closed tab is gone:\n%s", out)
 	}
 	lastTabsKeepWindow(t, user)
+}
+
+// Drags and long presses made in a page reach what pages build from pointer and mouse
+// events (a slider that captures the pointer, a long press) and a drag and drop; a native
+// control that takes only real input is left as it was, and the result says how to retry.
+func pressesInPages(t *testing.T) {
+	page := call(t, "browser_open", map[string]any{"url": strings.Replace(webURL, "index.html", "drag.html", 1) + "?host=drag"})
+	tab, _ := strconv.Atoi(regexp.MustCompile(`Tab (\d+):`).FindStringSubmatch(page)[1])
+	left := func() string { return strings.Join(events.values("drag", "slider", "left"), ", ") }
+
+	call(t, "browser_drag", map[string]any{"tab_id": tab, "element": webElement(t, page, "button", "Handle"), "dx": 200})
+	eventually(t, "the slider moved", func() bool { return strings.HasPrefix(left(), "200 ") })
+	call(t, "browser_drag", map[string]any{"tab_id": tab, "element": webElement(t, page, "button", "Handle"), "dx": -150, "path": "human", "jitter": true})
+	eventually(t, "the slider moved back", func() bool { return strings.HasSuffix(left(), ", 50 (trusted false)") })
+
+	out := call(t, "browser_drag", map[string]any{"tab_id": tab, "element": webElement(t, page, "button", "Card"), "to_element": webElement(t, page, "button", "Bin")})
+	if !strings.Contains(out, "a drop target accepted it") || !strings.Contains(out, `button "Got card"`) {
+		t.Errorf("the card is dropped on the bin:\n%s", out)
+	}
+	eventually(t, "the bin got the card", func() bool { return events.count("drag", "drop") == 1 })
+
+	// The tab is not showing: the page's half-second timer runs on the next whole second.
+	out = call(t, "browser_click", map[string]any{"tab_id": tab, "element": webElement(t, page, "button", "Long press"), "hold": 1.5})
+	if !strings.Contains(out, `button "Held"`) || !strings.Contains(out, "once a second") {
+		t.Errorf("a long press is held:\n%s", out)
+	}
+	if out = call(t, "browser_drag", map[string]any{"tab_id": tab, "element": webElement(t, page, "textfield", "Range"), "dx": 100}); !strings.Contains(out, "mode=window") {
+		t.Errorf("a range takes only real input; the result says how to retry:\n%s", out)
+	}
+	if n := events.count("drag", "range"); n != 0 {
+		t.Errorf("a range does not move for events made in the page: %d", n)
+	}
+	call(t, "browser_close", map[string]any{"tab_id": tab})
 }
 
 // The tabs a page opens when an agent clicks in it stay behind the tab the user is
