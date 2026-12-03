@@ -140,7 +140,6 @@ docs/design.md               每项做法的来源与取舍
 docs/requests.md             把等用户处理的事告诉别的程序：接口与现状
 docs/apps.md                 各类应用的使用说明与实测记录
 docs/localization.md         界面语言：怎么做的、怎样加一种语言
-docs/l10n-strings.md         多语言改造时逐条列出的界面文字和出处
 packaging/Info.plist         UCU.app 的信息文件（无程序坞图标的代理应用，开发语言为英文）
 packaging/l10n/              界面译文，一种语言一个 <语言>.lproj/Localizable.strings；英文是代码里的原文，en.lproj 为空表
 packaging/AppIcon.icns       应用图标（make icon 生成）
@@ -154,10 +153,7 @@ LICENSE                      MIT 许可证
 CONTRIBUTING.md              参与开发的说明（英文；CONTRIBUTING.zh-CN.md 是中文）
 docs/release.md              身份、签名、发布、发布说明的格式、推送前检查和给 OrZen 的安装约定
 docs/updates.md              自动更新：检查、校验、替换、重启、扩展重新加载，怎么验证
-docs/auto-update-2026-12-04.md 自动更新的清单
 CHANGELOG.md                 各版本的发布说明（英文在前、中文在后），发版脚本从这里取
-docs/open-source-2026-11-30.md 开源前准备清单：新的提交历史、隐私检查、仓库、公证打包
-docs/test-trim-2026-11-30.md 精简测试清单：重复编译、用完没关的测试程序、长等待、重复和复述实现的测试
 ```
 
 ## 浏览器扩展（integrations/chrome）
