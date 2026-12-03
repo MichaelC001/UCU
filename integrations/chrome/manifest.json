@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "UCU",
   "version": "UCU_VERSION",
+  "version_name": "UCU_BUILD",
   "description": "__MSG_description__",
   "default_locale": "en",
   "key": "UCU_EXTENSION_KEY",

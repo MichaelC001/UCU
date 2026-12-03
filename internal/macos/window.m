@@ -478,8 +478,17 @@ static const CGFloat kCircle = 28; // the check circle's column, its gap to the 
     for (NSView *v in @[[self workingSection] ?: NSNull.null, [self permissionsSection], [self controlsSection],
                         [self approvalsSection], [self rulesSection] ?: NSNull.null, [self integrationsSection] ?: NSNull.null])
         if (v != (id)NSNull.null) [views addObject:v];
-    NSString *version = ucu_status_state().version;
-    [views addObject:ucu_text([NSString stringWithFormat:NSLocalizedString(@"Version %@", nil), version], 11, NSFontWeightRegular, NSColor.tertiaryLabelColor)];
+    UCUState *state = ucu_status_state();
+    NSTextField *version = ucu_text([NSString stringWithFormat:NSLocalizedString(@"Version %@", nil), state.version], 11, NSFontWeightRegular, NSColor.tertiaryLabelColor);
+    if (state.update.length) {
+        UCUButton *update = [UCUButton buttonWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Update to %@", nil), state.update] target:self action:@selector(updateNow:)];
+        update.controlSize = NSControlSizeSmall;
+        NSStackView *footer = [NSStackView stackViewWithViews:@[version, update]];
+        footer.spacing = 8;
+        [views addObject:footer];
+    } else {
+        [views addObject:version];
+    }
     for (NSView *v in views) [self.content addArrangedSubview:v];
     [self.content setCustomSpacing:26 afterView:views[0]];
 }
@@ -597,6 +606,7 @@ static const CGFloat kCircle = 28; // the check circle's column, its gap to the 
     }];
 }
 - (void)connect:(NSButton *)sender { ucu_status_send(UCUActionConnect, sender.identifier); }
+- (void)updateNow:(NSButton *)sender { ucu_status_send(UCUActionUpdateNow, @""); }
 // The action log, following along, in Terminal.
 - (void)openLog:(id)sender {
     NSString *exe = NSBundle.mainBundle.executablePath;

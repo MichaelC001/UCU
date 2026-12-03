@@ -193,12 +193,13 @@ func connect() (net.Conn, *json.Decoder, *json.Encoder, error) {
 		_ = conn.SetDeadline(time.Now().Add(handshake))
 		var hello Response
 		if enc.Encode(Request{Op: "hello"}) == nil && dec.Decode(&hello) == nil {
-			if hello.Version == version.Identity() {
+			if hello.Version == version.Identity() || replaced() {
 				_ = conn.SetDeadline(time.Time{})
 				return conn, dec, enc, nil
 			}
-			// A daemon from another build (an update) is replaced; the replacement stays
-			// in the menu bar if the old one did.
+			// A daemon from another build is replaced, unless this client is the older one
+			// (UCU updated itself under it); the replacement stays in the menu bar if the
+			// old one did.
 			resident = hello.Resident
 			_ = enc.Encode(Request{Op: "shutdown"})
 			_ = dec.Decode(&hello)
@@ -215,6 +216,28 @@ func connect() (net.Conn, *json.Decoder, *json.Encoder, error) {
 		}
 	}
 	return nil, nil, nil, fmt.Errorf("daemon did not start; see %s", filepath.Join(Dir(), "daemon.log"))
+}
+
+// started is this program's file as it started. An update puts a new UCU.app in place of
+// the one a running client (an agent's MCP server) came from; that client then uses the new
+// daemon it finds rather than replacing it with its own older version.
+var started = func() os.FileInfo {
+	exe, err := fileutil.Executable()
+	if err != nil {
+		return nil
+	}
+	info, _ := os.Stat(exe)
+	return info
+}()
+
+// replaced says the file this program started from has been replaced since.
+func replaced() bool {
+	exe, err := fileutil.Executable()
+	if err != nil || started == nil {
+		return false
+	}
+	now, err := os.Stat(exe)
+	return err == nil && !os.SameFile(started, now)
 }
 
 func waitGone() {

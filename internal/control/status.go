@@ -26,6 +26,7 @@ type status struct {
 	NeedsInputMonitoring bool           `json:"needs_input_monitoring"`
 	Integrations         []agents.Agent `json:"integrations"`
 	Version              string         `json:"version"`
+	Update               string         `json:"update"` // a newer version ready to install
 }
 
 // approval is an app or site agents may always or never operate.
@@ -49,7 +50,7 @@ func (c *Controller) push() {
 	c.pushMu.Lock()
 	defer c.pushMu.Unlock()
 	c.mu.Lock()
-	cfg, paused, activities, names, rules := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows()
+	cfg, paused, activities, names, rules, update := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows(), c.update
 	c.mu.Unlock()
 	approvals := []approval{} // an empty list, never null
 	for _, list := range []struct {
@@ -65,6 +66,7 @@ func (c *Controller) push() {
 		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
 		Approvals: approvals, Activity: activities, Rules: rules,
 		NeedsInputMonitoring: !macos.InputMonitoringGranted(), Integrations: agents.List(false), Version: version.Version,
+		Update: update,
 	})
 }
 
@@ -98,6 +100,11 @@ func (c *Controller) statusAction(action, arg string) {
 	case "opened":
 		if c.hooks.Opened != nil {
 			c.hooks.Opened()
+		}
+		return
+	case "update_now":
+		if c.hooks.UpdateNow != nil {
+			go c.hooks.UpdateNow()
 		}
 		return
 	case "connect": // may wait seconds on another agent's command line: not ahead of a pause
@@ -146,4 +153,22 @@ func (c *Controller) statusAction(action, arg string) {
 	c.mu.Unlock()
 	c.installShortcut()
 	c.push()
+}
+
+// SetUpdate shows that a newer version is ready to install ("" when none).
+func (c *Controller) SetUpdate(version string) {
+	c.mu.Lock()
+	changed := c.update != version
+	c.update = version
+	c.mu.Unlock()
+	if changed {
+		c.push()
+	}
+}
+
+// Busy says something waits for the user: an approval, a confirmation, a system dialog.
+func (c *Controller) Busy() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.waiting) > 0
 }

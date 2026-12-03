@@ -18,6 +18,7 @@ static NSString *const UCUActionConfirm = @"confirm";           // "on" or "off"
 static NSString *const UCUActionAllow = @"allow";               // a bundle id or "site:<origin>"
 static NSString *const UCUActionDeny = @"deny";                 // the same
 static NSString *const UCUActionRevoke = @"revoke";             // the same, one or more, a line each
+static NSString *const UCUActionUpdateNow = @"update_now";      // install the downloaded version now
 
 // What one agent session last did.
 @interface UCUActivity : NSObject
@@ -50,6 +51,7 @@ static NSString *const UCUActionRevoke = @"revoke";             // the same, one
 @interface UCUState : NSObject
 @property(nonatomic, readonly) BOOL paused, confirm, needsInputMonitoring;
 @property(nonatomic, readonly) NSString *shortcut, *version;
+@property(nonatomic, readonly) NSString *update; // a newer version ready to install, or ""
 @property(nonatomic, readonly) NSArray<UCUShortcut *> *shortcuts;
 @property(nonatomic, readonly) NSArray<UCUApproval *> *approvals;
 @property(nonatomic, readonly) NSArray<UCUActivity *> *activity; // the latest first

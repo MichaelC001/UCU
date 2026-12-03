@@ -84,8 +84,11 @@ func (c *connection) call(req Request) {
 		c.held[req.Session] = true
 	}
 	c.d.ctl.NoteCaller(req.Session, peerPID(c.conn))
+	c.d.calls.Add(1)
 	go func() {
 		r := runTool(c.d.eng, req)
+		c.d.calls.Add(-1)
+		c.d.touch()
 		_ = c.write(Response{Version: version.Identity(), Seq: req.Seq, Result: &r}) // fails only when the client is gone
 	}()
 }

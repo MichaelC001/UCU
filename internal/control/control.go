@@ -58,6 +58,7 @@ type Controller struct {
 	hosted      map[uint32]*hostedRead // what hosted dialogs' pictures said
 
 	activity map[string]activity // session -> what it last did
+	update   string              // a newer version, downloaded and checked
 	onPause  []func()
 	hooks    Hooks
 }
@@ -69,6 +70,7 @@ type Hooks struct {
 	RealInput func(d macos.SysDialog, points [][2]float64, password string) error
 	Quit      func() // the user quit UCU
 	Opened    func() // the user opened UCU.app
+	UpdateNow func() // the user asked for the downloaded update now
 }
 
 // New loads the settings. Nothing shows until Start.

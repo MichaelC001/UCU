@@ -52,8 +52,25 @@ static NSImage *ucu_status_arrow(void) {
     return img;
 }
 
+// The icon with a dot at its top right, as a template too: a newer version is ready.
+static NSImage *ucu_status_dotted(NSImage *icon) {
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [icon drawInRect:r];
+        NSRect dot = NSMakeRect(12.5, 12.5, 5, 5);
+        [NSGraphicsContext.currentContext setCompositingOperation:NSCompositingOperationClear];
+        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, -1.25, -1.25)] fill];
+        [NSGraphicsContext.currentContext setCompositingOperation:NSCompositingOperationSourceOver];
+        [NSColor.blackColor setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+        return YES;
+    }];
+    img.accessibilityDescription = [NSString stringWithFormat:@"%@, %@", icon.accessibilityDescription ?: @"ucu", NSLocalizedString(@"Update Available", nil)];
+    return img;
+}
+
 - (void)refreshIcon {
     NSImage *img = self.state.paused ? [NSImage imageWithSystemSymbolName:@"pause.circle" accessibilityDescription:NSLocalizedString(@"UCU is paused", nil)] : ucu_status_arrow();
+    if (self.state.update.length) img = ucu_status_dotted(img);
     img.template = YES;
     self.item.button.image = img;
 }

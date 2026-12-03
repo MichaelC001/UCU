@@ -62,12 +62,16 @@
 "Not Installed" = "未安装";
 "Other apps that support MCP connect by running ucu mcp." = "其他支持 MCP 的应用，运行 ucu mcp 即可接入。";
 "Version %@" = "版本 %@";
+"Update to %@" = "更新到 %@";
 
 /* 菜单栏 */
 "Agents Can Work" = "智能体可以操作";
 "Paused. Agents wait until you turn this on." = "已暂停，智能体会等你打开开关";
 "Open UCU…" = "打开 UCU…";
 "Quit" = "退出";
+"Version %@ Available" = "有新版本 %@";
+"Update Now" = "立即更新";
+"Update Available" = "有新版本";
 "UCU is paused" = "UCU 已暂停";
 
 /* 横幅 */

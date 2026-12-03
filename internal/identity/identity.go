@@ -28,7 +28,7 @@ func load() map[string]string {
 		}
 		v[strings.TrimSpace(key)] = strings.TrimSpace(value)
 	}
-	for _, key := range []string{"UCU_BUNDLE_ID", "UCU_BROWSER_HOST", "UCU_EXTENSION_KEY", "UCU_COMMAND"} {
+	for _, key := range []string{"UCU_BUNDLE_ID", "UCU_BROWSER_HOST", "UCU_EXTENSION_KEY", "UCU_COMMAND", "UCU_TEAM_ID"} {
 		if v[key] == "" {
 			panic("identity.env has no " + key)
 		}
@@ -44,6 +44,8 @@ var (
 	BrowserHost = values["UCU_BROWSER_HOST"]
 	// Command is the CLI link's name and the MCP server's name in agents' settings.
 	Command = values["UCU_COMMAND"]
+	// TeamID is the Apple developer team whose Developer ID signs every release.
+	TeamID = values["UCU_TEAM_ID"]
 	// ExtensionID follows from the extension's public key.
 	ExtensionID = extensionID(values["UCU_EXTENSION_KEY"])
 )

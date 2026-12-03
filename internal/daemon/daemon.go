@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -27,6 +26,7 @@ import (
 	"ucu/internal/fileutil"
 	"ucu/internal/journal"
 	"ucu/internal/macos"
+	"ucu/internal/update"
 	"ucu/internal/version"
 )
 
@@ -110,6 +110,13 @@ type daemon struct {
 	eng *engine.Engine
 	ctl *control.Controller
 	ln  net.Listener
+	// lock is held while this is the directory's daemon; kept here, the file stays open.
+	lock *os.File
+	// updater downloads and installs new releases; nil in a build from source.
+	updater  *update.Updater
+	updating atomic.Bool
+	// calls counts tool calls running now.
+	calls atomic.Int32
 	// resident: the user opened UCU.app, so the daemon stays instead of exiting when idle.
 	resident atomic.Bool
 	// agents counts open connections that called a tool. An MCP session keeps its
@@ -131,27 +138,17 @@ func Serve(app bool) error {
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(Dir(), "ucu.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
+	var err error
+	if d.lock, err = os.OpenFile(filepath.Join(Dir(), "ucu.lock"), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return err
 	}
-	// A daemon that was just told to stop may still hold the lock for a moment.
-	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			return ErrRunning
-		}
+	if !d.takeLock() {
+		return ErrRunning
 	}
 	redirectOutput(filepath.Join(Dir(), "daemon.log")) // only now: it may clear the log of a running daemon
-	_ = lock.Truncate(0)
-	_, _ = lock.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0) // who holds the lock
-	_ = os.Remove(SocketPath())
-	if d.ln, err = net.Listen("unix", SocketPath()); err != nil {
+	if err := d.listen(); err != nil {
 		return err
 	}
-	_ = os.Chmod(SocketPath(), 0o600)
 
 	_ = os.Remove(quitPath())
 	macos.InitApp()
@@ -167,6 +164,7 @@ func Serve(app bool) error {
 	d.ctl.Start(control.Hooks{
 		RealInput: d.eng.RealInputToDialog,
 		Opened:    func() { d.resident.Store(true) },
+		UpdateNow: func() { d.update() },
 		Quit: func() {
 			_ = os.WriteFile(quitPath(), nil, 0o600) // the user's choice: a subscriber does not start it again
 			d.stop()
@@ -195,8 +193,35 @@ func Serve(app bool) error {
 		log.Printf("text recognition ready after %s", time.Since(start).Round(time.Second))
 	}()
 	log.Printf("ucu %s daemon listening on %s", version.Identity(), SocketPath())
-	macos.RunApp()          // returns only through stop, which exits the process
-	runtime.KeepAlive(lock) // collected, the file would close and give up the lock while running
+	d.startUpdates()
+	macos.RunApp() // returns only through stop, which exits the process
+	return nil
+}
+
+// takeLock makes this the directory's daemon. A daemon that was just told to stop may still
+// hold the lock for a moment.
+func (d *daemon) takeLock() bool {
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if syscall.Flock(int(d.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			_ = d.lock.Truncate(0)
+			_, _ = d.lock.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0) // who holds the lock
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+}
+
+// listen opens the socket clients connect to.
+func (d *daemon) listen() error {
+	_ = os.Remove(SocketPath())
+	ln, err := net.Listen("unix", SocketPath())
+	if err != nil {
+		return err
+	}
+	_ = os.Chmod(SocketPath(), 0o600)
+	d.ln = ln
 	return nil
 }
 
@@ -204,9 +229,13 @@ func Serve(app bool) error {
 func (d *daemon) touch() { d.last.Store(time.Now().UnixNano()) }
 
 // exitWhenIdle ends a daemon that nobody opened once no agent or subscriber has been
-// connected for idleExit.
+// connected for idleExit. Before that, a downloaded update is installed once no agent has
+// worked for as long.
 func (d *daemon) exitWhenIdle() {
 	for range time.Tick(time.Minute) {
+		if d.updateWhenIdle() {
+			return
+		}
 		if !d.resident.Load() && d.agents.Load() == 0 && d.subscribers.Load() == 0 && time.Since(time.Unix(0, d.last.Load())) > idleExit {
 			log.Printf("idle for %s, exiting", idleExit)
 			d.stop()

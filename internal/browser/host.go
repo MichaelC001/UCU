@@ -139,10 +139,24 @@ func WriteHostManifest(dir, host string) error {
 }
 
 // syncDir makes dst hold the same files and folders as src (the extension's _locales is
-// a folder), rewriting only what differs and removing what src no longer has.
+// a folder), rewriting only what differs and removing what src no longer has. The manifest
+// goes last: the extension reloads itself when its manifest changes (background.js), and by
+// then every other file is in place.
 func syncDir(src, dst string) error {
 	if _, err := os.Stat(src); err != nil {
 		return fmt.Errorf("the extension shipped with this build was not found at %s", src)
+	}
+	const manifest = "manifest.json"
+	copyFile := func(rel string) error {
+		data, err := os.ReadFile(filepath.Join(src, rel))
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if old, err := os.ReadFile(target); err == nil && bytes.Equal(old, data) {
+			return nil
+		}
+		return os.WriteFile(target, data, 0o644)
 	}
 	keep := map[string]bool{}
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
@@ -151,23 +165,18 @@ func syncDir(src, dst string) error {
 		}
 		rel, _ := filepath.Rel(src, path)
 		keep[rel] = true
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if old, err := os.ReadFile(target); err == nil && bytes.Equal(old, data) {
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		case rel == manifest:
 			return nil
 		}
-		return os.WriteFile(target, data, 0o644)
+		return copyFile(rel)
 	})
 	if err != nil {
 		return err
 	}
-	return filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -183,4 +192,8 @@ func syncDir(src, dst string) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return copyFile(manifest)
 }
