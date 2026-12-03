@@ -6,7 +6,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"ucu/internal/macos"
@@ -178,12 +177,75 @@ func (e *Engine) hover(session string, a hoverArgs) Result {
 	return r
 }
 
+// pressArgs are how a press goes: drag's, and click's when it holds.
+type pressArgs struct {
+	Hold      *float64 `json:"hold"`
+	Path      string   `json:"path"`
+	Jitter    bool     `json:"jitter"`
+	Modifiers string   `json:"modifiers"`
+}
+
+func (a pressArgs) options() (pathOpts, uint64, error) {
+	o := pathOpts{hold: -1, jitter: a.Jitter}
+	if a.Hold != nil {
+		if *a.Hold < 0 {
+			return o, 0, errors.New("hold must be 0 or more seconds")
+		}
+		o.hold = *a.Hold
+	}
+	human, err := parsePath(a.Path)
+	if err != nil {
+		return o, 0, err
+	}
+	o.human = human
+	flags, err := parseModifiers(a.Modifiers)
+	return o, flags, err
+}
+
+// pressIgnored is the verdict's advice when a press changed nothing in the window.
+func pressIgnored(foreground bool) string {
+	if foreground {
+		return "Check the screenshot: the change may be out of sight (a file moved into a folder that is not open), " +
+			"or the app may want a longer hold or another path."
+	}
+	return "The app may take this only from the real pointer: a system drag and drop (moving files in Finder, dragging selected text), " +
+		"a canvas or a slider that checks for real input. " +
+		"Check the screenshot; to retry with the real pointer pass foreground=true, which waits for the user to pause and holds the screen for the time of the press."
+}
+
+// sendPress makes a press in the window: background events routed to it, or with
+// foreground the real pointer. The cursor goes to the start and then follows the press.
+// From the background the window is made its app's key window first, except in an app that
+// watches for automation, which is sent nothing out of the ordinary.
+func (e *Engine) sendPress(session string, t target, p press, button int, flags uint64, foreground bool) (string, error) {
+	x1, y1 := p.start()
+	e.moveCursor(session, x1, y1, t.win.ID)
+	if foreground {
+		x2, y2 := p.end()
+		err := e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() {
+			e.cursorPress(session, p)
+			macos.HIDPress(p.pts, p.up, button, flags)
+		})
+		return foregroundMethod, err
+	}
+	e.cursorPress(session, p)
+	return "background pointer events", macos.Press(t.input(), p.pts, p.up, button, flags, !macos.Quiet(t.app.PID))
+}
+
+// windowBounds is the frame a native press stays in.
+func windowBounds(t target) bounds {
+	return bounds{t.win.X, t.win.Y, t.win.X + t.win.W, t.win.Y + t.win.H}
+}
+
 type dragArgs struct {
 	appArgs
-	FromX float64 `json:"from_x"`
-	FromY float64 `json:"from_y"`
-	ToX   float64 `json:"to_x"`
-	ToY   float64 `json:"to_y"`
+	pressArgs
+	FromElement flexInt  `json:"from_element"`
+	FromX       *float64 `json:"from_x"`
+	FromY       *float64 `json:"from_y"`
+	ToElement   flexInt  `json:"to_element"`
+	ToX         *float64 `json:"to_x"`
+	ToY         *float64 `json:"to_y"`
 }
 
 func (e *Engine) drag(session string, a dragArgs) Result {
@@ -191,35 +253,37 @@ func (e *Engine) drag(session string, a dragArgs) Result {
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	if !t.view.Contains(a.FromX, a.FromY) || !t.view.Contains(a.ToX, a.ToY) {
-		w, h := t.view.PixelSize()
-		return errorResult("drag points must lie inside the %dx%d screenshot", w, h)
+	x1, y1, from, err := resolvePoint(t, pointArgs{Element: a.FromElement, X: a.FromX, Y: a.FromY}, false)
+	if err == nil && a.FromElement == 0 && (a.FromX == nil || a.FromY == nil) {
+		err = errors.New("pass from_element or from_x and from_y")
+	}
+	if err != nil {
+		return errorResult("drag start: %v", err)
+	}
+	x2, y2, to, err := resolvePoint(t, pointArgs{Element: a.ToElement, X: a.ToX, Y: a.ToY}, false)
+	if err == nil && a.ToElement == 0 && (a.ToX == nil || a.ToY == nil) {
+		err = errors.New("pass to_element or to_x and to_y")
+	}
+	if err != nil {
+		return errorResult("drag end: %v", err)
+	}
+	o, flags, err := a.options()
+	if err != nil {
+		return errorResult("%v", err)
 	}
 	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
 		return errorResult("%v", err)
 	}
 	opt := a.optsFor(session, true)
 	opt.blind = true
+	opt.ignored = pressIgnored(a.Foreground)
 	e.begin(t, 0, 0, false, &opt)
-	x1, y1 := t.view.ToGlobal(a.FromX, a.FromY)
-	x2, y2 := t.view.ToGlobal(a.ToX, a.ToY)
-	e.moveCursor(session, x1, y1, t.win.ID)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { // the cursor travels with the drag
-		defer wg.Done()
-		e.moveCursor(session, x2, y2, t.win.ID)
-	}()
-	if a.Foreground {
-		err = e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() { macos.HIDDrag(x1, y1, x2, y2) })
-	} else {
-		err = macos.Drag(t.input(), x1, y1, x2, y2)
-	}
-	wg.Wait()
+	p := makePress(x1, y1, x2, y2, o, windowBounds(t), newRand())
+	method, err := e.sendPress(session, t, p, 0, flags, a.Foreground)
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("drag failed: %v", err)
 	}
 	settle()
-	return e.state(t, fmt.Sprintf("Dragged from (%g,%g) to (%g,%g).", a.FromX, a.FromY, a.ToX, a.ToY), opt)
+	return e.state(t, fmt.Sprintf("Dragged from %s to %s in %.1f s via %s.", describe(from, t, x1, y1), describe(to, t, x2, y2), p.up, method), opt)
 }

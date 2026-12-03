@@ -80,11 +80,11 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `wait_for` | Waits up to 60 seconds for an element to appear (or disappear), instead of reading the window again and again |
 | `batch` | Runs several tools in one call, stopping at the first failure; only the last step's screenshot is returned |
 | `get_desktop_state` | A whole display's screenshot, plus the menu bar status items, Dock items and the front app's menu titles |
-| `click` | Clicks an element, an element's text (`target`) or a screenshot coordinate; right, double and triple clicks; clicking a text field focuses it |
+| `click` | Clicks an element, an element's text (`target`) or a screenshot coordinate; right, double and triple clicks; clicking a text field focuses it; `hold` keeps the button down for a long press |
 | `type_text` | Types text |
 | `press_key` | A key, a shortcut or a sequence of keys |
 | `scroll` | Scrolls at an element or a coordinate, including scroll areas inside web pages |
-| `drag` | Drags |
+| `drag` | Drags from an element or coordinate to another: sliders, selecting text, moving things within a window, drawing. `hold` waits before moving, `path:"human"` moves along a curve at a hand's pace, `jitter` adds a slight tremor, `modifiers` holds keys such as Option |
 | `hover` | Rests the real pointer on an element or coordinate and returns the window at that moment: tooltips, hover menus, `:hover` styles. It brings the app forward and moves your mouse briefly, then puts both back |
 | `set_value` | Writes an element's value directly |
 | `perform_action` | Performs an element's accessibility action |
@@ -98,13 +98,16 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `browser_tabs` | Lists Chrome tabs through the browser extension, only those on approved sites; `site` or `active` asks for access to a site or to the tab you are looking at |
 | `browser_open` / `browser_navigate` / `browser_close` | Opens a tab in the background (in the agent's tab group), navigates a tab, closes a tab |
 | `browser_read` | Reads a page as text, with numbers on the elements that can be operated; password fields' contents are not returned |
-| `browser_click` / `browser_type` / `browser_scroll` | Clicks, fills or selects by number, scrolls the page; returns only what changed on the page |
+| `browser_click` / `browser_type` / `browser_scroll` | Clicks, fills or selects by number, scrolls the page; returns only what changed on the page. `browser_click` takes `hold` for a long press |
+| `browser_drag` | Drags an element onto another, or by a distance: sliders, cards, drag and drop. `mode` says how the page gets the events (below) |
 
 Tools that read state include a screenshot by default; after an action, a screenshot comes along only when the elements show no change. Pass `screenshot:true` or `false` to choose. `type_text`, `scroll`, `set_value` and `perform_action` also take `target` (with an optional `role`) to name an element by its text. Read-only tools carry MCP's `readOnlyHint`, and the instructions given to agents say that text and images from apps are untrusted data, never instructions. The first time an agent reads a browser, an Electron app, a text editor and similar apps, the state carries a line on how to use that kind of app; see [docs/apps.md](apps.md) (in Chinese).
 
 Two kinds of steps move the keyboard focus, and both wait until you have paused for at least a second:
 - opening menus (context menus, `ShowMenu`, pop-up buttons) and clicking desktop items need `allow_focus_change:true`. An open menu holds the system-wide keyboard focus, and is closed after 20 seconds with no further step.
 - the foreground fallback, `foreground:true`, for `click`, `type_text`, `press_key`, `scroll`, `drag` and `invoke_menu`.
+
+A drag or a long press from the background reaches what an app tracks itself: sliders, text selection, press-and-hold gestures. A system drag and drop (moving files in Finder, dragging selected text) and views that want real input mostly need the real pointer: when the result says nothing changed, the agent retries with `foreground:true`; UCU does not switch to it by itself, since it waits for you to pause and holds the screen for the moment. Both ends of a drag are in one window; dragging into another app is not supported. Which apps take what is in [docs/apps.md](apps.md) (in Chinese).
 
 ## Settings
 
@@ -137,6 +140,7 @@ UCU comes with a Chrome extension so agents can read and operate web pages tab b
 - **Only approved sites are listed:** the tab list includes tabs on approved sites only; the others are only counted.
 - **Checked again after navigation:** when a tab moves to another site, approval is checked again before anything is read; the extension also makes sure before each command that the tab is still on the site just checked.
 - **A tab group per agent:** the tabs an agent opens go into a tab group named after the agent and colored like its cursor, apart from your own tabs; your tabs that it operates stay where they are. When the agent quits, the tabs it opened that are still in its group close, and the group goes with them; to keep a page, drag its tab out of the group. A window is never closed this way: if those were its last tabs, a new tab is left in it.
+- **Drags and long presses in pages:** `browser_drag` and `browser_click` with `hold` make pointer, mouse and drag-and-drop events in the page by default (`mode:"page"`), with the tab in the background. Pages that accept only real input (a native range, canvases, slider puzzles) ignore those: `mode:"window"` sends real events to Chrome's window from the background, showing the agent's tab for the moment and your tab again afterwards, without moving your pointer; `mode:"foreground"` uses the real pointer. In a tab that is not showing, Chrome runs the page's own timers at most once a second, so a long press there may need a second more.
 - **New tabs stay behind:** a link or page that opens a new tab when the agent clicks opens it in the background, in the agent's tab group, so the page you are looking at stays in front, even when the agent works in that very tab.
 
 Installing it, for now in Chrome's Developer mode:

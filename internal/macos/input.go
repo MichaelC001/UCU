@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"encoding/json"
+	"errors"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -48,13 +49,31 @@ func Scroll(t Target, x, y float64, dx, dy int) error {
 	return nil
 }
 
-// Drag presses at one global point, moves to another and releases.
-func Drag(t Target, x1, y1, x2, y2 float64) error {
+// PathPoint is a point of a press, in global points, At seconds after the button went down.
+type PathPoint struct{ X, Y, At float64 }
+
+// cPath lays a path out as the C side takes it.
+func cPath(pts []PathPoint) (xs, ys, ts []C.double) {
+	for _, p := range pts {
+		xs, ys, ts = append(xs, C.double(p.X)), append(ys, C.double(p.Y)), append(ts, C.double(p.At))
+	}
+	return
+}
+
+// Press presses a button at the path's first point, moves through the others at their times
+// and lets go up seconds after the press, all routed to the target window. Button 0 is left,
+// 1 right; flags are modifier flags the events carry. With key the window is made its app's
+// key window first (see ucu_key_hold), the user's app and window staying as they are.
+func Press(t Target, pts []PathPoint, up float64, button int, flags uint64, key bool) error {
+	if len(pts) == 0 {
+		return errors.New("no points")
+	}
+	xs, ys, ts := cPath(pts)
 	var cerr *C.char
-	ok := C.ucu_drag(C.int(t.PID), C.uint32_t(t.Window), C.double(x1), C.double(y1), C.double(x2), C.double(y2),
-		C.double(t.OriginX), C.double(t.OriginY), &cerr)
+	ok := C.ucu_mouse_path(C.int(t.PID), C.uint32_t(t.Window), &xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up),
+		C.double(t.OriginX), C.double(t.OriginY), C.int(button), C.uint64_t(flags), cbool(key), &cerr)
 	if ok == 0 {
-		return takeError(cerr, "drag failed")
+		return takeError(cerr, "press failed")
 	}
 	return nil
 }

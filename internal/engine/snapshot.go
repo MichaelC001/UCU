@@ -26,6 +26,7 @@ type stateOpts struct {
 	blind      bool          // the action went to bare coordinates: only pixels can confirm it
 	probe      *probe        // the window just before the action, for the verdict
 	retry      time.Duration // read once more after this long if the elements show no change yet
+	ignored    string        // what the verdict advises when nothing visibly changed; "" for the usual
 }
 
 // shotMode is when the caller is sent the screenshot.
@@ -202,7 +203,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		b.WriteString(note + "\n")
 	}
 	if opt.probe != nil {
-		b.WriteString(opt.probe.verdict(snap, o.png) + "\n")
+		b.WriteString(opt.probe.verdict(snap, o.png, opt.ignored) + "\n")
 	}
 	if snap != nil && opt.scope == 0 && !opt.overview && opt.session != "" {
 		d, known := e.diffSince(opt.session, t.key(), snap.Nodes)

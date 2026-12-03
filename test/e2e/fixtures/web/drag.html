@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Drag Fixture</title>
+<style>body{font:16px -apple-system;margin:20px}
+#track{position:relative;width:300px;height:24px;background:#dde;margin:16px 0}
+#handle{position:absolute;left:0;top:0;width:24px;height:24px;padding:0;border:0;background:#55a;touch-action:none}
+.zone{display:inline-block;width:120px;height:60px;margin:8px;border:1px solid #888;text-align:center;line-height:60px}
+#card{background:#fd8}#bin{background:#cfc}#long{font-size:18px;padding:10px 24px}</style></head>
+<body><h2>Drag Fixture</h2>
+<div id="track"><button id="handle" aria-label="Handle"></button></div>
+<input id="range" type="range" aria-label="Range" min="0" max="100" value="0" style="width:300px"><br>
+<div id="card" class="zone" draggable="true" role="button" aria-label="Card">Card</div>
+<div id="bin" class="zone" role="button" aria-label="Bin">Bin</div><br>
+<button id="long" aria-label="Long press">Long press</button>
+<script>
+// Reports what the page took, with isTrusted, to the test server.
+const host = new URLSearchParams(location.search).get('host') || '?';
+function log(type, e, extra) {
+  fetch('/log', {method: 'POST', body: JSON.stringify(Object.assign({host, type, trusted: e ? e.isTrusted : null}, extra || {}))});
+}
+// A slider as pages build them: the handle captures the pointer and follows it.
+const track = document.getElementById('track'), handle = document.getElementById('handle');
+let grab = null;
+handle.addEventListener('pointerdown', e => { grab = e.clientX - handle.offsetLeft; handle.setPointerCapture(e.pointerId); });
+handle.addEventListener('pointermove', e => {
+  if (grab === null) return;
+  handle.style.left = Math.max(0, Math.min(276, e.clientX - grab)) + 'px';
+});
+handle.addEventListener('pointerup', e => { grab = null; log('slider', e, {left: parseInt(handle.style.left || '0')}); });
+document.getElementById('range').addEventListener('input', e => log('range', e, {value: e.target.value}));
+// A card to drop on the bin.
+const card = document.getElementById('card'), bin = document.getElementById('bin');
+card.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'card'));
+bin.addEventListener('dragover', e => e.preventDefault());
+bin.addEventListener('drop', e => { e.preventDefault(); bin.textContent = 'Got ' + e.dataTransfer.getData('text/plain'); bin.setAttribute('aria-label', bin.textContent); log('drop', e, {data: e.dataTransfer.getData('text/plain')}); });
+// A button that does something else when held half a second.
+const long = document.getElementById('long');
+let held = null;
+long.addEventListener('pointerdown', e => { held = setTimeout(() => { held = null; long.textContent = 'Held'; long.setAttribute('aria-label', 'Held'); log('longpress', e, {}); }, 500); });
+long.addEventListener('pointerup', () => { if (held) clearTimeout(held); });
+log('load', null, {});
+</script></body></html>

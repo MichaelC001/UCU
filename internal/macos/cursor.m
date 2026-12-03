@@ -29,6 +29,9 @@ static const CGPoint kTip = {61.9, 61.9};      // where the tip sits: the fog's 
     BOOL _arrived, _ripple;
     dispatch_semaphore_t _arrival;
     CFTimeInterval _lastActivity;
+    NSData *_press;            // the press being followed: x, y, t for each point
+    double _pressUp;
+    CFTimeInterval _pressStart, _ordered, _orderUntil;
 }
 
 - (instancetype)initWithTint:(NSColor *)tint {
@@ -121,6 +124,28 @@ static const CGPoint kTip = {61.9, 61.9};      // where the tip sits: the fog's 
     _lastActivity = now;
 }
 
+- (void)pressAlong:(NSData *)path up:(double)up now:(CFTimeInterval)now {
+    if (_arrival && !_arrived) [self signalArrival];
+    _press = path;
+    _pressUp = up;
+    _pressStart = now;
+    _lastActivity = now;
+    _alphaTarget = 1;
+    ucu_motion_hold(&_m);
+    _ripple = YES;
+}
+
+// Where the press being followed is `t` seconds in: between the points either side of it.
+- (CGPoint)pressPointAt:(double)t {
+    const double *p = _press.bytes;
+    NSUInteger n = _press.length / (3 * sizeof(double));
+    NSUInteger i = 0;
+    while (i + 1 < n && p[3 * (i + 1) + 2] <= t) i++;
+    if (i + 1 >= n) return CGPointMake(p[3 * i], p[3 * i + 1]);
+    double t0 = p[3 * i + 2], t1 = p[3 * (i + 1) + 2], u = t1 > t0 ? ucu_clamp((t - t0) / (t1 - t0), 0, 1) : 1;
+    return CGPointMake(p[3 * i] + (p[3 * (i + 1)] - p[3 * i]) * u, p[3 * i + 1] + (p[3 * (i + 1) + 1] - p[3 * i + 1]) * u);
+}
+
 - (void)failAt:(CFTimeInterval)now {
     ucu_motion_fail(&_m);
     _lastActivity = now;
@@ -140,13 +165,29 @@ static const CGPoint kTip = {61.9, 61.9};      // where the tip sits: the fog's 
 
 - (BOOL)step:(CFTimeInterval)dt now:(CFTimeInterval)now {
     dt = ucu_clamp(dt, 1.0 / 480, 1.0 / 30);
+    if (_press) {
+        double t = now - _pressStart;
+        ucu_motion_follow(&_m, [self pressPointAt:t]);
+        _lastActivity = now;
+        if (t >= _pressUp) {
+            ucu_motion_let_go(&_m, now);
+            _press = nil;
+            _orderUntil = now + 0.5;
+        }
+    }
+    // A press makes the target window key, and its app orders it in front of the cursor,
+    // also as the button is let go: the cursor is put back above it.
+    if (_wid && _shown && (_press || now < _orderUntil) && now - _ordered > 0.1) {
+        [self showIn:_place];
+        _ordered = now;
+    }
     ucu_motion_step(&_m, dt, now);
     if (_m.landed) [self signalArrival]; // act as the cursor lands, not after it settles
     if (_m.flying) _lastActivity = now;
     if (!_m.flying && now - _lastActivity > 9) _alphaTarget = 0;
     double rate = dt / (_alphaTarget > _alpha ? 0.18 : 0.5);
     _alpha = _alphaTarget > _alpha ? MIN(_alphaTarget, _alpha + rate) : MAX(_alphaTarget, _alpha - rate);
-    return _m.flying || _alpha > 0.001 || _alphaTarget > 0;
+    return _m.flying || _m.held || _alpha > 0.001 || _alphaTarget > 0;
 }
 
 // Another session's cursor is told apart by the color in its fog.

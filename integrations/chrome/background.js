@@ -10,7 +10,7 @@
 // Each command's args and result are typed on the daemon's side in internal/browser/commands.go.
 
 import { addToGroup, closeGroup, groupWindow, sessionGroup } from "./groups.js";
-import { clickElement, nameOf, pointOf, scrollPage, snapshotPage, typeIntoElement } from "./page.js";
+import { clickElement, nameOf, pointOf, pressAlong, scrollPage, snapshotPage, spotsOf, typeIntoElement } from "./page.js";
 
 const NATIVE_HOST = "UCU_BROWSER_HOST";
 
@@ -294,6 +294,59 @@ const handlers = {
       y: top + spot.y * zoom,
       window: { x: win.left, y: win.top, w: win.width, h: win.height },
     };
+  },
+
+  /**
+   * Where a press goes (spotsOf in page.js), and, while the tab is the one its window shows,
+   * how the page maps onto the screen: a point (x, y) of the page is at
+   * (origin.x + x * zoom, origin.y + y * zoom) in points, in that window.
+   */
+  async spots(args) {
+    const tab = await requireOrigin(args);
+    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0]);
+    const win = await chrome.windows.get(tab.windowId);
+    if (!tab.active || win.state === "minimized") return { ...spots, visible: false };
+    const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);
+    return {
+      ...spots,
+      visible: true,
+      zoom,
+      origin: { x: win.left, y: win.top + win.height - spots.height * zoom }, // the page fills the bottom of the window
+      window: { x: win.left, y: win.top, w: win.width, h: win.height },
+    };
+  },
+
+  /** Presses an element along a path of page points with events made in the page (pressAlong). */
+  async press(args) {
+    const tab = await requireOrigin(args);
+    let result;
+    const opened = await keepingNewTabsBehind(tab, args.group, async () => {
+      result = await runInPage(args, pressAlong, [args.element, args.path, Number(args.up) || 0]);
+      await settle(args.tabId);
+    });
+    return { ...result, opened };
+  },
+
+  /**
+   * Makes the tab the one its window shows, for input from outside the page; shownBefore is
+   * the tab the window showed, for showBack.
+   */
+  async show(args) {
+    const tab = await requireOrigin(args);
+    const win = await chrome.windows.get(tab.windowId);
+    if (win.state === "minimized") throw new CommandError("minimized", "the tab's window is minimized");
+    if (tab.active) return { shownBefore: null };
+    const [before] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+    await chrome.tabs.update(tab.id, { active: true });
+    await sleep(250); // the page is drawn and laid out before anything aims at it
+    return { shownBefore: before?.id ?? null };
+  },
+
+  /** Shows the tab the window showed before show, unless the user has turned to another meanwhile. */
+  async showBack({ tabId, shownBefore }) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab?.active && shownBefore != null) await chrome.tabs.update(shownBefore, { active: true }).catch(() => {});
+    return { done: true };
   },
 
   /**
