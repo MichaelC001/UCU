@@ -13,7 +13,6 @@ UCU 0.1.0 cannot update itself: download this release once by hand. From this re
 - Added Manage to the Apps and Websites list in the main window: select several entries and remove them at once.
 - Fixed foreground clicks and drags in Chrome, which always reported that Chrome did not come forward.
 - Fixed selecting text by dragging in the background after the same app had been used in the foreground.
-- Improved build and test times: worktrees share the build cache and test apps are built once.
 
 UCU 0.1.0 不会自己更新：请手动下载安装一次这个版本，之后的版本会自动更新。
 
@@ -24,7 +23,6 @@ UCU 0.1.0 不会自己更新：请手动下载安装一次这个版本，之后�
 - 添加了主窗口“应用和网站”列表的“管理”：可以多选，一次删除多条授权。
 - 修复了 Chrome 上前台点击和拖动总是报告“Chrome 没有切到前面”的问题。
 - 修复了同一个应用用过前台方式后，后台拖选文字不起作用的问题。
-- 提升了编译和测试速度：各工作目录共用编译缓存，测试用的小应用只编译一次。
 
 ## 0.1.0
 
