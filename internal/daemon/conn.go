@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"sync"
 	"syscall"
+	"time"
 
 	"ucu/internal/browser"
 	"ucu/internal/control"
@@ -88,6 +89,7 @@ func (c *connection) call(req Request) {
 	go func() {
 		r := runTool(c.d.eng, req)
 		c.d.calls.Add(-1)
+		c.d.lastCall.Store(time.Now().UnixNano())
 		c.d.touch()
 		_ = c.write(Response{Version: version.Identity(), Seq: req.Seq, Result: &r}) // fails only when the client is gone
 	}()

@@ -115,8 +115,11 @@ type daemon struct {
 	// updater downloads and installs new releases; nil in a build from source.
 	updater  *update.Updater
 	updating atomic.Bool
-	// calls counts tool calls running now.
-	calls atomic.Int32
+	// calls counts tool calls running now; lastCall is when the last one ended (Unix
+	// nanoseconds): agents are idle from then, whatever else asks the daemon (doctor, a
+	// subscriber's answers).
+	calls    atomic.Int32
+	lastCall atomic.Int64
 	// resident: the user opened UCU.app, so the daemon stays instead of exiting when idle.
 	resident atomic.Bool
 	// agents counts open connections that called a tool. An MCP session keeps its
@@ -175,6 +178,7 @@ func Serve(app bool) error {
 		macos.OverlayStart()
 	}
 	d.touch()
+	d.lastCall.Store(time.Now().UnixNano())
 	// UCU.app shows its window when opened by the user, and on its own when it lacks the
 	// permissions it needs (first launch), asking for each one in turn.
 	if exe, err := fileutil.Executable(); err == nil && (app || os.Getenv("UCU_HOME") == "") {

@@ -76,10 +76,10 @@ func (d *daemon) updateStatus() string {
 }
 
 // updateWhenIdle installs a downloaded update when no call runs, nothing waits for the
-// user and no agent has called for updateIdle. It reports whether this daemon handed over.
+// user and no tool call has ended within updateIdle. It reports whether this daemon handed over.
 func (d *daemon) updateWhenIdle() bool {
 	if d.updater == nil || d.updater.Ready() == "" || d.calls.Load() > 0 || d.ctl.Busy() ||
-		time.Since(time.Unix(0, d.last.Load())) < updateIdle {
+		time.Since(time.Unix(0, d.lastCall.Load())) < updateIdle {
 		return false
 	}
 	return d.update()
