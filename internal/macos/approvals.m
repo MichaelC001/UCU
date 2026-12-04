@@ -149,7 +149,7 @@ static NSView *ucu_approval_icon(NSString *key) {
     }
     UCURow *allRow = ucu_row(mark, NSLocalizedString(@"Allow All Websites", nil), nil, all);
     return [self section:title accessory:manage switcher:lists groups:@[@[allRow], rows]
-                    note:NSLocalizedString(@"Applies to every agent. Click + to add a website agents may use.", nil)];
+                    note:NSLocalizedString(@"Applies to every agent.", nil)];
 }
 
 // Under the list: + and − as System Settings has them.

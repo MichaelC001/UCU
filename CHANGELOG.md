@@ -2,6 +2,18 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.2.1
+
+- Improved the Apps and Websites list in the main window: apps and websites are now on two lists you switch between.
+- Added whole domains: a website can be changed to its whole domain, from its menu or from a button that appears when the pointer is over it, so its subdomains need no approval of their own. Shared suffixes such as github.io and co.uk are never allowed as a whole.
+- Added Allow All Websites, which warns before turning on; websites you denied stay denied, and turning it off leaves the websites you allowed one by one.
+- Added websites by hand: + under the websites asks for an address or a domain and allows it; a website already in the list is selected instead of added twice.
+
+- 提升了主窗口的“应用和网站”列表：应用和网站分成两栏，可以切换。
+- 添加了整个主域名：网站可以改成整个主域名，在下拉菜单里改，或点鼠标移上去时出现的按钮，之后它的子域名不用再逐个批准。github.io、co.uk 这类公共后缀不能整个允许。
+- 添加了“允许所有网站”，打开前会提示风险；拒绝过的网站仍然拒绝，关掉后原来逐个允许的网站都还在。
+- 添加了手动添加网站：网站列表下面的 + 可以填网址或域名，直接允许；已经在列表里的网站不会重复，直接选中原来那一条。
+
 ## 0.2.0
 
 UCU 0.1.0 cannot update itself: download this release once by hand. From this release on, UCU updates itself.

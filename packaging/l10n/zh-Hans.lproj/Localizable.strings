@@ -60,7 +60,7 @@
 "No websites are always allowed or denied yet" = "还没有始终允许或拒绝的网站";
 "Agents ask you the first time they open a website" = "智能体第一次打开一个网站时会询问你";
 "Applies to every agent. Click + to choose an app agents may not see or use." = "对所有智能体生效。点 + 选择一个应用，禁止智能体查看或操作它。";
-"Applies to every agent. Click + to add a website agents may use." = "对所有智能体生效。点 + 添加一个网站，允许智能体使用它。";
+"Applies to every agent." = "对所有智能体生效。";
 "Deny an App" = "禁止某个应用";
 "Deny" = "禁止";
 "Choose an app no agent may see or use." = "选择一个应用，所有智能体都不能查看或操作它。";
