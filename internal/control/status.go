@@ -206,7 +206,7 @@ func (c *Controller) Busy() bool {
 
 // siteInput reads a website typed in the window (Config.siteInput), against the settings
 // as they are now.
-func (c *Controller) siteInput(text string) (id string, existing bool, problem string) {
+func (c *Controller) siteInput(text string) (id string, existing bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reload()

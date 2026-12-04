@@ -103,12 +103,12 @@ var (
 	handlersMu   sync.Mutex
 	statusAction func(action, arg string)
 	hotkeyFired  func()
-	siteInput    func(text string) (id string, existing bool, problem string)
+	siteInput    func(text string) (id string, existing bool)
 )
 
 // OnSiteInput sets what reads a website typed in the window: the entry to add, or the one
-// already listed, or why it cannot be added. The window waits for it.
-func OnSiteInput(f func(text string) (id string, existing bool, problem string)) {
+// already listed, or "" when it cannot be added. The window waits for it.
+func OnSiteInput(f func(text string) (id string, existing bool)) {
 	handlersMu.Lock()
 	defer handlersMu.Unlock()
 	siteInput = f

@@ -26,8 +26,9 @@ static const CGFloat kWidth = 580, kPad = 20;
 @property(nonatomic) BOOL revealSelected; // scroll to it once it is drawn
 @property(nonatomic) NSButton *removeButton;
 @property(nonatomic) BOOL addingSite; // a field to type a website in, under the websites
-@property(nonatomic, copy) NSString *siteDraft, *siteProblem;
-@property(nonatomic) NSTextField *siteField, *siteProblemLabel;
+@property(nonatomic, copy) NSString *siteDraft;
+@property(nonatomic) BOOL siteRefused; // the field's text cannot be added: its border is red until it changes
+@property(nonatomic) NSTextField *siteField;
 @property(nonatomic) BOOL managing; // the list shows check circles, to delete several at once
 @property(nonatomic) NSMutableSet<NSString *> *checked;
 @property(nonatomic) NSMutableArray<UCURow *> *approvalRows;

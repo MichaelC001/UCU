@@ -4,6 +4,7 @@
 // is over the row; above the websites, a switch allows every website. + denies an app, or
 // adds a website typed in a field under the list.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "form.h"
 #import "ui_internal.h"
@@ -13,6 +14,7 @@
 
 static const CGFloat kCircle = 28; // the check circle's column, its gap to the icon included
 static const NSInteger kWholeDomainTag = 1;
+static const CGFloat kFieldRadius = 6; // a rounded text field's corners on macOS 26
 
 // The icon of an approved app, or a symbol for a site or the whole screen.
 static NSView *ucu_approval_icon(NSString *key) {
@@ -175,7 +177,7 @@ static NSView *ucu_approval_icon(NSString *key) {
 }
 
 // The row a website is typed in: an address or a domain, or *.domain for a whole domain.
-// What cannot be added says why under the field.
+// What cannot be added is kept, in a red border, with a shake like a wrong login password.
 - (NSView *)siteEntry {
     NSTextField *field = [NSTextField textFieldWithString:self.siteDraft ?: @""];
     field.placeholderString = NSLocalizedString(@"Website or domain", nil);
@@ -183,23 +185,17 @@ static NSView *ucu_approval_icon(NSString *key) {
     field.target = self;
     field.action = @selector(confirmSite:);
     field.delegate = self;
+    field.wantsLayer = YES;
     [field setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     self.siteField = field;
-    NSTextField *problem = ucu_text(self.siteProblem ?: @"", 11, NSFontWeightRegular, NSColor.systemRedColor);
-    problem.hidden = self.siteProblem.length == 0;
-    self.siteProblemLabel = problem;
-    NSStackView *text = [NSStackView stackViewWithViews:@[field, problem]];
-    text.orientation = NSUserInterfaceLayoutOrientationVertical;
-    text.alignment = NSLayoutAttributeLeading;
-    text.spacing = 3;
-    [field.widthAnchor constraintEqualToAnchor:text.widthAnchor].active = YES;
+    [self showRefused];
     UCUButton *cancel = [UCUButton buttonWithTitle:NSLocalizedString(@"Cancel", nil) target:self action:@selector(cancelSite:)];
     UCUButton *add = [UCUButton buttonWithTitle:NSLocalizedString(@"Add", nil) target:self action:@selector(confirmSite:)];
     UCURow *row = [UCURow new];
     row.spacing = 10;
     row.alignment = NSLayoutAttributeCenterY;
     row.edgeInsets = NSEdgeInsetsMake(8, 8, 8, 8);
-    for (NSView *v in @[ucu_mono(@"globe"), text, cancel, add]) [row addArrangedSubview:v];
+    for (NSView *v in @[ucu_mono(@"globe"), field, cancel, add]) [row addArrangedSubview:v];
     [row setCustomSpacing:6 afterView:cancel];
     [row.heightAnchor constraintGreaterThanOrEqualToConstant:42].active = YES;
     // Typing goes on where it was when the window redraws, as it does whenever an agent works.
@@ -211,33 +207,47 @@ static NSView *ucu_approval_icon(NSString *key) {
     return row;
 }
 
+- (void)showRefused {
+    CALayer *l = self.siteField.layer;
+    l.cornerRadius = kFieldRadius;
+    l.borderWidth = self.siteRefused ? 1.5 : 0;
+    l.borderColor = NSColor.systemRedColor.CGColor;
+}
+
 - (void)addSite:(id)sender {
     self.addingSite = YES;
-    self.siteDraft = self.siteProblem = nil;
+    self.siteDraft = nil;
+    self.siteRefused = NO;
     [self rebuild];
 }
 
 - (void)cancelSite:(id)sender {
     self.addingSite = NO;
-    self.siteDraft = self.siteProblem = nil;
+    self.siteDraft = nil;
+    self.siteRefused = NO;
     [self rebuild];
 }
 
 // A website already listed, itself or by its whole domain, is selected instead of added again.
 - (void)confirmSite:(id)sender {
+    NSString *text = [self.siteField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (text.length == 0) return;
     BOOL listed = NO;
-    NSString *problem = nil;
-    NSString *key = ucu_site_input(self.siteField.stringValue, &listed, &problem);
-    if (problem.length) {
-        self.siteProblem = problem;
-        self.siteProblemLabel.stringValue = problem;
-        self.siteProblemLabel.hidden = NO;
+    NSString *key = ucu_site_input(text, &listed);
+    if (key.length == 0) {
+        self.siteRefused = YES;
+        [self showRefused];
+        CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+        shake.values = @[@0, @-7, @7, @-5, @5, @-2, @2, @0];
+        shake.duration = 0.32;
+        shake.additive = YES;
+        [self.siteField.layer addAnimation:shake forKey:@"shake"];
         return;
     }
-    if (key.length == 0) return;
     if (!listed) ucu_status_send(UCUActionAddSite, key);
     self.addingSite = NO;
-    self.siteDraft = self.siteProblem = nil;
+    self.siteDraft = nil;
+    self.siteRefused = NO;
     self.selected = key;
     self.revealSelected = YES;
     [self rebuild];
@@ -245,9 +255,9 @@ static NSView *ucu_approval_icon(NSString *key) {
 
 - (void)controlTextDidChange:(NSNotification *)n {
     self.siteDraft = self.siteField.stringValue;
-    if (self.siteProblem.length) {
-        self.siteProblem = nil;
-        self.siteProblemLabel.hidden = YES;
+    if (self.siteRefused) {
+        self.siteRefused = NO;
+        [self showRefused];
     }
 }
 

@@ -67,10 +67,6 @@
 "Add a Website" = "添加网站";
 "Add" = "添加";
 "Website or domain" = "网址或域名";
-"Enter a website address or domain" = "请输入网址或域名";
-"Only http and https websites" = "只能添加 http 或 https 网站";
-"Websites under %s belong to different owners" = "%s 下的网站属于不同的人，不能整个添加";
-"Enter the whole domain as *.%s" = "整个主域名请填 *.%s";
 
 "Passwords Filled In" = "自动填入密码";
 "Filled in when a system password dialog appears" = "系统弹出密码框时自动填入";

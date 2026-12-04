@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
-
-	"ucu/internal/l10n"
 )
 
 // Besides one site ("site:https://docs.github.com"), a decision can cover a whole domain,
@@ -121,18 +119,13 @@ func (c *Config) addSite(id string) {
 // siteInput reads a website the user typed in the window: an address, a domain, or
 // "*.example.com" for a whole domain. It gives the entry for it, or the entry already in
 // the list that decides it (the site itself, or its whole domain), so the window selects
-// that one instead of adding a twin; or why it cannot be added.
-func (c *Config) siteInput(text string) (id string, existing bool, problem string) {
+// that one instead of adding a twin; "" for what cannot be added.
+func (c *Config) siteInput(text string) (id string, existing bool) {
 	text = strings.TrimSpace(text)
 	if d, ok := strings.CutPrefix(text, "*."); ok {
 		_, host, ok := SiteOrigin("https://" + d)
-		switch {
-		case !ok || !strings.Contains(host, "."):
-			return "", false, l10n.T("Enter a website address or domain")
-		case registrable(host) == "":
-			return "", false, l10n.F("Websites under %s belong to different owners", host)
-		case registrable(host) != host:
-			return "", false, l10n.F("Enter the whole domain as *.%s", registrable(host))
+		if !ok || registrable(host) != host { // a whole public suffix, or not a registrable domain
+			return "", false
 		}
 		id = domainPrefix + host
 	} else {
@@ -141,23 +134,23 @@ func (c *Config) siteInput(text string) (id string, existing bool, problem strin
 			raw = "https://" + raw
 		}
 		if scheme, _, ok := strings.Cut(text, "://"); ok && !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
-			return "", false, l10n.T("Only http and https websites")
+			return "", false
 		}
 		origin, host, ok := SiteOrigin(raw)
 		if !ok || strings.ContainsAny(text, " \t") || !(strings.Contains(host, ".") || strings.Contains(host, ":") || host == "localhost") {
-			return "", false, l10n.T("Enter a website address or domain")
+			return "", false
 		}
 		id = SitePrefix + origin
 	}
 	for _, list := range [][]string{c.Allow, c.Deny} {
 		if slices.Contains(list, id) {
-			return id, true, ""
+			return id, true
 		}
 		for _, e := range list {
 			if d := wholeDomain(e); d != "" && under(id, d) {
-				return e, true, ""
+				return e, true
 			}
 		}
 	}
-	return id, false, ""
+	return id, false
 }

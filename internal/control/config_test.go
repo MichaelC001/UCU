@@ -151,9 +151,9 @@ func TestSiteInput(t *testing.T) {
 		"not a site":                   "",
 		"example":                      "",
 	} {
-		id, existing, problem := c.siteInput(text)
-		if id != want || (want == "") != (problem != "") {
-			t.Errorf("%q: %q, %q; want %q", text, id, problem, want)
+		id, existing := c.siteInput(text)
+		if id != want {
+			t.Errorf("%q: %q; want %q", text, id, want)
 		}
 		if existing != (want == "site:https://kept.example.org" || want == "site:*.example.com") {
 			t.Errorf("%q: listed %v", text, existing)
