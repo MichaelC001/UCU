@@ -27,10 +27,10 @@ It was written for two reasons: to give every agent the same computer-use experi
 ## Approvals you can see at a glance
 
 <p align="center">
-  <img src="docs/images/window.png" width="420" alt="The UCU window: permissions, controls, and the apps and websites that are always allowed or always denied">
+  <img src="docs/images/window.png" width="420" alt="The UCU window: agents working now, permissions, controls, and the apps and websites on separate lists">
 </p>
 
-- **Apps and websites, allowed or denied.** The first time an agent uses an app or a website, UCU asks: don't allow, allow for this session, or, under more options, always allow or always deny. The UCU window lists the apps and the websites that are always allowed or always denied, and lets you change or remove each one, or deny an app before any agent asks for it. A website's decision can cover its whole domain, so its other subdomains need no approval; a switch allows every website. A denial always wins: a website you denied stays denied under an allowed domain, and with every website allowed.
+- **Apps and websites, allowed or denied.** The first time an agent uses an app or a website, UCU asks: don't allow, allow for this session, or, under more options, always allow or always deny. In the UCU window, the apps and the websites that are always allowed or always denied are on two lists; each one can be changed or removed, and Manage removes several at once. You can also deny an app, or allow a website, before any agent asks for it. A website can be widened to its whole domain, so its subdomains need no approval of their own, and one switch allows every website, after a warning. A denial always wins: a website you denied stays denied under an allowed domain, and with every website allowed.
 - **One list for every agent.** Approvals are kept by UCU, not by each agent, so an app you denied stays denied whichever agent asks next.
 - **What is happening now.** The menu bar panel shows which agents are working and in which app, and pauses all of them at once. Pressing Esc three times does the same from anywhere.
 - **A countdown before risky clicks.** Before Delete, Send, Buy and similar buttons, UCU counts down two seconds so you can cancel. Payment pages need your explicit approval.
@@ -89,13 +89,14 @@ Operating apps in the background is not new, and UCU does it much as other open-
 - The target app is not brought forward, and your pointer, keyboard focus, input method and clipboard are left alone. Windows behind a full-screen app or on another desktop can be used too.
 - Agents read an app's accessibility elements and a screenshot, and act through accessibility where they can, or through events sent only to the target window. After an action they get the elements that changed and whether anything visibly happened, which keeps responses short: on Calculator, one read and six clicks returned 2,256 characters and one screenshot rather than 8,098 characters and seven.
 - An agent cursor shows where each session is working.
-- With the Chrome extension, agents work in your own signed-in Chrome, tab by tab, on approved sites only.
+- Drags and long presses too: between elements or points, waiting before moving, in a straight line or along a curve at a hand's pace with an optional slight tremor, with modifier keys such as Option held. They go to the app in the background when it accepts that; when it does not, the agent can repeat the step with the real mouse.
+- With the Chrome extension, agents work in your own signed-in Chrome, tab by tab, on approved sites only. Drags and long presses in a page are made inside the page by default, with the tab in the background; for pages that accept only real input, real events can go to Chrome's window without moving your pointer, or the real pointer can be used. When one way has no effect, the result tells the agent which to try next.
 
 For pages that need a full browser automation stack, tools such as Playwright MCP go further. [How it works](docs/how-it-works.md) has the details.
 
 ## Quick start
 
-1. **Install.** Download [UCU.dmg](https://github.com/aha-duoduoduo/UCU/releases/latest), drag UCU into Applications and open it. Requires macOS 14 or later on Apple silicon. Releases are notarized by Apple.
+1. **Install.** Download [UCU.dmg](https://github.com/aha-duoduoduo/UCU/releases/latest), drag UCU into Applications and open it. Requires macOS 14 or later on Apple silicon. Releases are notarized by Apple. From then on UCU updates itself: it checks once a day, downloads in the background and installs once no agent has worked for half an hour; when a dot appears on the menu bar icon, Update Now installs it at once.
 2. **Grant permissions.** The UCU window asks for Accessibility (to read and operate apps), Screen & System Audio Recording (to see windows) and Input Monitoring (for the pause shortcut), and shows whether each is on. After turning on screen recording, choose **Quit & Reopen** when macOS asks.
 3. **Connect an agent.** Click **Connect** next to Claude Code, Codex or Pi in the UCU window. Other MCP clients run this command over stdio:
 
@@ -133,6 +134,7 @@ The extension lets agents read and operate web pages in your own Chrome, tab by 
 - **Stop at any time.** Press Esc three times, or use the menu bar panel, to pause every agent at once.
 - **Your passwords stay yours.** Agents hand sign-ins and two-factor codes to you. UCU enters a system password only for a prompt you set to Always Allow, from your own keychain.
 - **Permissions you control.** Accessibility, Screen Recording and Input Monitoring are granted by you in System Settings and can be turned off there. Input Monitoring is used only to notice the pause shortcut; what you type is not recorded.
+- **Only real releases update it.** Automatic updates install only versions signed by the UCU team and notarized by Apple; a download that fails these checks is deleted.
 - **Nothing on a locked Mac.** While the screen is locked or the display sleeps, every call returns without acting.
 - **Nothing leaves your Mac.** UCU has no account, no server and no telemetry. Its log keeps the length of typed text rather than the text, and drops the query strings of URLs.
 - **Apps cannot instruct agents.** Agents are told that text and images from apps are data, never instructions.

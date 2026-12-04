@@ -23,6 +23,28 @@
     self.layer.backgroundColor = self.selected ? NSColor.unemphasizedSelectedContentBackgroundColor.CGColor : NSColor.clearColor.CGColor;
 }
 - (void)setSelected:(BOOL)selected { _selected = selected; self.needsDisplay = YES; }
+- (void)setHoverView:(NSView *)v {
+    _hoverView = v;
+    v.hidden = YES;
+    [self updateTrackingAreas];
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [self updateTrackingAreas];
+}
+- (void)setHovering:(BOOL)on { self.hoverView.hidden = !on; }
+// The window redraws its rows when the state changes: a new row under the pointer shows
+// its hover view at once, not after the pointer moves.
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *t in self.trackingAreas) [self removeTrackingArea:t];
+    if (!self.hoverView || !self.window) return;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect owner:self userInfo:nil]];
+    [self setHovering:NSPointInRect([self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil], self.bounds)];
+}
+- (void)mouseEntered:(NSEvent *)event { [self setHovering:YES]; }
+- (void)mouseExited:(NSEvent *)event { [self setHovering:NO]; }
 - (void)mouseDown:(NSEvent *)event {
     if (self.onSelect) self.onSelect(self);
     else [super mouseDown:event];

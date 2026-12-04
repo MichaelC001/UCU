@@ -163,6 +163,8 @@ func (c *Controller) statusAction(action, arg string) {
 		next.ConfirmRisky = &on
 	case "allow", "deny": // arg is a bundle id or "site:<origin>"
 		next.decide(arg, action == "allow")
+	case "add_site": // an id siteInput gave
+		next.addSite(arg)
 	case "whole_domain": // a site's id, or a whole domain's
 		next.toggleDomain(arg)
 	case "all_sites": // "on" or "off"; the decisions about single sites stay
@@ -200,4 +202,13 @@ func (c *Controller) Busy() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.waiting) > 0
+}
+
+// siteInput reads a website typed in the window (Config.siteInput), against the settings
+// as they are now.
+func (c *Controller) siteInput(text string) (id string, existing bool, problem string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reload()
+	return c.cfg.siteInput(text)
 }

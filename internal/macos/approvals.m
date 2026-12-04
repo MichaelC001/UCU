@@ -1,6 +1,8 @@
 // The apps and the websites agents may always or never operate, as two lists a segmented
 // control switches between, with a "Manage" mode to delete several at once. A website's
-// decision can cover its whole domain; above the websites, a switch allows every website.
+// decision can cover its whole domain, from its menu or a button shown while the pointer
+// is over the row; above the websites, a switch allows every website. + denies an app, or
+// adds a website typed in a field under the list.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "form.h"
@@ -65,6 +67,7 @@ static NSView *ucu_approval_icon(NSString *key) {
     __weak UCUMainWindow *weakSelf = self;
     for (UCUApproval *a in approvals) {
         NSView *leading = ucu_approval_icon(a.key), *trailing;
+        UCUButton *hover = nil;
         if (self.managing) {
             // A check circle before the icon; the decision shows as text, the row's click checks it.
             NSImageView *circle = [NSImageView imageViewWithImage:[self circle:[self.checked containsObject:a.key]]];
@@ -84,31 +87,45 @@ static NSView *ucu_approval_icon(NSString *key) {
             trailing = ucu_text(a.allow ? NSLocalizedString(@"Always Allow", nil) : NSLocalizedString(@"Always Deny", nil), 13, NSFontWeightRegular, NSColor.secondaryLabelColor);
         } else {
             trailing = [self choiceFor:a];
+            if (a.domain.length) {
+                hover = [UCUButton buttonWithTitle:[NSString stringWithFormat:a.wholeDomain ? NSLocalizedString(@"Change to Only %@", nil) : NSLocalizedString(@"Change to All of %@", nil), a.domain]
+                                            target:self action:@selector(wholeDomain:)];
+                hover.identifier = a.key;
+                trailing = [NSStackView stackViewWithViews:@[hover, trailing]];
+            }
         }
         [self.swapped addObject:trailing];
         UCURow *row = ucu_row(leading, a.label, a.wholeDomain ? NSLocalizedString(@"Including subdomains", nil) : nil, trailing);
         row.key = a.key;
+        row.hoverView = hover;
         row.selected = !self.managing && [row.key isEqual:self.selected];
         selectedExists |= row.selected;
         row.onSelect = ^(UCURow *r) { [weakSelf select:r]; };
         [rows addObject:row];
         [self.approvalRows addObject:row];
+        if (row.selected && self.revealSelected) {
+            self.revealSelected = NO;
+            dispatch_async(dispatch_get_main_queue(), ^{ [row scrollRectToVisible:NSInsetRect(row.bounds, 0, -40)]; });
+        }
     }
-    if (!selectedExists) self.selected = nil;
-    if (rows.count == 0) {
+    if (self.managing || !self.showSites) self.addingSite = NO;
+    if (rows.count == 0 && !self.addingSite) {
         if (self.showSites)
             [rows addObject:ucu_row(nil, NSLocalizedString(@"No websites are always allowed or denied yet", nil),
                                     state.allSites ? nil : NSLocalizedString(@"Agents ask you the first time they open a website", nil), nil)];
         else
             [rows addObject:ucu_row(nil, NSLocalizedString(@"No apps are always allowed or denied yet", nil), NSLocalizedString(@"Agents ask you the first time they use an app", nil), nil)];
     }
-    [rows addObject:[self listBar]];
+    if (self.addingSite) [rows addObject:[self siteEntry]];
+    [rows addObject:self.managing ? [self manageBar] : [self listBar:selectedExists]];
 
+    // Switches the list as System Settings switches views: centered over it, at the regular size.
     NSSegmentedControl *lists = [NSSegmentedControl segmentedControlWithLabels:@[NSLocalizedString(@"Apps", nil), NSLocalizedString(@"Websites", nil)]
                                                                  trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(switchList:)];
     lists.selectedSegment = self.showSites ? 1 : 0;
     lists.segmentDistribution = NSSegmentDistributionFillEqually;
-    [lists.widthAnchor constraintEqualToConstant:180].active = YES;
+    [lists.widthAnchor constraintEqualToConstant:200].active = YES;
+    NSTextField *title = ucu_text(NSLocalizedString(@"Apps and Websites", nil), 13, NSFontWeightBold, NSColor.labelColor);
     UCUButton *manage = nil;
     if (approvals.count) {
         manage = [UCUButton buttonWithTitle:self.managing ? NSLocalizedString(@"Done", nil) : NSLocalizedString(@"Manage", nil)
@@ -117,7 +134,7 @@ static NSView *ucu_approval_icon(NSString *key) {
         if (self.managing) manage.keyEquivalent = @"\r"; // Return finishes
     }
     if (!self.showSites)
-        return [self section:lists accessory:manage groups:@[rows]
+        return [self section:title accessory:manage switcher:lists groups:@[rows]
                         note:NSLocalizedString(@"Applies to every agent. Click + to choose an app agents may not see or use.", nil)];
 
     // Every website: a warning sign while it is on.
@@ -131,47 +148,127 @@ static NSView *ucu_approval_icon(NSString *key) {
         [mark.heightAnchor constraintEqualToConstant:22].active = YES;
     }
     UCURow *allRow = ucu_row(mark, NSLocalizedString(@"Allow All Websites", nil), nil, all);
-    return [self section:lists accessory:manage groups:@[@[allRow], rows] note:NSLocalizedString(@"Applies to every agent.", nil)];
+    return [self section:title accessory:manage switcher:lists groups:@[@[allRow], rows]
+                    note:NSLocalizedString(@"Applies to every agent. Click + to add a website agents may use.", nil)];
 }
 
-// Under the list: + and − as System Settings has them, or in the mode, select all and delete.
-- (NSView *)listBar {
-    NSStackView *bar;
-    if (self.managing) {
-        self.checkAllButton = [UCUButton buttonWithTitle:@"" target:self action:@selector(checkAll:)];
-        UCUButton *del = [UCUButton buttonWithTitle:@"" target:self action:@selector(deleteChecked:)];
-        del.hasDestructiveAction = YES;
-        self.deleteButton = del;
-        bar = [NSStackView stackViewWithViews:@[self.checkAllButton]];
-        [bar addView:del inGravity:NSStackViewGravityTrailing];
-        bar.edgeInsets = NSEdgeInsetsMake(6, 6, 8, 8);
-        [self updateManageBar];
-    } else {
-        NSMutableArray *buttons = [NSMutableArray array];
-        if (!self.showSites) { // websites are added as agents ask for them
-            UCUButton *add = [UCUButton buttonWithTitle:@"" target:self action:@selector(denyApp:)];
-            add.image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:NSLocalizedString(@"Deny an App", nil)];
-            [buttons addObject:add];
-        }
-        UCUButton *remove = [UCUButton buttonWithTitle:@"" target:self action:@selector(removeSelected:)];
-        remove.image = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:NSLocalizedString(@"Remove", nil)];
-        [buttons addObject:remove];
-        for (UCUButton *b in buttons) {
-            b.bordered = NO;
-            b.imagePosition = NSImageOnly;
-            b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
-            b.contentTintColor = NSColor.secondaryLabelColor;
-            [b.widthAnchor constraintEqualToConstant:24].active = YES;
-            [b.heightAnchor constraintEqualToConstant:22].active = YES; // the same box for both, or the thin minus shrinks to its own height
-        }
-        remove.enabled = self.selected != nil;
-        self.removeButton = remove;
-        bar = [NSStackView stackViewWithViews:buttons];
-        bar.spacing = 4;
-        bar.edgeInsets = NSEdgeInsetsMake(4, 2, 6, 0);
+// Under the list: + and − as System Settings has them.
+- (NSView *)listBar:(BOOL)selectedExists {
+    UCUButton *add = [UCUButton buttonWithTitle:@"" target:self action:self.showSites ? @selector(addSite:) : @selector(denyApp:)];
+    add.image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:self.showSites ? NSLocalizedString(@"Add a Website", nil) : NSLocalizedString(@"Deny an App", nil)];
+    UCUButton *remove = [UCUButton buttonWithTitle:@"" target:self action:@selector(removeSelected:)];
+    remove.image = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:NSLocalizedString(@"Remove", nil)];
+    for (UCUButton *b in @[add, remove]) {
+        b.bordered = NO;
+        b.imagePosition = NSImageOnly;
+        b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
+        b.contentTintColor = NSColor.secondaryLabelColor;
+        [b.widthAnchor constraintEqualToConstant:24].active = YES;
+        [b.heightAnchor constraintEqualToConstant:22].active = YES; // the same box for both, or the thin minus shrinks to its own height
     }
+    remove.enabled = selectedExists;
+    self.removeButton = remove;
+    NSStackView *bar = [NSStackView stackViewWithViews:@[add, remove]];
+    bar.spacing = 4;
+    bar.edgeInsets = NSEdgeInsetsMake(4, 2, 6, 0);
+    return [NSStackView stackViewWithViews:@[bar]];
+}
+
+// The row a website is typed in: an address or a domain, or *.domain for a whole domain.
+// What cannot be added says why under the field.
+- (NSView *)siteEntry {
+    NSTextField *field = [NSTextField textFieldWithString:self.siteDraft ?: @""];
+    field.placeholderString = NSLocalizedString(@"Website or domain", nil);
+    field.bezelStyle = NSTextFieldRoundedBezel;
+    field.target = self;
+    field.action = @selector(confirmSite:);
+    field.delegate = self;
+    [field setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    self.siteField = field;
+    NSTextField *problem = ucu_text(self.siteProblem ?: @"", 11, NSFontWeightRegular, NSColor.systemRedColor);
+    problem.hidden = self.siteProblem.length == 0;
+    self.siteProblemLabel = problem;
+    NSStackView *text = [NSStackView stackViewWithViews:@[field, problem]];
+    text.orientation = NSUserInterfaceLayoutOrientationVertical;
+    text.alignment = NSLayoutAttributeLeading;
+    text.spacing = 3;
+    [field.widthAnchor constraintEqualToAnchor:text.widthAnchor].active = YES;
+    UCUButton *cancel = [UCUButton buttonWithTitle:NSLocalizedString(@"Cancel", nil) target:self action:@selector(cancelSite:)];
+    UCUButton *add = [UCUButton buttonWithTitle:NSLocalizedString(@"Add", nil) target:self action:@selector(confirmSite:)];
+    UCURow *row = [UCURow new];
+    row.spacing = 10;
+    row.alignment = NSLayoutAttributeCenterY;
+    row.edgeInsets = NSEdgeInsetsMake(8, 8, 8, 8);
+    for (NSView *v in @[ucu_mono(@"globe"), text, cancel, add]) [row addArrangedSubview:v];
+    [row setCustomSpacing:6 afterView:cancel];
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:42].active = YES;
+    // Typing goes on where it was when the window redraws, as it does whenever an agent works.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!field.window) return;
+        [field.window makeFirstResponder:field];
+        field.currentEditor.selectedRange = NSMakeRange(field.stringValue.length, 0);
+    });
+    return row;
+}
+
+- (void)addSite:(id)sender {
+    self.addingSite = YES;
+    self.siteDraft = self.siteProblem = nil;
+    [self rebuild];
+}
+
+- (void)cancelSite:(id)sender {
+    self.addingSite = NO;
+    self.siteDraft = self.siteProblem = nil;
+    [self rebuild];
+}
+
+// A website already listed, itself or by its whole domain, is selected instead of added again.
+- (void)confirmSite:(id)sender {
+    BOOL listed = NO;
+    NSString *problem = nil;
+    NSString *key = ucu_site_input(self.siteField.stringValue, &listed, &problem);
+    if (problem.length) {
+        self.siteProblem = problem;
+        self.siteProblemLabel.stringValue = problem;
+        self.siteProblemLabel.hidden = NO;
+        return;
+    }
+    if (key.length == 0) return;
+    if (!listed) ucu_status_send(UCUActionAddSite, key);
+    self.addingSite = NO;
+    self.siteDraft = self.siteProblem = nil;
+    self.selected = key;
+    self.revealSelected = YES;
+    [self rebuild];
+}
+
+- (void)controlTextDidChange:(NSNotification *)n {
+    self.siteDraft = self.siteField.stringValue;
+    if (self.siteProblem.length) {
+        self.siteProblem = nil;
+        self.siteProblemLabel.hidden = YES;
+    }
+}
+
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (command != @selector(cancelOperation:)) return NO;
+    [self cancelSite:nil]; // Esc
+    return YES;
+}
+
+// Under the list in the mode: select all, and delete what is checked.
+- (NSView *)manageBar {
+    self.checkAllButton = [UCUButton buttonWithTitle:@"" target:self action:@selector(checkAll:)];
+    UCUButton *del = [UCUButton buttonWithTitle:@"" target:self action:@selector(deleteChecked:)];
+    del.hasDestructiveAction = YES;
+    self.deleteButton = del;
+    NSStackView *bar = [NSStackView stackViewWithViews:@[self.checkAllButton]];
+    [bar addView:del inGravity:NSStackViewGravityTrailing];
+    bar.edgeInsets = NSEdgeInsetsMake(6, 6, 8, 8);
+    [self updateManageBar];
     NSStackView *barRow = [NSStackView stackViewWithViews:@[bar]];
-    if (self.managing) [bar.widthAnchor constraintEqualToAnchor:barRow.widthAnchor].active = YES;
+    [bar.widthAnchor constraintEqualToAnchor:barRow.widthAnchor].active = YES;
     return barRow;
 }
 
@@ -262,6 +359,7 @@ static NSView *ucu_approval_icon(NSString *key) {
     [self updateManageBar];
 }
 
+// A row's click selects it for "−", or in the mode checks it or takes the check away.
 - (void)select:(UCURow *)row {
     if (self.managing) {
         if ([self.checked containsObject:row.key]) [self.checked removeObject:row.key];
@@ -281,15 +379,6 @@ static NSView *ucu_approval_icon(NSString *key) {
     self.selected = nil;
 }
 
-- (void)decide:(NSPopUpButton *)sender {
-    if (sender.selectedItem.tag == kWholeDomainTag) {
-        [sender selectItemAtIndex:sender.tag];
-        ucu_status_send(UCUActionWholeDomain, sender.identifier);
-        return;
-    }
-    ucu_status_send(sender.indexOfSelectedItem == 0 ? UCUActionAllow : UCUActionDeny, sender.identifier);
-}
-
 - (void)denyApp:(id)sender {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
@@ -301,6 +390,17 @@ static NSView *ucu_approval_icon(NSString *key) {
         NSString *bundle = r == NSModalResponseOK ? [NSBundle bundleWithURL:panel.URL].bundleIdentifier : nil;
         if (bundle.length) ucu_status_send(UCUActionDeny, bundle);
     }];
+}
+
+- (void)wholeDomain:(NSButton *)sender { ucu_status_send(UCUActionWholeDomain, sender.identifier); }
+
+- (void)decide:(NSPopUpButton *)sender {
+    if (sender.selectedItem.tag == kWholeDomainTag) {
+        [sender selectItemAtIndex:sender.tag];
+        ucu_status_send(UCUActionWholeDomain, sender.identifier);
+        return;
+    }
+    ucu_status_send(sender.indexOfSelectedItem == 0 ? UCUActionAllow : UCUActionDeny, sender.identifier);
 }
 
 @end

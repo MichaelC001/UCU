@@ -128,3 +128,41 @@ func TestSiteDomains(t *testing.T) {
 		t.Error("an entry for all of github.io allowed someone's site")
 	}
 }
+
+// A website typed in the window becomes the same entry an agent's request makes, never a
+// whole public suffix; one already listed, by itself or its whole domain, is found instead
+// of added twice.
+func TestSiteInput(t *testing.T) {
+	var c Config
+	c.decide("site:https://kept.example.org", true)
+	c.decide("site:*.example.com", false)
+	for text, want := range map[string]string{
+		"Docs.Example.net/path?q=1":    "site:https://docs.example.net",
+		"https://shop.example.net:443": "site:https://shop.example.net",
+		"http://localhost:3000":        "site:http://localhost:3000",
+		"例子.example.net":               "site:https://xn--fsqu00a.example.net",
+		"*.example.net":                "site:*.example.net",
+		"kept.example.org":             "site:https://kept.example.org", // listed
+		"https://a.b.example.com":      "site:*.example.com",            // listed by its whole domain
+		"*.github.io":                  "",
+		"*.co.uk":                      "",
+		"*.docs.example.net":           "",
+		"ftp://files.example.net":      "",
+		"not a site":                   "",
+		"example":                      "",
+	} {
+		id, existing, problem := c.siteInput(text)
+		if id != want || (want == "") != (problem != "") {
+			t.Errorf("%q: %q, %q; want %q", text, id, problem, want)
+		}
+		if existing != (want == "site:https://kept.example.org" || want == "site:*.example.com") {
+			t.Errorf("%q: listed %v", text, existing)
+		}
+	}
+	c.decide("site:https://a.example.net", true)
+	c.decide("site:https://b.example.net", false)
+	c.addSite("site:*.example.net")
+	if !c.allowed("site:https://c.example.net") || !c.denied("site:https://b.example.net") || slices.Contains(c.Allow, "site:https://a.example.net") {
+		t.Errorf("adding a whole domain: %+v", c)
+	}
+}

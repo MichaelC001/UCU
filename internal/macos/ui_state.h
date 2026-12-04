@@ -20,6 +20,7 @@ static NSString *const UCUActionDeny = @"deny";                 // the same
 static NSString *const UCUActionRevoke = @"revoke";             // the same, one or more, a line each
 static NSString *const UCUActionWholeDomain = @"whole_domain";  // a site to cover its whole domain, or a whole domain back to its site
 static NSString *const UCUActionAllSites = @"all_sites";        // "on" or "off"
+static NSString *const UCUActionAddSite = @"add_site";          // the id ucu_site_input gave
 static NSString *const UCUActionUpdateNow = @"update_now";      // install the downloaded version now
 
 // What one agent session last did.

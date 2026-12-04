@@ -28,6 +28,15 @@ void ucu_status_send(NSString *action, NSString *arg) {
     ucuStatusAction((char *)action.UTF8String, (char *)(arg ?: @"").UTF8String);
 }
 
+NSString *ucu_site_input(NSString *text, BOOL *listed, NSString **problem) {
+    char *r = ucuSiteInput((char *)(text ?: @"").UTF8String);
+    NSArray<NSString *> *lines = [@(r) componentsSeparatedByString:@"\n"];
+    free(r);
+    *listed = lines.count > 1 && [lines[1] isEqual:@"1"];
+    *problem = lines.count > 2 ? lines[2] : @"";
+    return lines[0];
+}
+
 @implementation UCUStatus
 - (void)clicked:(NSStatusBarButton *)sender { ucu_popover_toggle(sender); }
 

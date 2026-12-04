@@ -89,6 +89,7 @@ func New() *Controller {
 func (c *Controller) Start(h Hooks) {
 	c.hooks = h
 	macos.OnStatusAction(c.statusAction)
+	macos.OnSiteInput(c.siteInput)
 	macos.OnPauseShortcut(func() { c.SetPaused(true) })
 	c.installShortcut()
 	c.push()

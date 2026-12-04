@@ -134,12 +134,14 @@ static UCUMainWindow *ucu_main(void) {
 }
 
 - (NSView *)section:(NSString *)title rows:(NSArray<NSView *> *)rows note:(NSString *)note {
-    return [self section:ucu_text(title, 13, NSFontWeightBold, NSColor.labelColor) accessory:nil groups:@[rows] note:note];
+    return [self section:ucu_text(title, 13, NSFontWeightBold, NSColor.labelColor) accessory:nil switcher:nil groups:@[rows] note:note];
 }
 
-// head is the section's title, or a control in its place; accessory sits at the end of
-// its line, as "Edit" does above a list. Each group is a rounded box of rows.
-- (NSView *)section:(NSView *)head accessory:(NSView *)accessory groups:(NSArray<NSArray<NSView *> *> *)groups note:(NSString *)note {
+// head is the section's title; accessory sits at the end of its line, as "Edit" does above
+// a list. A switcher, centered under the title, picks what the groups show. Each group is a
+// rounded box of rows.
+- (NSView *)section:(NSView *)head accessory:(NSView *)accessory switcher:(NSView *)switcher
+               groups:(NSArray<NSArray<NSView *> *> *)groups note:(NSString *)note {
     NSStackView *s = [NSStackView new];
     s.orientation = NSUserInterfaceLayoutOrientationVertical;
     s.alignment = NSLayoutAttributeLeading;
@@ -153,6 +155,11 @@ static UCUMainWindow *ucu_main(void) {
     }
     [s addArrangedSubview:head];
     [s setCustomSpacing:8 afterView:head];
+    if (switcher) {
+        [s addArrangedSubview:switcher];
+        [switcher.centerXAnchor constraintEqualToAnchor:s.centerXAnchor].active = YES;
+        [s setCustomSpacing:10 afterView:switcher];
+    }
     NSMutableArray *boxes = [NSMutableArray array];
     for (NSArray *rows in groups) {
         NSView *g = ucu_group(rows);
@@ -167,7 +174,7 @@ static UCUMainWindow *ucu_main(void) {
     }
     // Titles and notes sit a little in from the group's edge, as in System Settings.
     for (NSView *v in s.arrangedSubviews)
-        if (![boxes containsObject:v]) [v.leadingAnchor constraintEqualToAnchor:s.leadingAnchor constant:10].active = YES;
+        if (![boxes containsObject:v] && v != switcher) [v.leadingAnchor constraintEqualToAnchor:s.leadingAnchor constant:10].active = YES;
     return s;
 }
 

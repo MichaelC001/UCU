@@ -9,7 +9,7 @@
 
 static const CGFloat kWidth = 580, kPad = 20;
 
-@interface UCUMainWindow : NSObject <NSWindowDelegate>
+@interface UCUMainWindow : NSObject <NSWindowDelegate, NSTextFieldDelegate>
 @property(nonatomic) NSWindow *window;
 @property(nonatomic) NSStackView *content;
 @property(nonatomic) NSTimer *poll;
@@ -22,8 +22,12 @@ static const CGFloat kWidth = 580, kPad = 20;
 
 // approvals.m
 @property(nonatomic) BOOL showSites; // the websites' list, not the apps'
-@property(nonatomic, copy) NSString *selected; // the row picked for "−"
+@property(nonatomic, copy) NSString *selected; // the row picked for "−"; kept while a website just added is on its way
+@property(nonatomic) BOOL revealSelected; // scroll to it once it is drawn
 @property(nonatomic) NSButton *removeButton;
+@property(nonatomic) BOOL addingSite; // a field to type a website in, under the websites
+@property(nonatomic, copy) NSString *siteDraft, *siteProblem;
+@property(nonatomic) NSTextField *siteField, *siteProblemLabel;
 @property(nonatomic) BOOL managing; // the list shows check circles, to delete several at once
 @property(nonatomic) NSMutableSet<NSString *> *checked;
 @property(nonatomic) NSMutableArray<UCURow *> *approvalRows;
@@ -32,7 +36,8 @@ static const CGFloat kWidth = 580, kPad = 20;
 @property(nonatomic) NSMutableArray<NSLayoutConstraint *> *circleWidths;
 
 - (void)rebuild;
-- (NSView *)section:(NSView *)head accessory:(NSView *)accessory groups:(NSArray<NSArray<NSView *> *> *)groups note:(NSString *)note;
+- (NSView *)section:(NSView *)head accessory:(NSView *)accessory switcher:(NSView *)switcher
+               groups:(NSArray<NSArray<NSView *> *> *)groups note:(NSString *)note;
 @end
 
 @interface UCUMainWindow (Approvals)

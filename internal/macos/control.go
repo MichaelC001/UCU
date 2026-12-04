@@ -103,7 +103,16 @@ var (
 	handlersMu   sync.Mutex
 	statusAction func(action, arg string)
 	hotkeyFired  func()
+	siteInput    func(text string) (id string, existing bool, problem string)
 )
+
+// OnSiteInput sets what reads a website typed in the window: the entry to add, or the one
+// already listed, or why it cannot be added. The window waits for it.
+func OnSiteInput(f func(text string) (id string, existing bool, problem string)) {
+	handlersMu.Lock()
+	defer handlersMu.Unlock()
+	siteInput = f
+}
 
 // OnStatusAction sets the handler for menu bar choices.
 func OnStatusAction(f func(action, arg string)) {
