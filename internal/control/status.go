@@ -1,6 +1,7 @@
 package control
 
 import (
+	"cmp"
 	"log"
 	"maps"
 	"slices"
@@ -21,6 +22,7 @@ type status struct {
 	Shortcuts            [][2]string    `json:"shortcuts"` // the choices: value, title
 	Confirm              bool           `json:"confirm"`
 	Approvals            []approval     `json:"approvals"`
+	AllSites             bool           `json:"all_sites"` // every site allowed without asking
 	Activity             []activity     `json:"activity"`
 	Rules                []ruleRow      `json:"rules"`
 	NeedsInputMonitoring bool           `json:"needs_input_monitoring"`
@@ -29,11 +31,12 @@ type status struct {
 	Update               string         `json:"update"` // a newer version ready to install
 }
 
-// approval is an app or site agents may always or never operate.
+// approval is an app, site or whole domain agents may always or never operate.
 type approval struct {
-	Label string `json:"label"`
-	Key   string `json:"key"`
-	Allow bool   `json:"allow"`
+	Label  string `json:"label"`
+	Key    string `json:"key"`
+	Allow  bool   `json:"allow"`
+	Domain string `json:"domain,omitempty"` // a site's: what "whole domain" covers, or covers already
 }
 
 // ruleRow is a password dialog filled in without asking.
@@ -58,13 +61,29 @@ func (c *Controller) push() {
 		allow bool
 	}{{cfg.Allow, true}, {cfg.Deny, false}} {
 		for _, id := range list.ids {
-			approvals = append(approvals, approval{label(id, names), id, list.allow})
+			if id == AllSites {
+				continue
+			}
+			domain := wholeDomain(id)
+			if domain == "" {
+				domain = registrable(siteHost(id))
+			}
+			approvals = append(approvals, approval{label(id, names), id, list.allow, domain})
 		}
 	}
-	slices.SortStableFunc(approvals, func(a, b approval) int { return strings.Compare(a.Label, b.Label) })
+	// Websites of one domain together, the whole domain first.
+	slices.SortStableFunc(approvals, func(a, b approval) int {
+		whole := func(x approval) int {
+			if wholeDomain(x.Key) != "" {
+				return 0
+			}
+			return 1
+		}
+		return cmp.Or(strings.Compare(a.Domain, b.Domain), cmp.Compare(whole(a), whole(b)), strings.Compare(a.Label, b.Label))
+	})
 	macos.StatusUpdate(status{
 		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
-		Approvals: approvals, Activity: activities, Rules: rules,
+		Approvals: approvals, AllSites: slices.Contains(cfg.Allow, AllSites), Activity: activities, Rules: rules,
 		NeedsInputMonitoring: !macos.InputMonitoringGranted(), Integrations: agents.List(false), Version: version.Version,
 		Update: update,
 	})
@@ -78,6 +97,8 @@ func label(id string, names map[string]string) string {
 		return l10n.T("All Apps")
 	case id == Desktop.ID:
 		return Desktop.Name
+	case wholeDomain(id) != "":
+		return wholeDomain(id)
 	case strings.HasPrefix(id, SitePrefix):
 		return strings.TrimPrefix(strings.TrimPrefix(id, SitePrefix), "https://")
 	case names[id] != "":
@@ -142,6 +163,14 @@ func (c *Controller) statusAction(action, arg string) {
 		next.ConfirmRisky = &on
 	case "allow", "deny": // arg is a bundle id or "site:<origin>"
 		next.decide(arg, action == "allow")
+	case "whole_domain": // a site's id, or a whole domain's
+		next.toggleDomain(arg)
+	case "all_sites": // "on" or "off"; the decisions about single sites stay
+		if arg == "on" {
+			next.decide(AllSites, true)
+		} else {
+			next.forget(AllSites)
+		}
 	case "revoke": // one or more, a line each
 		for _, id := range strings.Split(arg, "\n") {
 			next.forget(id)

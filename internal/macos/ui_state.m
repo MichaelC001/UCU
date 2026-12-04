@@ -23,7 +23,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
 @property(nonatomic, readwrite) int64_t at;
 @end
 @interface UCUApproval ()
-@property(nonatomic, readwrite) NSString *label, *key;
+@property(nonatomic, readwrite) NSString *label, *key, *domain;
 @property(nonatomic, readwrite) BOOL allow;
 @end
 @interface UCURule ()
@@ -40,6 +40,8 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
 @implementation UCUActivity
 @end
 @implementation UCUApproval
+- (BOOL)site { return [self.key hasPrefix:@"site:"]; }
+- (BOOL)wholeDomain { return [self.key hasPrefix:@"site:*."]; }
 @end
 @implementation UCURule
 @end
@@ -50,7 +52,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
 
 @interface UCUState ()
 @property(nonatomic) NSDictionary *json; // as it came, for drawnAt:
-@property(nonatomic, readwrite) BOOL paused, confirm, needsInputMonitoring;
+@property(nonatomic, readwrite) BOOL paused, confirm, needsInputMonitoring, allSites;
 @property(nonatomic, readwrite) NSString *shortcut, *version, *update;
 @property(nonatomic, readwrite) NSArray *shortcuts, *approvals, *activity, *rules, *integrations;
 @end
@@ -64,6 +66,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
     s.paused = ucu_bool(j, @"paused");
     s.confirm = ucu_bool(j, @"confirm");
     s.needsInputMonitoring = ucu_bool(j, @"needs_input_monitoring");
+    s.allSites = ucu_bool(j, @"all_sites");
     s.shortcut = ucu_str(j, @"shortcut");
     s.version = ucu_str(j, @"version");
     s.update = ucu_str(j, @"update");
@@ -81,6 +84,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
         o.label = ucu_str(d, @"label");
         o.key = ucu_str(d, @"key");
         o.allow = ucu_bool(d, @"allow");
+        o.domain = ucu_str(d, @"domain");
         return o;
     });
     s.activity = ucu_items(j[@"activity"], ^id(NSDictionary *d) {

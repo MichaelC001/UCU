@@ -18,6 +18,8 @@ static NSString *const UCUActionConfirm = @"confirm";           // "on" or "off"
 static NSString *const UCUActionAllow = @"allow";               // a bundle id or "site:<origin>"
 static NSString *const UCUActionDeny = @"deny";                 // the same
 static NSString *const UCUActionRevoke = @"revoke";             // the same, one or more, a line each
+static NSString *const UCUActionWholeDomain = @"whole_domain";  // a site to cover its whole domain, or a whole domain back to its site
+static NSString *const UCUActionAllSites = @"all_sites";        // "on" or "off"
 static NSString *const UCUActionUpdateNow = @"update_now";      // install the downloaded version now
 
 // What one agent session last did.
@@ -26,10 +28,11 @@ static NSString *const UCUActionUpdateNow = @"update_now";      // install the d
 @property(nonatomic, readonly) int64_t at;                           // unix seconds
 @end
 
-// An app or site agents may always or never operate.
+// An app, site or whole domain agents may always or never operate.
 @interface UCUApproval : NSObject
 @property(nonatomic, readonly) NSString *label, *key;
-@property(nonatomic, readonly) BOOL allow;
+@property(nonatomic, readonly) NSString *domain; // a site's: what "whole domain" covers, or covers already; else ""
+@property(nonatomic, readonly) BOOL allow, site, wholeDomain;
 @end
 
 // A password dialog filled in without asking.
@@ -50,6 +53,7 @@ static NSString *const UCUActionUpdateNow = @"update_now";      // install the d
 
 @interface UCUState : NSObject
 @property(nonatomic, readonly) BOOL paused, confirm, needsInputMonitoring;
+@property(nonatomic, readonly) BOOL allSites; // every site allowed without asking
 @property(nonatomic, readonly) NSString *shortcut, *version;
 @property(nonatomic, readonly) NSString *update; // a newer version ready to install, or ""
 @property(nonatomic, readonly) NSArray<UCUShortcut *> *shortcuts;

@@ -30,7 +30,7 @@ It was written for two reasons: to give every agent the same computer-use experi
   <img src="docs/images/window.png" width="420" alt="The UCU window: permissions, controls, and the apps and websites that are always allowed or always denied">
 </p>
 
-- **Apps and websites, allowed or denied.** The first time an agent uses an app or a website, UCU asks: don't allow, allow for this session, or, under more options, always allow or always deny. The UCU window lists every app and site that is always allowed or always denied, and lets you change or remove each one, or deny an app before any agent asks for it.
+- **Apps and websites, allowed or denied.** The first time an agent uses an app or a website, UCU asks: don't allow, allow for this session, or, under more options, always allow or always deny. The UCU window lists the apps and the websites that are always allowed or always denied, and lets you change or remove each one, or deny an app before any agent asks for it. A website's decision can cover its whole domain, so its other subdomains need no approval; a switch allows every website. A denial always wins: a website you denied stays denied under an allowed domain, and with every website allowed.
 - **One list for every agent.** Approvals are kept by UCU, not by each agent, so an app you denied stays denied whichever agent asks next.
 - **What is happening now.** The menu bar panel shows which agents are working and in which app, and pauses all of them at once. Pressing Esc three times does the same from anywhere.
 - **A countdown before risky clicks.** Before Delete, Send, Buy and similar buttons, UCU counts down two seconds so you can cancel. Payment pages need your explicit approval.

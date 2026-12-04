@@ -5,14 +5,13 @@
 // a permission poll.
 #import <AppKit/AppKit.h>
 #import <CoreImage/CoreImage.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "bridge.h"
 #import "form.h"
 #import "ui_internal.h"
 #import "ui_state.h"
 #import "uikit.h"
+#import "window_internal.h"
 
-static const CGFloat kWidth = 580, kPad = 20;
 static const CGFloat kVeil = 48; // the blur under the title bar: full behind the traffic lights, then fading
 static const CGFloat kVeilBleed = 24; // how far it reaches past the window's edges
 
@@ -21,26 +20,6 @@ static const CGFloat kVeilBleed = 24; // how far it reaches past the window's ed
 @end
 @implementation UCUFlippedClip
 - (BOOL)isFlipped { return YES; }
-@end
-
-@interface UCUMainWindow : NSObject <NSWindowDelegate>
-@property(nonatomic) NSWindow *window;
-@property(nonatomic) NSStackView *content;
-@property(nonatomic) NSTimer *poll;
-@property(nonatomic) BOOL autoRequest;
-@property(nonatomic) NSMutableSet *requested;
-@property(nonatomic) NSData *shown; // what was last drawn, to redraw on change only
-@property(nonatomic) BOOL menuOpen; // a pop-up button's menu is open: redrawing would close it
-@property(nonatomic, copy) NSString *selected; // the approval row picked for "−"
-@property(nonatomic) NSButton *removeButton;
-@property(nonatomic) BOOL managing; // the apps and sites show check circles, to delete several at once
-@property(nonatomic) NSMutableSet<NSString *> *checked;
-@property(nonatomic) NSMutableArray<UCURow *> *approvalRows;
-@property(nonatomic) NSButton *deleteButton, *checkAllButton;
-@property(nonatomic) NSMutableArray<NSView *> *swapped; // what entering or leaving the mode fades: the choices, the circles
-@property(nonatomic) NSMutableArray<NSLayoutConstraint *> *circleWidths;
-@property(nonatomic) NSView *veil; // the blur under the traffic lights
-@property(nonatomic) CAGradientLayer *fade; // its mask
 @end
 
 static UCUMainWindow *ucu_main(void) {
@@ -155,34 +134,40 @@ static UCUMainWindow *ucu_main(void) {
 }
 
 - (NSView *)section:(NSString *)title rows:(NSArray<NSView *> *)rows note:(NSString *)note {
-    return [self section:title accessory:nil rows:rows note:note];
+    return [self section:ucu_text(title, 13, NSFontWeightBold, NSColor.labelColor) accessory:nil groups:@[rows] note:note];
 }
 
-// accessory sits at the end of the title's line, as "Edit" does above a list.
-- (NSView *)section:(NSString *)title accessory:(NSView *)accessory rows:(NSArray<NSView *> *)rows note:(NSString *)note {
+// head is the section's title, or a control in its place; accessory sits at the end of
+// its line, as "Edit" does above a list. Each group is a rounded box of rows.
+- (NSView *)section:(NSView *)head accessory:(NSView *)accessory groups:(NSArray<NSArray<NSView *> *> *)groups note:(NSString *)note {
     NSStackView *s = [NSStackView new];
     s.orientation = NSUserInterfaceLayoutOrientationVertical;
     s.alignment = NSLayoutAttributeLeading;
     s.spacing = 7;
-    if (title.length) {
-        NSView *t = ucu_text(title, 13, NSFontWeightBold, NSColor.labelColor);
-        if (accessory) {
-            NSStackView *line = [NSStackView stackViewWithViews:@[t]];
-            [line addView:accessory inGravity:NSStackViewGravityTrailing];
-            [line.widthAnchor constraintEqualToConstant:kWidth - 2 * kPad - 20].active = YES;
-            [line.heightAnchor constraintEqualToAnchor:t.heightAnchor].active = YES; // the title's line keeps its height
-            t = line;
-        }
-        [s addArrangedSubview:t];
-        [s setCustomSpacing:8 afterView:t];
+    if (accessory) {
+        NSStackView *line = [NSStackView stackViewWithViews:@[head]];
+        [line addView:accessory inGravity:NSStackViewGravityTrailing];
+        [line.widthAnchor constraintEqualToConstant:kWidth - 2 * kPad - 20].active = YES;
+        [line.heightAnchor constraintEqualToAnchor:head.heightAnchor].active = YES; // the title's line keeps its height
+        head = line;
     }
-    NSView *g = ucu_group(rows);
-    [s addArrangedSubview:g];
-    [g.widthAnchor constraintEqualToConstant:kWidth - 2 * kPad].active = YES;
-    if (note.length) [s addArrangedSubview:ucu_wrapping_label(note, 11, NSColor.secondaryLabelColor, kWidth - 2 * kPad - 20)];
+    [s addArrangedSubview:head];
+    [s setCustomSpacing:8 afterView:head];
+    NSMutableArray *boxes = [NSMutableArray array];
+    for (NSArray *rows in groups) {
+        NSView *g = ucu_group(rows);
+        [s addArrangedSubview:g];
+        [g.widthAnchor constraintEqualToConstant:kWidth - 2 * kPad].active = YES;
+        [s setCustomSpacing:12 afterView:g];
+        [boxes addObject:g];
+    }
+    if (note.length) {
+        [s setCustomSpacing:7 afterView:boxes.lastObject];
+        [s addArrangedSubview:ucu_wrapping_label(note, 11, NSColor.secondaryLabelColor, kWidth - 2 * kPad - 20)];
+    }
     // Titles and notes sit a little in from the group's edge, as in System Settings.
     for (NSView *v in s.arrangedSubviews)
-        if (v != g) [v.leadingAnchor constraintEqualToAnchor:s.leadingAnchor constant:10].active = YES;
+        if (![boxes containsObject:v]) [v.leadingAnchor constraintEqualToAnchor:s.leadingAnchor constant:10].active = YES;
     return s;
 }
 
@@ -264,179 +249,6 @@ static UCUMainWindow *ucu_main(void) {
     ] note:nil];
 }
 
-// The icon of an approved app, or a symbol for a site or the whole screen.
-static NSView *ucu_approval_icon(NSString *key) {
-    if ([key hasPrefix:@"site:"]) return ucu_mono(@"globe");
-    if ([key isEqual:@"desktop"]) return ucu_mono(@"display");
-    if ([key isEqual:@"browser"]) return ucu_mono(@"safari");
-    NSURL *url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:key];
-    return url ? ucu_icon_view([NSWorkspace.sharedWorkspace iconForFile:url.path], 22) : ucu_mono(@"app.dashed");
-}
-
-static const CGFloat kCircle = 28; // the check circle's column, its gap to the icon included
-
-- (NSImage *)circle:(BOOL)on {
-    NSImage *i = [NSImage imageWithSystemSymbolName:on ? @"checkmark.circle.fill" : @"circle" accessibilityDescription:nil];
-    return [i imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:16 weight:NSFontWeightRegular]];
-}
-
-- (NSView *)approvalsSection {
-    NSArray<UCUApproval *> *approvals = ucu_status_state().approvals;
-    if (approvals.count == 0) self.managing = NO;
-    NSMutableSet *keys = [NSMutableSet set];
-    for (UCUApproval *a in approvals) [keys addObject:a.key];
-    [self.checked intersectSet:keys]; // what is gone is no longer checked
-    self.swapped = [NSMutableArray array];
-    self.circleWidths = [NSMutableArray array];
-    self.approvalRows = [NSMutableArray array];
-    NSMutableArray *rows = [NSMutableArray array];
-    BOOL selectedExists = NO;
-    __weak UCUMainWindow *weakSelf = self;
-    for (UCUApproval *a in approvals) {
-        NSView *leading = ucu_approval_icon(a.key), *trailing;
-        if (self.managing) {
-            // A check circle before the icon; the decision shows as text, the row's click checks it.
-            NSImageView *circle = [NSImageView imageViewWithImage:[self circle:[self.checked containsObject:a.key]]];
-            circle.imageAlignment = NSImageAlignLeft;
-            circle.imageScaling = NSImageScaleNone;
-            circle.wantsLayer = YES;
-            circle.layer.masksToBounds = YES; // revealed from the left as it slides in, never over the icon
-            circle.contentTintColor = [self.checked containsObject:a.key] ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor;
-            NSLayoutConstraint *width = [circle.widthAnchor constraintEqualToConstant:kCircle];
-            width.active = YES;
-            [self.circleWidths addObject:width];
-            [self.swapped addObject:circle];
-            NSStackView *both = [NSStackView stackViewWithViews:@[circle, leading]];
-            both.spacing = 0;
-            [both setHuggingPriority:NSLayoutPriorityRequired - 1 forOrientation:NSLayoutConstraintOrientationHorizontal]; // the title takes the spare width
-            leading = both;
-            trailing = ucu_text(a.allow ? NSLocalizedString(@"Always Allow", nil) : NSLocalizedString(@"Always Deny", nil), 13, NSFontWeightRegular, NSColor.secondaryLabelColor);
-        } else {
-            NSPopUpButton *choice = [NSPopUpButton new];
-            [choice addItemsWithTitles:@[NSLocalizedString(@"Always Allow", nil), NSLocalizedString(@"Always Deny", nil)]];
-            [choice selectItemAtIndex:a.allow ? 0 : 1];
-            choice.identifier = a.key;
-            choice.target = self;
-            choice.action = @selector(decide:);
-            trailing = choice;
-        }
-        [self.swapped addObject:trailing];
-        UCURow *row = ucu_row(leading, a.label, nil, trailing);
-        row.key = a.key;
-        row.selected = !self.managing && [row.key isEqual:self.selected];
-        selectedExists |= row.selected;
-        row.onSelect = ^(UCURow *r) { [weakSelf select:r]; };
-        [rows addObject:row];
-        [self.approvalRows addObject:row];
-    }
-    if (!selectedExists) self.selected = nil;
-    if (rows.count == 0)
-        [rows addObject:ucu_row(nil, NSLocalizedString(@"No apps are always allowed or denied yet", nil), NSLocalizedString(@"Agents ask you the first time they use an app", nil), nil)];
-
-    NSStackView *bar;
-    if (self.managing) {
-        // Select all, and delete what is checked.
-        self.checkAllButton = [UCUButton buttonWithTitle:@"" target:self action:@selector(checkAll:)];
-        UCUButton *del = [UCUButton buttonWithTitle:@"" target:self action:@selector(deleteChecked:)];
-        del.hasDestructiveAction = YES;
-        self.deleteButton = del;
-        bar = [NSStackView stackViewWithViews:@[self.checkAllButton]];
-        [bar addView:del inGravity:NSStackViewGravityTrailing];
-        bar.edgeInsets = NSEdgeInsetsMake(6, 6, 8, 8);
-        [self updateManageBar];
-    } else {
-        // The list's own +/− bar, as System Settings has under its lists.
-        UCUButton *add = [UCUButton buttonWithTitle:@"" target:self action:@selector(denyApp:)];
-        add.image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:NSLocalizedString(@"Deny an App", nil)];
-        UCUButton *remove = [UCUButton buttonWithTitle:@"" target:self action:@selector(removeSelected:)];
-        remove.image = [NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:NSLocalizedString(@"Remove", nil)];
-        for (UCUButton *b in @[add, remove]) {
-            b.bordered = NO;
-            b.imagePosition = NSImageOnly;
-            b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
-            b.contentTintColor = NSColor.secondaryLabelColor;
-            [b.widthAnchor constraintEqualToConstant:24].active = YES;
-            [b.heightAnchor constraintEqualToConstant:22].active = YES; // the same box for both, or the thin minus shrinks to its own height
-        }
-        remove.enabled = self.selected != nil;
-        self.removeButton = remove;
-        bar = [NSStackView stackViewWithViews:@[add, remove]];
-        bar.spacing = 4;
-        bar.edgeInsets = NSEdgeInsetsMake(4, 2, 6, 0);
-    }
-    NSStackView *barRow = [NSStackView stackViewWithViews:@[bar]];
-    [rows addObject:barRow];
-    if (self.managing) [bar.widthAnchor constraintEqualToAnchor:barRow.widthAnchor].active = YES;
-    UCUButton *manage = nil;
-    if (approvals.count) {
-        manage = [UCUButton buttonWithTitle:self.managing ? NSLocalizedString(@"Done", nil) : NSLocalizedString(@"Manage", nil)
-                                     target:self action:@selector(toggleManage:)];
-        manage.controlSize = NSControlSizeSmall;
-        if (self.managing) manage.keyEquivalent = @"\r"; // Return finishes
-    }
-    return [self section:NSLocalizedString(@"Apps and Websites", nil) accessory:manage rows:rows
-                    note:NSLocalizedString(@"Applies to every agent. Click + to choose an app agents may not see or use.", nil)];
-}
-
-- (void)updateManageBar {
-    NSUInteger n = self.checked.count;
-    self.deleteButton.title = n ? [NSString stringWithFormat:NSLocalizedString(@"Delete (%lu)", nil), (unsigned long)n] : NSLocalizedString(@"Delete", nil);
-    self.deleteButton.enabled = n > 0;
-    BOOL all = n > 0 && n == self.approvalRows.count;
-    self.checkAllButton.title = all ? NSLocalizedString(@"Deselect All", nil) : NSLocalizedString(@"Select All", nil);
-}
-
-// Into and out of the mode: what goes away fades, the circles slide in from the left or
-// back out, and what comes fades in.
-- (void)toggleManage:(id)sender {
-    BOOL on = !self.managing;
-    NSArray *leaving = self.swapped;
-    NSArray *widths = self.circleWidths;
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
-        ctx.duration = on ? 0.1 : 0.2;
-        ctx.allowsImplicitAnimation = YES;
-        for (NSView *v in leaving) v.animator.alphaValue = 0;
-        for (NSLayoutConstraint *c in widths) c.animator.constant = 0;
-    } completionHandler:^{
-        self.managing = on;
-        [self.checked removeAllObjects];
-        self.selected = nil;
-        [self rebuild];
-        for (NSView *v in self.swapped) v.alphaValue = 0;
-        for (NSLayoutConstraint *c in self.circleWidths) c.constant = 0;
-        [self.window layoutIfNeeded];
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
-            ctx.duration = on ? 0.22 : 0.15;
-            ctx.allowsImplicitAnimation = YES;
-            for (NSView *v in self.swapped) v.animator.alphaValue = 1;
-            for (NSLayoutConstraint *c in self.circleWidths) c.animator.constant = kCircle;
-        }];
-    }];
-}
-
-- (void)checkAll:(id)sender {
-    BOOL all = self.checked.count == self.approvalRows.count;
-    [self.checked removeAllObjects];
-    if (!all) for (UCURow *r in self.approvalRows) [self.checked addObject:r.key];
-    for (UCURow *r in self.approvalRows) [self showChecked:r];
-    [self updateManageBar];
-}
-
-- (void)showChecked:(UCURow *)row {
-    BOOL on = [self.checked containsObject:row.key];
-    NSImageView *circle = (NSImageView *)((NSStackView *)row.arrangedSubviews.firstObject).arrangedSubviews.firstObject;
-    circle.image = [self circle:on];
-    circle.contentTintColor = on ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor;
-}
-
-// Withdraws every checked decision at once, as "−" does for one: agents ask again.
-- (void)deleteChecked:(id)sender {
-    if (self.checked.count == 0) return;
-    ucu_status_send(UCUActionRevoke, [self.checked.allObjects componentsJoinedByString:@"\n"]);
-    [self.checked removeAllObjects];
-    [self updateManageBar];
-}
-
 // Password dialogs filled without asking, once there are any.
 - (NSView *)rulesSection {
     NSMutableArray *rows = [NSMutableArray array];
@@ -491,20 +303,6 @@ static const CGFloat kCircle = 28; // the check circle's column, its gap to the 
     }
     for (NSView *v in views) [self.content addArrangedSubview:v];
     [self.content setCustomSpacing:26 afterView:views[0]];
-}
-
-- (void)select:(UCURow *)row {
-    if (self.managing) {
-        if ([self.checked containsObject:row.key]) [self.checked removeObject:row.key];
-        else [self.checked addObject:row.key];
-        [self showChecked:row];
-        [self updateManageBar];
-        return;
-    }
-    self.selected = row.selected ? nil : row.key;
-    for (NSView *v in row.superview.subviews)
-        if ([v isKindOfClass:UCURow.class]) ((UCURow *)v).selected = [((UCURow *)v).key isEqual:self.selected];
-    self.removeButton.enabled = self.selected != nil;
 }
 
 // Redraws when what the window shows changed: the state as drawn, with an activity's age
@@ -587,24 +385,7 @@ static const CGFloat kCircle = 28; // the check circle's column, its gap to the 
 - (void)togglePause:(id)sender { ucu_status_send(ucu_status_state().paused ? UCUActionResume : UCUActionPause, @""); }
 - (void)pickShortcut:(NSPopUpButton *)sender { ucu_status_send(UCUActionShortcut, sender.selectedItem.representedObject); }
 - (void)toggleConfirm:(NSSwitch *)sender { ucu_status_send(UCUActionConfirm, sender.state == NSControlStateValueOn ? @"on" : @"off"); }
-- (void)removeSelected:(id)sender {
-    if (self.selected) ucu_status_send(UCUActionRevoke, self.selected);
-    self.selected = nil;
-}
 - (void)removeRule:(NSButton *)sender { ucu_status_send(UCUActionRuleRemove, sender.identifier); }
-- (void)decide:(NSPopUpButton *)sender { ucu_status_send(sender.indexOfSelectedItem == 0 ? UCUActionAllow : UCUActionDeny, sender.identifier); }
-- (void)denyApp:(id)sender {
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
-    panel.allowedContentTypes = @[UTTypeApplicationBundle];
-    panel.treatsFilePackagesAsDirectories = NO;
-    panel.prompt = NSLocalizedString(@"Deny", nil);
-    panel.message = NSLocalizedString(@"Choose an app no agent may see or use.", nil);
-    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
-        NSString *bundle = r == NSModalResponseOK ? [NSBundle bundleWithURL:panel.URL].bundleIdentifier : nil;
-        if (bundle.length) ucu_status_send(UCUActionDeny, bundle);
-    }];
-}
 - (void)connect:(NSButton *)sender { ucu_status_send(UCUActionConnect, sender.identifier); }
 - (void)updateNow:(NSButton *)sender { ucu_status_send(UCUActionUpdateNow, @""); }
 // The action log, following along, in Terminal.

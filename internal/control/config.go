@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"ucu/internal/fileutil"
@@ -24,8 +25,9 @@ type Config struct {
 	ConfirmRisky  *bool  `json:"confirm_risky,omitempty"` // default true
 	// Apps (bundle ids), sites ("site:<origin>") and "desktop", decided for every agent:
 	// keeping agents apart is no protection, since one can ask another to do it.
+	// A site's decision can cover its whole domain (sites.go).
 	Allow []string `json:"allow,omitempty"` // "*" allows everything: every app, the entire screen and every site
-	Deny  []string `json:"deny,omitempty"`  // wins over "*"
+	Deny  []string `json:"deny,omitempty"`  // wins over every allowance
 }
 
 // shortcuts are the pause shortcut choices shown in the menu bar.
@@ -135,10 +137,14 @@ func (c Config) save() error {
 func (c Config) confirmRisky() bool { return c.ConfirmRisky == nil || *c.ConfirmRisky }
 
 func (c Config) allowed(id string) bool {
-	return !slices.Contains(c.Deny, id) && (slices.Contains(c.Allow, id) || slices.Contains(c.Allow, "*"))
+	if c.denied(id) {
+		return false
+	}
+	return covers(c.Allow, id) || slices.Contains(c.Allow, "*") ||
+		strings.HasPrefix(id, SitePrefix) && slices.Contains(c.Allow, AllSites)
 }
 
-func (c Config) denied(id string) bool { return slices.Contains(c.Deny, id) }
+func (c Config) denied(id string) bool { return covers(c.Deny, id) }
 
 // decide sets what every agent may do with id from now on.
 func (c *Config) decide(id string, allow bool) {

@@ -37,7 +37,6 @@
 "Every step agents take, live in Terminal" = "智能体做过的每一步，在终端里实时显示";
 "Show…" = "查看…";
 
-"Apps and Websites" = "应用和网站";
 "Always Allow" = "始终允许";
 "Always Deny" = "始终拒绝";
 "No apps are always allowed or denied yet" = "还没有始终允许或拒绝的应用";
@@ -49,6 +48,16 @@
 "Deselect All" = "全不选";
 "Delete" = "删除";
 "Delete (%lu)" = "删除（%lu）";
+"Apps" = "应用";
+"Websites" = "网站";
+"Allow All Websites" = "允许所有网站";
+"Allow All Websites?" = "允许所有网站？";
+"Agents can read and operate any website without asking, including accounts you are signed in to. Websites you denied stay denied." = "智能体不再询问，就能读取和操作任何网站，包括你已登录的账户。已拒绝的网站仍然拒绝。";
+"All of %@" = "整个 %@";
+"Including subdomains" = "包括所有子域名";
+"No websites are always allowed or denied yet" = "还没有始终允许或拒绝的网站";
+"Agents ask you the first time they open a website" = "智能体第一次打开一个网站时会询问你";
+"Applies to every agent." = "对所有智能体生效。";
 "Applies to every agent. Click + to choose an app agents may not see or use." = "对所有智能体生效。点 + 选择一个应用，禁止智能体查看或操作它。";
 "Deny" = "禁止";
 "Choose an app no agent may see or use." = "选择一个应用，所有智能体都不能查看或操作它。";

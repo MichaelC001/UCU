@@ -2,6 +2,7 @@ package control
 
 import (
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -58,5 +59,72 @@ func TestRevokeSeveral(t *testing.T) {
 	c.reload()
 	if c.cfg.allowed("com.example.allowed") || c.cfg.denied("site:https://denied.example.com") || !c.cfg.allowed("com.example.kept") {
 		t.Errorf("after deleting two: %+v", c.cfg)
+	}
+}
+
+// A whole domain is the one an owner registered: it never reaches across a public suffix
+// (github.io, co.uk) to other owners' sites, nor to a look-alike name; a denial wins over a
+// whole domain and over every site allowed; and turning every site off again leaves the
+// sites allowed one by one.
+func TestSiteDomains(t *testing.T) {
+	t.Setenv("UCU_HOME", t.TempDir())
+	c := &Controller{}
+	c.reload()
+	next := c.cfg.clone()
+	next.decide("site:https://docs.example.com", true)
+	next.decide("site:https://api.example.com", true)
+	next.decide("site:https://admin.example.com", false)
+	next.decide("site:https://alice.github.io", true)
+	next.decide("site:https://shop.example.co.uk", true)
+	next.decide("site:https://kept.example.org", true)
+	next.decide("site:https://blocked.example.net", false)
+	if err := c.saveConfig(next); err != nil {
+		t.Fatal(err)
+	}
+	c.statusAction("whole_domain", "site:https://docs.example.com")
+	c.statusAction("whole_domain", "site:https://alice.github.io")
+	c.statusAction("whole_domain", "site:https://shop.example.co.uk")
+	c.reload()
+	for id, want := range map[string]bool{
+		"site:https://example.com":           true,
+		"site:http://new.example.com:8080":   true,
+		"site:https://admin.example.com":     false, // denied before, under the allowed domain
+		"site:https://evil-example.com":      false,
+		"site:https://example.com.evil.test": false,
+		"site:https://bob.github.io":         false,
+		"site:https://x.alice.github.io":     true,
+		"site:https://other.co.uk":           false,
+		"site:https://www.example.co.uk":     true,
+	} {
+		if c.cfg.allowed(id) != want {
+			t.Errorf("%s allowed: %v, want %v; %+v", id, !want, want, c.cfg)
+		}
+	}
+	if slices.Contains(c.cfg.Allow, "site:https://api.example.com") {
+		t.Errorf("the domain left a site it covers in the list: %v", c.cfg.Allow)
+	}
+
+	c.statusAction("all_sites", "on")
+	c.reload()
+	if !c.cfg.allowed("site:https://anything.test") || c.cfg.allowed("site:https://blocked.example.net") || c.cfg.allowed("com.example.app") {
+		t.Errorf("with every site allowed: %+v", c.cfg)
+	}
+	c.statusAction("all_sites", "off")
+	c.reload()
+	if c.cfg.allowed("site:https://anything.test") || !c.cfg.allowed("site:https://kept.example.org") {
+		t.Errorf("after turning every site off: %+v", c.cfg)
+	}
+
+	c.statusAction("whole_domain", "site:*.example.com")
+	c.reload()
+	if !c.cfg.allowed("site:https://example.com") || c.cfg.allowed("site:https://docs.example.com") {
+		t.Errorf("the whole domain back to its own site: %+v", c.cfg)
+	}
+
+	// Written by hand, a whole public suffix covers nothing.
+	hand := c.cfg.clone()
+	hand.decide("site:*.github.io", true)
+	if hand.allowed("site:https://carol.github.io") {
+		t.Error("an entry for all of github.io allowed someone's site")
 	}
 }
