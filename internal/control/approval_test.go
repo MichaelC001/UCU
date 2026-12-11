@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -186,5 +187,23 @@ func TestRuleAnswersWaitingApprovals(t *testing.T) {
 	if !slices.Equal(allow, []string{"com.example.notes", AllSites, SitePrefix + "*.example.com"}) ||
 		!slices.Equal(deny, []string{SitePrefix + "https://blocked.example.org"}) {
 		t.Fatalf("the rules changed by being applied: allow %v deny %v", allow, deny)
+	}
+}
+
+// A rule written into the settings file by hand answers a waiting banner as well, with no
+// other call needed to read the file (as list_apps does not).
+func TestHandEditAnswersWaitingApproval(t *testing.T) {
+	b := fakeBanners(t)
+	c := New()
+	call := approving(context.Background(), c, "s", SitePrefix+"https://docs.example.com")
+	banner := b.next(t)
+	if err := os.WriteFile(configPath(), []byte(`{"allow":["site:*.example.com"]}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := returned(t, call, "whole domain allowed by hand"); err != nil {
+		t.Fatalf("whole domain allowed by hand: got %v", err)
+	}
+	if !b.isHidden(banner) {
+		t.Fatal("the banner stays")
 	}
 }

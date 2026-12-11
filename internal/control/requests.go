@@ -311,6 +311,7 @@ func (c *Controller) await(ctx context.Context, r *pending, rejoined bool, what 
 		case <-time.After(time.Second):
 		}
 		c.mu.Lock()
+		c.reload() // a rule written into the file by hand may answer it (settle)
 		leave := !r.ended && time.Since(start) >= wait && c.covered(r.env)
 		if leave {
 			r.waiters--
