@@ -24,7 +24,7 @@ UCU 不依赖接入方：没有接入方时，UCU 的卡片照常显示在 Mac �
 {"type":"snapshot","requests":[Request]}
 {"type":"request.opened","request":Request}
 {"type":"request.updated","request":Request}
-{"type":"request.closed","id":"…","reason":"answered|answered_on_mac|dismissed|expired","action":"<按下的按钮>","callWaiting":true}
+{"type":"request.closed","id":"…","reason":"answered|answered_on_mac|dismissed|expired|withdrawn","action":"<按下的按钮>","callWaiting":true}
 {"type":"request.auto","title":"…","origin":Origin,"rule":"<程序名>","at":"…"}
 {"type":"reply","id":<命令的 id>,"ok":true}
 {"type":"reply","id":<命令的 id>,"error":"expired|invalid|busy|dialog_gone|no_screenshot|unavailable"}
@@ -47,6 +47,8 @@ Request = {
 - **接入方负责的请求：** `origin.env` 里有它 `--env` 列出的变量（没有列任何变量就是全部）。没有回答前，这种请求的调用最多等 45 秒，然后得到“等用户回答”的结果，请求继续保留，最长 24 小时。用户回答后智能体再调用一次就通过。
 - 其余的请求也会发出来，但照旧在 Mac 上等：调用一直等到有人回答，2 分钟没人回答就结束。这样不归接入方管的智能体不会被告知“等用户回答”却没人能答。
 - `request.closed` 的 `callWaiting` 为 `false` 时，已经没有调用在等，智能体可能结束了这一轮，要不要叫醒它由接入方决定；为 `true` 时调用自己会继续。
+- 等这个请求的调用都放弃了（智能体的命令超时被结束、智能体取消了这次调用、它和 UCU 的连接断了），请求以 `withdrawn` 关闭，Mac 上的横幅一起收起。原来的操作不会再执行，之后的回答得到 `expired`。45 秒后先返回“等用户回答”的调用不算放弃，请求照旧保留。
+- 用户在 UCU 窗口里改了规则（允许所有网站、整个主域名、始终允许或拒绝某个应用或网站），新规则能定下的授权请求立刻关闭：`reason` 是 `answered_on_mac`，`action` 是 `allow_always` 或 `deny_always`，等着的调用按规则继续或被拒绝。手动改设置文件时，下一次有调用读设置时生效。
 - `actions` 只包含能从外面按的按钮。`ask_user` 只有“取消”，“完成”要在 Mac 上按。
 - 危险操作的 2 秒倒计时不发出来。用户 2 分钟没有操作、并且请求归接入方负责时，它变成必须确认的 `dangerous_action`。
 

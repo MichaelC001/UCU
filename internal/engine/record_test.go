@@ -11,7 +11,7 @@ import (
 // What goes into a password field, typed or set, never reaches the recording, while other
 // steps keep their text; a step that finishes after the stop is not saved.
 func TestRecordingKeepsNoPassword(t *testing.T) {
-	e := &Engine{}
+	e := &Engine{core: &core{}}
 	dir, err := e.StartRecording(t.TempDir(), "test")
 	if err != nil {
 		t.Fatal(err)

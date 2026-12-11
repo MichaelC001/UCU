@@ -101,6 +101,7 @@ func (c *Controller) reload() {
 		return
 	}
 	c.cfg, c.cfgErr = cfg, nil
+	c.settle()
 }
 
 // saveConfig makes next the settings, in the file first. c.mu is held.
@@ -112,6 +113,7 @@ func (c *Controller) saveConfig(next Config) error {
 		return err
 	}
 	c.cfg, c.cfgStamp = next, configStamp()
+	c.settle()
 	return nil
 }
 

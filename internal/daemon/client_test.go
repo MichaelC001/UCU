@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -69,14 +70,14 @@ func TestCallsRunSideBySide(t *testing.T) {
 	defer c.Close()
 	slow := make(chan string, 1)
 	go func() {
-		r, err := c.Call("s", "test", "wait_for", nil)
+		r, err := c.Call(context.Background(), "s", "test", "wait_for", nil)
 		if err != nil {
 			t.Error(err)
 		}
 		slow <- r.Text
 	}()
 	time.Sleep(50 * time.Millisecond) // the slow call goes first
-	r, err := c.Call("s", "test", "click", nil)
+	r, err := c.Call(context.Background(), "s", "test", "click", nil)
 	if err != nil || r.Text != "click" {
 		t.Fatalf("the quick call got %q, %v", r.Text, err)
 	}
@@ -98,7 +99,7 @@ func TestCallsFailWhenTheConnectionEnds(t *testing.T) {
 	var c Client
 	failed := make(chan error, 1)
 	go func() {
-		_, err := c.Call("s", "test", "ask_user", nil)
+		_, err := c.Call(context.Background(), "s", "test", "ask_user", nil)
 		failed <- err
 	}()
 	conns.Wait()
@@ -111,7 +112,7 @@ func TestCallsFailWhenTheConnectionEnds(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the call still waits after the connection closed")
 	}
-	if _, err := c.Call("s", "test", "click", nil); err == nil {
+	if _, err := c.Call(context.Background(), "s", "test", "click", nil); err == nil {
 		t.Fatal("a closed client sent a call")
 	}
 }
@@ -119,7 +120,7 @@ func TestCallsFailWhenTheConnectionEnds(t *testing.T) {
 // A fault inside a tool fails that call; the daemon and its other sessions carry on.
 func TestCallSurvivesAFault(t *testing.T) {
 	var broken *engine.Engine // any call on it faults
-	r := runTool(broken, Request{Session: "s", Tool: "list_apps"})
+	r := runTool(context.Background(), broken, Request{Session: "s", Tool: "list_apps"})
 	if !r.IsError {
 		t.Fatalf("got %+v", r)
 	}

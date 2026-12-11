@@ -14,7 +14,7 @@ import (
 // A new tab shows nothing and needs no approval: navigating it expects no site, and the
 // page is then read on the site it went to.
 func TestWebNavigateFromANewTab(t *testing.T) {
-	e := &Engine{Browser: browser.NewHub()}
+	e := &Engine{core: &core{Browser: browser.NewHub()}}
 	toExtension, commands := io.Pipe()
 	replies, fromExtension := io.Pipe()
 	defer fromExtension.Close()

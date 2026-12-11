@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -27,6 +28,13 @@ type connection struct {
 	enc     *json.Encoder
 	agent   bool            // it has called a tool
 	held    map[string]bool // sessions that end with it
+
+	// gone ends ctx when the client goes: the calls it leaves running stop waiting for the
+	// user. A call it cancels stops the same way.
+	ctx   context.Context
+	gone  context.CancelFunc
+	mu    sync.Mutex                    // guards calls
+	calls map[uint64]context.CancelFunc // the calls running, by request number
 }
 
 // serve reads a connection's requests as they come. Tool calls run side by side (a call
@@ -40,7 +48,9 @@ func (d *daemon) serve(conn net.Conn) {
 		}
 	}()
 	defer conn.Close()
-	c := &connection{d: d, conn: conn, dec: json.NewDecoder(conn), enc: json.NewEncoder(conn), held: map[string]bool{}}
+	c := &connection{d: d, conn: conn, dec: json.NewDecoder(conn), enc: json.NewEncoder(conn), held: map[string]bool{},
+		calls: map[uint64]context.CancelFunc{}}
+	c.ctx, c.gone = context.WithCancel(context.Background())
 	defer c.end()
 	for {
 		var req Request
@@ -51,6 +61,12 @@ func (d *daemon) serve(conn net.Conn) {
 		switch req.Op {
 		case "":
 			c.call(req)
+		case "cancel": // the agent stopped waiting for call Seq; nothing answers this
+			c.mu.Lock()
+			if stop := c.calls[req.Seq]; stop != nil {
+				stop()
+			}
+			c.mu.Unlock()
 		case "requests.subscribe":
 			c.subscribe(req)
 			return
@@ -86,8 +102,16 @@ func (c *connection) call(req Request) {
 	}
 	c.d.ctl.NoteCaller(req.Session, peerPID(c.conn))
 	c.d.calls.Add(1)
+	ctx, stop := context.WithCancel(c.ctx)
+	c.mu.Lock()
+	c.calls[req.Seq] = stop
+	c.mu.Unlock()
 	go func() {
-		r := runTool(c.d.eng, req)
+		r := runTool(ctx, c.d.eng, req)
+		c.mu.Lock()
+		delete(c.calls, req.Seq)
+		c.mu.Unlock()
+		stop()
 		c.d.calls.Add(-1)
 		c.d.lastCall.Store(time.Now().UnixNano())
 		c.d.touch()
@@ -97,6 +121,7 @@ func (c *connection) call(req Request) {
 
 // end: the client has gone. The sessions it carried end with it.
 func (c *connection) end() {
+	c.gone()
 	if c.agent {
 		c.d.agents.Add(-1)
 		c.d.touch() // idle from when the last agent left
@@ -189,14 +214,14 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 }
 
 // runTool runs a tool; a fault in it fails that call instead of the daemon.
-func runTool(eng *engine.Engine, req Request) (r engine.Result) {
+func runTool(ctx context.Context, eng *engine.Engine, req Request) (r engine.Result) {
 	defer func() {
 		if p := recover(); p != nil {
 			log.Printf("%s: %v\n%s", req.Tool, p, debug.Stack())
 			r = engine.Result{Text: fmt.Sprintf("UCU failed inside %s (%v); the call may have partly run, so check the app's state before retrying.", req.Tool, p), IsError: true}
 		}
 	}()
-	return eng.Call(req.Session, req.Client, req.Tool, req.Args)
+	return eng.For(ctx).Call(req.Session, req.Client, req.Tool, req.Args)
 }
 
 // peerPID is the process at the other end of a unix socket.

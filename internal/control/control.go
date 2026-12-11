@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -158,7 +159,7 @@ func (c *Controller) SetPaused(p bool) {
 
 // Approve asks the user before an agent first sees or operates an app, a site or the
 // whole screen. "Always" answers hold for every agent; the others for this session.
-func (c *Controller) Approve(session, client string, s Subject) error {
+func (c *Controller) Approve(ctx context.Context, session, client string, s Subject) error {
 	key := session + "|" + s.ID
 	rejoined := false
 	for {
@@ -179,7 +180,7 @@ func (c *Controller) Approve(session, client string, s Subject) error {
 		var r *pending
 		r, rejoined = c.ask(s.ID, func() *pending { return c.openApproval(session, client, s, key) })
 		c.mu.Unlock()
-		if err := c.await(r, rejoined, "access to "+s.Name); err != nil {
+		if err := c.await(ctx, r, rejoined, "access to "+s.Name); err != nil {
 			return err
 		}
 		if r.choice < 0 {
@@ -225,13 +226,14 @@ func (c *Controller) openApproval(session, client string, s Subject, key string)
 		message = l10n.T("If you allow it, it can read this site’s tabs through the browser extension and click and type in them.")
 	}
 	return c.open(prompt{
-		kind: "app_access", session: session, icon: s.Icon, badge: "ucu", def: 2, timeout: 2 * time.Minute, outlives: true,
+		kind: "app_access", session: session, subject: s.ID, icon: s.Icon, badge: "ucu", def: 2, timeout: 2 * time.Minute, outlives: true,
 		title: title, message: message,
 		buttons: []button{{id: "deny_always", label: l10n.T("Always Deny"), style: "destructive", extra: true}, {id: "deny", label: l10n.T("Don’t Allow")},
 			{id: "allow_session", label: l10n.T("Allow for This Session"), style: "primary"}, {id: "allow_always", label: l10n.T("Always Allow"), extra: true}},
 		apply: func(choice int) {
-			if choice == 0 || choice == 3 {
-				c.reload()
+			c.reload()
+			ruled := choice == 0 && c.cfg.denied(s.ID) || choice == 3 && c.cfg.allowed(s.ID) // a rule the user made answered it (settle)
+			if (choice == 0 || choice == 3) && !ruled {
 				next := c.cfg.clone()
 				next.decide(s.ID, choice == 3)
 				if err := c.saveConfig(next); err != nil { // then it holds for this session
@@ -248,6 +250,29 @@ func (c *Controller) openApproval(session, client string, s Subject, key string)
 			}
 		},
 	})
+}
+
+// settle answers the approvals still waiting that the settings now decide, as when the
+// user allows every website or a whole domain, or allows or denies an app, while its
+// banner is open: the banner closes and the calls go on or are refused. c.mu is held.
+func (c *Controller) settle() {
+	for _, r := range c.waiting {
+		var answer string
+		switch {
+		case r.subject == "":
+			continue
+		case c.cfg.denied(r.subject):
+			answer = "deny_always"
+		case c.cfg.allowed(r.subject):
+			answer = "allow_always"
+		default:
+			continue
+		}
+		i := slices.IndexFunc(r.buttons, func(b button) bool { return b.id == answer })
+		if c.end(r, i, "answered_on_mac") {
+			hidePrompt(r.token)
+		}
+	}
 }
 
 // EndSession forgets what the user decided for a session whose connection ended: what it
@@ -289,12 +314,12 @@ func errChanged(what string) error {
 
 // waitAside waits for the answer to r with the app set aside, and reports whether the
 // app stayed as it was.
-func (c *Controller) waitAside(r *pending, rejoined bool, what string, aside Aside) (unchanged bool, err error) {
+func (c *Controller) waitAside(ctx context.Context, r *pending, rejoined bool, what string, aside Aside) (unchanged bool, err error) {
 	if aside == nil {
-		return true, c.await(r, rejoined, what)
+		return true, c.await(ctx, r, rejoined, what)
 	}
 	back := aside()
-	err = c.await(r, rejoined, what)
+	err = c.await(ctx, r, rejoined, what)
 	return back(), err
 }
 
@@ -304,7 +329,7 @@ func (c *Controller) waitAside(r *pending, rejoined bool, what string, aside Asi
 // and a subscriber may reach them it waits for an answer. A go-ahead lets the same action
 // of the same session in the same app through once, also when it came after the call
 // returned.
-func (c *Controller) ConfirmRisky(session, client, title, what, appPath string, aside Aside) error {
+func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, what, appPath string, aside Aside) error {
 	key := "risky|" + session + "|" + appPath + "|" + what
 	c.mu.Lock()
 	c.reload()
@@ -346,7 +371,7 @@ func (c *Controller) ConfirmRisky(session, client, title, what, appPath string, 
 	c.mu.Unlock()
 	cancelled := fmt.Errorf("the user cancelled: %s. Do not retry it; ask them in the conversation what to do instead", what)
 	if away {
-		unchanged, err := c.waitAside(r, rejoined, what, aside)
+		unchanged, err := c.waitAside(ctx, r, rejoined, what, aside)
 		if err != nil {
 			return err
 		}
@@ -364,8 +389,11 @@ func (c *Controller) ConfirmRisky(session, client, title, what, appPath string, 
 			}
 			return nil
 		}
-	} else if macos.Prompt(promptSpec(title, l10n.F("%s started this. It goes ahead unless you cancel.", Display(client)),
+	} else if showPrompt(promptSpec(title, l10n.F("%s started this. It goes ahead unless you cancel.", Display(client)),
 		"exclamationmark.triangle.fill", appPath, "yellow", []button{{label: l10n.T("Cancel")}, {label: l10n.T("Go Ahead Now")}}, 1, 2), 30) == 1 {
+		if ctx.Err() != nil {
+			return errGone(what)
+		}
 		return nil
 	}
 	if c.Paused() {
@@ -376,7 +404,7 @@ func (c *Controller) ConfirmRisky(session, client, title, what, appPath string, 
 
 // ConfirmPayment asks before acting on a checkout or payment page. It does not go ahead
 // by itself; an allowed page stays allowed for this session for 10 minutes.
-func (c *Controller) ConfirmPayment(session, client, page, appPath string, aside Aside) error {
+func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, appPath string, aside Aside) error {
 	key := client + "|" + session + "|" + page
 	c.mu.Lock()
 	c.reload()
@@ -400,7 +428,7 @@ func (c *Controller) ConfirmPayment(session, client, page, appPath string, aside
 	})
 	c.mu.Unlock()
 	what := "acting on the payment page " + page
-	unchanged, err := c.waitAside(r, rejoined, what, aside)
+	unchanged, err := c.waitAside(ctx, r, rejoined, what, aside)
 	if err != nil {
 		return err
 	}
@@ -418,7 +446,7 @@ func (c *Controller) ConfirmPayment(session, client, page, appPath string, aside
 
 // HandOff shows the agent's request to the user and waits until they press Done (true)
 // or Cancel (false), for up to 10 minutes. Done is for the Mac: the step happens there.
-func (c *Controller) HandOff(session, client, app, appPath, message string) (bool, error) {
+func (c *Controller) HandOff(ctx context.Context, session, client, app, appPath, message string) (bool, error) {
 	title, icon := l10n.F("%s needs you to take over", Display(client)), "hand.raised"
 	if app != "" {
 		title = l10n.F("%[1]s needs you in %[2]s", Display(client), app)
@@ -434,7 +462,12 @@ func (c *Controller) HandOff(session, client, app, appPath, message string) (boo
 		buttons:    []button{{id: "cancel", label: l10n.T("Cancel")}, {id: "done", label: l10n.T("Done"), style: "primary", local: true}},
 	})
 	c.mu.Unlock()
-	<-r.done
+	select {
+	case <-r.done:
+	case <-ctx.Done():
+		c.leave(r)
+		return false, errGone("the hand-off")
+	}
 	switch r.choice {
 	case 1:
 		return true, nil

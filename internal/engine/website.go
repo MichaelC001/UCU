@@ -37,7 +37,7 @@ func (e *Engine) approveSite(session, raw string) (string, error) {
 		return "", errNoSite
 	}
 	if e.ctl != nil {
-		if err := e.ctl.Approve(session, e.clientOf(session), s.subject()); err != nil {
+		if err := e.ctl.Approve(e.ctx, session, e.clientOf(session), s.subject()); err != nil {
 			return "", err
 		}
 		e.ctl.Working(session, e.clientOf(session), s.subject(), "browser_")

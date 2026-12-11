@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -19,6 +20,12 @@ const (
 	connectedTimeout = 24 * time.Hour // how long a request stays open while a program that can answer is connected
 	rejoinWait       = 5 * time.Second
 	awayAfter        = 2 * time.Minute // no input for this long: the user is not at the Mac
+)
+
+// The Mac's banners; tests show none.
+var (
+	showPrompt = macos.Prompt
+	hidePrompt = macos.DismissPrompt
 )
 
 // callWait: a call returns before the agent's own limit on a tool call (Codex: one minute).
@@ -139,11 +146,13 @@ type pending struct {
 	alone    time.Time   // when it ends if no subscriber can answer it; zero when it ends with its prompt
 	sys      *sysRequest // set when it is a dialog of the system's, not a prompt of ours
 	answered string      // the button pressed from outside, for a dialog of the system's
+	subject  string      // the app or site an approval is about: a rule the user makes may answer it
 }
 
 // prompt is a question for the user, on the Mac and to subscribers.
 type prompt struct {
 	kind, title, message, icon, session string
+	subject                             string  // an approval's app or site
 	badge, tint                         string  // the Mac's banner: the icon's corner, and a color for a warning
 	remoteBody                          string  // what subscribers read when it differs from the Mac's message
 	origin                              *Origin // who asked, when already known
@@ -190,7 +199,7 @@ func (c *Controller) open(p prompt) *pending {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	id := randomText(12)
-	r := &pending{buttons: p.buttons, token: id, apply: p.apply, waiters: 1, done: make(chan struct{}), choice: -1}
+	r := &pending{buttons: p.buttons, token: id, apply: p.apply, waiters: 1, done: make(chan struct{}), choice: -1, subject: p.subject}
 	body := p.remoteBody
 	if body == "" {
 		body = p.message
@@ -214,7 +223,7 @@ func (c *Controller) open(p prompt) *pending {
 	go func() {
 		spec := promptSpec(p.title, p.message, p.icon, p.badge, p.tint, p.buttons, p.def, 0)
 		spec.Token = id
-		choice := macos.Prompt(spec, lifetime.Seconds())
+		choice := showPrompt(spec, lifetime.Seconds())
 		reason := "answered_on_mac"
 		if choice < 0 {
 			reason = "dismissed" // paused; when it ran out or was answered from outside, this is ignored or says so
@@ -242,7 +251,7 @@ func (c *Controller) expireUnwatched() {
 		if !r.alone.IsZero() && time.Now().After(r.alone) && !c.covered(r.env) {
 			go func() {
 				if c.finish(r, -1, "expired") {
-					macos.DismissPrompt(r.token)
+					hidePrompt(r.token)
 				}
 			}()
 		}
@@ -253,8 +262,13 @@ func (c *Controller) expireUnwatched() {
 // answer was the one.
 func (c *Controller) finish(r *pending, choice int, reason string) bool {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.end(r, choice, reason)
+}
+
+// end is finish with c.mu held.
+func (c *Controller) end(r *pending, choice int, reason string) bool {
 	if r.ended {
-		c.mu.Unlock()
 		return false
 	}
 	r.ended, r.choice = true, choice
@@ -270,15 +284,15 @@ func (c *Controller) finish(r *pending, choice int, reason string) bool {
 	c.publish(func(*Subscription) Event {
 		return Event{Type: "request.closed", ID: r.req.ID, Reason: reason, Action: action, CallWaiting: &waiting}
 	})
-	c.mu.Unlock()
 	close(r.done)
 	return true
 }
 
 // await waits for the answer to a request this call counted itself in on. While a program
 // looks after it, the call returns first and the request stays open, so the agent's next
-// call finds the answer.
-func (c *Controller) await(r *pending, rejoined bool, what string) error {
+// call finds the answer. ctx ends when the agent stops waiting: the call leaves the
+// request, and nothing it asked for happens, even when the answer came at that moment.
+func (c *Controller) await(ctx context.Context, r *pending, rejoined bool, what string) error {
 	wait := callWait
 	if rejoined {
 		wait = rejoinWait
@@ -287,7 +301,13 @@ func (c *Controller) await(r *pending, rejoined bool, what string) error {
 	for {
 		select {
 		case <-r.done:
+			if ctx.Err() != nil {
+				return errGone(what)
+			}
 			return nil
+		case <-ctx.Done():
+			c.leave(r)
+			return errGone(what)
 		case <-time.After(time.Second):
 		}
 		c.mu.Lock()
@@ -300,6 +320,22 @@ func (c *Controller) await(r *pending, rejoined bool, what string) error {
 			return fmt.Errorf("waiting for the user to answer: %s. Do not keep calling: work on something else or end your turn, and call again after they answer", what)
 		}
 	}
+}
+
+// leave takes a call that stopped waiting off its request. The last one to go takes the
+// request back: its banner closes, and an answer that comes later does nothing.
+func (c *Controller) leave(r *pending) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r.waiters--
+	if r.waiters == 0 && c.end(r, -1, "withdrawn") {
+		hidePrompt(r.token)
+	}
+}
+
+// errGone says a call ended before the user answered, so what it asked for was not done.
+func errGone(what string) error {
+	return fmt.Errorf("the call ended before the user answered on %s, so nothing was done", what)
 }
 
 // Answer is the reply of a subscriber to a request.
@@ -341,7 +377,7 @@ func (c *Controller) Respond(a Answer) error {
 	if !c.finish(r, choice, "answered") {
 		return ErrExpired // answered by someone else first
 	}
-	macos.DismissPrompt(r.token)
+	hidePrompt(r.token)
 	return nil
 }
 

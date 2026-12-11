@@ -30,7 +30,7 @@ func (e *Engine) askUser(session string, a askArgs) Result {
 		name, icon = t.app.Name, t.app.Path
 		e.moveCursor(session, t.win.X+t.win.W/2, t.win.Y+t.win.H/2, t.win.ID)
 	}
-	done, err := e.ctl.HandOff(session, e.clientOf(session), name, icon, a.Message)
+	done, err := e.ctl.HandOff(e.ctx, session, e.clientOf(session), name, icon, a.Message)
 	if err != nil {
 		return errorResult("%v", err)
 	}

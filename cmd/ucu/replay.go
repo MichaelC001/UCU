@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,7 +105,7 @@ func replay(args []string) int {
 			fmt.Printf("%3d %-14s %s\n", s.N, tool, b)
 			continue
 		}
-		r, err := c.Call("replay", "replay", tool, b)
+		r, err := c.Call(context.Background(), "replay", "replay", tool, b)
 		if err != nil {
 			r = engine.Result{Text: err.Error(), IsError: true}
 		}

@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -47,6 +48,14 @@ func Gist(text string, windows bool) string {
 // Engine runs tool calls. Calls on one app take turns, so their events never
 // interleave; calls on different apps run in parallel.
 type Engine struct {
+	*core
+	// ctx is the call's (For): it ends when the agent stops waiting for the call, which
+	// takes back what the call asks the user.
+	ctx context.Context
+}
+
+// core is what every call shares.
+type core struct {
 	cursor  bool
 	seenMu  sync.Mutex
 	seen    map[string]sessionListings // last reported elements per window, by session
@@ -71,12 +80,15 @@ var QuietApps = []string{"com.tencent.xinWeChat"}
 
 // New creates an engine. The agent cursor is on unless UCU_CURSOR=0.
 func New(ctl *control.Controller) *Engine {
-	e := &Engine{cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}
+	e := &Engine{core: &core{cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}, ctx: context.Background()}
 	if ctl != nil {
 		ctl.OnPause(e.menus.closeAll)
 	}
 	return e
 }
+
+// For is the engine for one call, whose agent waits for it until ctx ends.
+func (e *Engine) For(ctx context.Context) *Engine { return &Engine{core: e.core, ctx: ctx} }
 
 // CursorEnabled reports whether the overlay is used.
 func (e *Engine) CursorEnabled() bool { return e.cursor }

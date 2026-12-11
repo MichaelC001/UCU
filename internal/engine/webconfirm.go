@@ -33,12 +33,12 @@ func (e *Engine) webConfirm(session string, at browser.At, address string, eleme
 	client, badge := e.clientOf(session), e.browserPath()
 	if label != "" {
 		title := l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
-		if err := e.ctl.ConfirmRisky(session, client, title, fmt.Sprintf("click %q", label), badge, nil); err != nil {
+		if err := e.ctl.ConfirmRisky(e.ctx, session, client, title, fmt.Sprintf("click %q", label), badge, nil); err != nil {
 			return err
 		}
 	}
 	if page != "" {
-		return e.ctl.ConfirmPayment(session, client, page, badge, nil)
+		return e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, nil)
 	}
 	return nil
 }

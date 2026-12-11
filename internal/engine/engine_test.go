@@ -152,7 +152,7 @@ func TestHideWrappers(t *testing.T) {
 
 // After an action the agent is sent the elements that changed, not the whole window again.
 func TestChangedElementsListing(t *testing.T) {
-	e := &Engine{}
+	e := &Engine{core: &core{}}
 	tg := target{win: macos.Window{ID: 7, Title: "Calc", W: 200, H: 300}, view: NewView(0, 0, 200, 300)}
 	nodes := []macos.Node{
 		{ID: 1, Role: "AXStaticText", Value: "0", X: 10, Y: 10, W: 50, H: 20},

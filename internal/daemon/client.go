@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,47 +44,70 @@ type link struct {
 // handshake bounds the exchanges that a frozen daemon could otherwise hold up forever.
 const handshake = 5 * time.Second
 
-// Call runs a tool in the daemon for a session of a client.
-func (c *Client) Call(session, client, tool string, args json.RawMessage) (engine.Result, error) {
-	resp, err := c.Do(Request{Session: session, Client: client, Tool: tool, Args: args, Holds: c.Holds})
+// Call runs a tool in the daemon for a session of a client. When ctx ends first, the
+// daemon hears that the agent stopped waiting: what the call asks the user is taken back.
+func (c *Client) Call(ctx context.Context, session, client, tool string, args json.RawMessage) (engine.Result, error) {
+	answer, seq, err := c.send(Request{Session: session, Client: client, Tool: tool, Args: args, Holds: c.Holds})
 	if err != nil {
 		return engine.Result{}, err
 	}
-	if resp.Result == nil {
-		return engine.Result{}, errors.New("daemon returned no result")
+	select {
+	case resp, ok := <-answer:
+		if !ok {
+			return engine.Result{}, errStopped
+		}
+		if resp.Result == nil {
+			return engine.Result{}, errors.New("daemon returned no result")
+		}
+		return *resp.Result, nil
+	case <-ctx.Done():
+		c.cancel(seq)
+		return engine.Result{}, ctx.Err()
 	}
-	return *resp.Result, nil
 }
+
+var errStopped = errors.New("the daemon stopped before answering (it was stopped or crashed); the call may or may not have run, so check the app's state before retrying")
 
 // Do sends one request and waits for its response.
 func (c *Client) Do(req Request) (Response, error) {
-	answer, err := c.send(req)
+	answer, _, err := c.send(req)
 	if err != nil {
 		return Response{}, err
 	}
 	resp, ok := <-answer
 	if !ok {
-		return Response{}, errors.New("the daemon stopped before answering (it was stopped or crashed); the call may or may not have run, so check the app's state before retrying")
+		return Response{}, errStopped
 	}
 	return resp, nil
+}
+
+// cancel tells the daemon the agent stopped waiting for call seq. Its response, if one
+// still comes, goes nowhere.
+func (c *Client) cancel(seq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.link != nil {
+		delete(c.link.pending, seq)
+		_ = c.link.enc.Encode(Request{Op: "cancel", Seq: seq})
+	}
 }
 
 // send writes a request and returns where its response will arrive. A connection whose
 // daemon went away (it exits when idle) is replaced once, but only when the request could
 // not be sent: a request the daemon may have started is never sent twice, since that
 // could repeat an action.
-func (c *Client) send(req Request) (chan Response, error) {
+func (c *Client) send(req Request) (chan Response, uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return nil, errors.New("the connection to the daemon is closed")
+		return nil, 0, errors.New("the connection to the daemon is closed")
 	}
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		if c.link == nil {
 			conn, dec, enc, err := connect()
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			c.link = &link{conn: conn, enc: enc, pending: map[uint64]chan Response{}}
 			go c.read(c.link, dec)
@@ -98,9 +122,9 @@ func (c *Client) send(req Request) (chan Response, error) {
 			c.dropLocked()
 			continue
 		}
-		return answer, nil
+		return answer, req.Seq, nil
 	}
-	return nil, fmt.Errorf("daemon connection failed: %w", lastErr)
+	return nil, 0, fmt.Errorf("daemon connection failed: %w", lastErr)
 }
 
 // read hands each response to its call; when the connection ends, the calls still

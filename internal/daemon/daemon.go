@@ -37,7 +37,8 @@ type Request struct {
 	// Op names a request; a tool call has none. "hello", "doctor", "pause", "resume",
 	// "setup", "show", "shutdown", "record_start", "record_stop", "locate",
 	// "requests.answer", "requests.screenshot"; "requests.subscribe" and "browser_link"
-	// turn the connection into an event stream and the extension's link.
+	// turn the connection into an event stream and the extension's link. "cancel" says the
+	// agent stopped waiting for the call numbered Seq, and gets no response.
 	Op      string          `json:"op,omitempty"`
 	Session string          `json:"session,omitempty"`
 	Client  string          `json:"client,omitempty"` // the program behind the call, named in prompts

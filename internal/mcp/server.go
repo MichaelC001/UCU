@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -57,11 +58,13 @@ type Server struct {
 	clientName string // from initialize; names the agent in prompts
 	out        io.Writer
 	outMu      sync.Mutex
+	mu         sync.Mutex                    // guards calls
+	calls      map[string]context.CancelFunc // tool calls running, by request id
 }
 
 // Serve reads requests from in and writes replies to out until in closes.
 func Serve(in io.Reader, out io.Writer) error {
-	s := &Server{out: out, session: fmt.Sprintf("mcp-%d-%d", os.Getpid(), time.Now().UnixNano())}
+	s := &Server{out: out, session: fmt.Sprintf("mcp-%d-%d", os.Getpid(), time.Now().UnixNano()), calls: map[string]context.CancelFunc{}}
 	s.client.Holds = true
 	r := bufio.NewReaderSize(in, 1<<20)
 	var wg sync.WaitGroup
@@ -71,11 +74,12 @@ func Serve(in io.Reader, out io.Writer) error {
 			var m message
 			if jerr := json.Unmarshal(line, &m); jerr != nil {
 				s.send(reply{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{-32700, "parse error"}})
-			} else if m.Method == "tools/call" {
+			} else if m.Method == "tools/call" && len(m.ID) > 0 {
+				ctx := s.begin(m.ID) // before reading on: its cancellation may come next
 				wg.Add(1)
-				go func() { defer wg.Done(); s.handle(m) }() // keep reading so pings are answered
+				go func() { defer wg.Done(); s.handle(ctx, m) }() // keep reading so pings are answered
 			} else {
-				s.handle(m)
+				s.handle(context.Background(), m)
 			}
 		}
 		if err != nil {
@@ -102,15 +106,53 @@ func (s *Server) send(r reply) {
 	_, _ = s.out.Write(append(b, '\n'))
 }
 
-func (s *Server) handle(m message) {
+func (s *Server) handle(ctx context.Context, m message) {
 	if len(m.ID) == 0 { // notification
+		if m.Method == "notifications/cancelled" {
+			s.cancel(m.Params)
+		}
 		return
 	}
-	res, rerr := s.dispatch(m)
+	res, rerr := s.dispatch(ctx, m)
+	cancelled := ctx.Err() != nil
+	s.mu.Lock()
+	if stop := s.calls[string(m.ID)]; stop != nil {
+		stop()
+		delete(s.calls, string(m.ID))
+	}
+	s.mu.Unlock()
+	if cancelled { // the client expects no response
+		return
+	}
 	s.send(reply{JSONRPC: "2.0", ID: m.ID, Result: res, Error: rerr})
 }
 
-func (s *Server) dispatch(m message) (any, *rpcError) {
+// begin makes a request one the client can cancel.
+func (s *Server) begin(id json.RawMessage) context.Context {
+	ctx, stop := context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.calls[string(id)] = stop
+	s.mu.Unlock()
+	return ctx
+}
+
+// cancel stops a request the client gave up on, as when the user interrupted the agent:
+// what it asks the user is taken back.
+func (s *Server) cancel(params json.RawMessage) {
+	var p struct {
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if stop := s.calls[string(p.RequestID)]; stop != nil {
+		stop()
+	}
+}
+
+func (s *Server) dispatch(ctx context.Context, m message) (any, *rpcError) {
 	switch m.Method {
 	case "initialize":
 		var p struct {
@@ -148,7 +190,7 @@ func (s *Server) dispatch(m message) (any, *rpcError) {
 		if err := json.Unmarshal(m.Params, &p); err != nil {
 			return nil, &rpcError{-32602, "invalid params"}
 		}
-		r, err := s.client.Call(s.session, s.clientName, p.Name, p.Arguments)
+		r, err := s.client.Call(ctx, s.session, s.clientName, p.Name, p.Arguments)
 		if err != nil {
 			r = engine.Result{Text: err.Error(), IsError: true}
 		}

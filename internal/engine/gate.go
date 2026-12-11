@@ -85,7 +85,7 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 	if err != nil || !ok {
 		return "", args, err
 	}
-	if err := e.ctl.Approve(session, client, s); err != nil {
+	if err := e.ctl.Approve(e.ctx, session, client, s); err != nil {
 		return s.ID, args, err
 	}
 	e.ctl.Working(session, client, s, tool.Name)
@@ -136,7 +136,7 @@ func (e *Engine) confirmRisky(session string, t target, verb, label string) erro
 	case "choose":
 		title = l10n.F("About to choose “%[2]s” in %[1]s", t.app.Name, label)
 	}
-	return e.ctl.ConfirmRisky(session, e.clientOf(session), title, fmt.Sprintf("%s %q", verb, label), t.app.Path, e.aside(session, t))
+	return e.ctl.ConfirmRisky(e.ctx, session, e.clientOf(session), title, fmt.Sprintf("%s %q", verb, label), t.app.Path, e.aside(session, t))
 }
 
 // confirmPayment asks before acting inside a web page that looks like checkout or payment.
@@ -152,5 +152,5 @@ func (e *Engine) confirmPayment(session string, t target, n *macos.Node) error {
 	if u, err := url.Parse(addr); err == nil {
 		page = u.Host + u.Path
 	}
-	return e.ctl.ConfirmPayment(session, e.clientOf(session), page, t.app.Path, e.aside(session, t))
+	return e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, e.aside(session, t))
 }

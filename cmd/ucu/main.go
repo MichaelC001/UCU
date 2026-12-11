@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -175,7 +176,7 @@ func call(args []string) int {
 	}
 	var c daemon.Client
 	defer c.Close()
-	r, err := c.Call(session, client, args[0], raw)
+	r, err := c.Call(context.Background(), session, client, args[0], raw)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ucu:", err)
 		return 1
