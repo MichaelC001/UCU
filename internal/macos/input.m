@@ -145,6 +145,11 @@ static void ucu_key_start_sweeping(void) {
     static dispatch_source_t timer;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        // Once the user had the app in front, it keeps no key window of ours.
+        [NSWorkspace.sharedWorkspace.notificationCenter
+            addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+                ucu_key_forget([(NSRunningApplication *)n.userInfo[NSWorkspaceApplicationKey] processIdentifier]);
+            }];
         timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
         dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), 2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
         dispatch_source_set_event_handler(timer, ^{
@@ -161,11 +166,12 @@ static void ucu_key_start_sweeping(void) {
 // Makes the window key in its app's eyes, or keeps it so. Told only that it has focus, an
 // app takes itself for active but keeps no key window; with makeKey it is also made its key
 // window, which a command in its menu acts on (Select All, Copy: measured on macOS 27).
-static void ucu_key_hold(pid_t pid, uint32_t wid, BOOL makeKey) {
-    if (!SL.postRecord || !SL.psnForPID || !wid) return;
+// Returns whether it was told so before this.
+static BOOL ucu_key_hold(pid_t pid, uint32_t wid, BOOL makeKey) {
+    if (!SL.postRecord || !SL.psnForPID || !wid) return NO;
     [gKeyLock lock];
     UCUKeyHold *h = gKeyHolds[@(wid)];
-    BOOL fresh = NO;
+    BOOL held = h != nil, fresh = NO;
     if (!h && ucu_frontmost_pid() != pid) { // in front, its key window is the user's
         uint8_t psn[8] = {0};
         if (SL.psnForPID(pid, psn) == 0) {
@@ -188,6 +194,7 @@ static void ucu_key_hold(pid_t pid, uint32_t wid, BOOL makeKey) {
         ucu_key_start_sweeping();
         usleep(12000); // the page learns of the focus before the press arrives
     }
+    return held;
 }
 
 // Makes the window its app's key window until the agent has left it alone for a while: a
@@ -235,8 +242,17 @@ int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double
     UCU_POOL;
     if (!ucu_begin_gesture(err)) return 0;
     CGPoint screen = CGPointMake(x, y), local = CGPointMake(wx, wy), off = CGPointMake(-1, -1);
+    int n = MAX(1, MIN(count, 3));
+    uint32_t shown = wid;
     wid = ucu_input_window(pid, wid, &local);
-    if (primer) ucu_key_hold(pid, wid, NO);
+    if (primer) {
+        BOOL held = ucu_key_hold(pid, wid, NO);
+        // The first click in a window without its app's keys is lost, so one goes outside
+        // before it (below). Once the window had that one, it only needs the keys back when
+        // another window of the app got them since.
+        if (held && ucu_frontmost_pid() != pid && !ucu_ax_keys_to(pid, shown, 1) && ucu_ax_focused_window(pid) == shown)
+            primer = 0;
+    }
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     int64_t group = ucu_group_id();
     BOOL right = button == 1;
@@ -259,10 +275,12 @@ int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double
         ucu_post_stamped(pu, pid, wid, off, 2, 1, 0, group);
         if (pd) CFRelease(pd);
         if (pu) CFRelease(pu);
-        usleep(100000);
+        // The system holds it back for half a second and the page gets it then: coming later
+        // than the click, it broke up double clicks, and in WebKit took the focus from the
+        // field just clicked (macOS 27.2, 2026-12-12).
+        usleep(n > 1 || !ucu_chromium(pid) ? 600000 : 100000);
     }
 
-    int n = MAX(1, MIN(count, 3));
     for (int i = 1; i <= n; i++) {
         CGEventRef d = ucu_mouse(src, down, screen, mb);
         CGEventRef u = ucu_mouse(src, up, screen, mb);
