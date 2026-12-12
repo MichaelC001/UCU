@@ -11,12 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"ucu/internal/engine"
 	"ucu/internal/fileutil"
-	"ucu/internal/platform"
 	"ucu/internal/version"
 )
 
@@ -212,7 +210,8 @@ func (c *Client) dropLocked() {
 // connect reaches a daemon running this exact binary, starting one if needed.
 func connect() (net.Conn, *json.Decoder, *json.Encoder, error) {
 	resident := false
-	if conn, err := net.DialTimeout("unix", SocketPath(), time.Second); err == nil {
+	conn, err := net.DialTimeout("unix", SocketPath(), time.Second)
+	if err == nil {
 		dec, enc := json.NewDecoder(conn), json.NewEncoder(conn)
 		_ = conn.SetDeadline(time.Now().Add(handshake))
 		var hello Response
@@ -231,16 +230,56 @@ func connect() (net.Conn, *json.Decoder, *json.Encoder, error) {
 		}
 		_ = conn.Close()
 	}
+	if barred(err) && locked() {
+		return nil, nil, nil, unreachable(err)
+	}
 	if err := spawn(resident); err != nil {
 		return nil, nil, nil, err
 	}
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if conn, err := net.DialTimeout("unix", SocketPath(), time.Second); err == nil {
+		if conn, err = net.DialTimeout("unix", SocketPath(), time.Second); err == nil {
 			return conn, json.NewDecoder(conn), json.NewEncoder(conn), nil
 		}
 	}
-	return nil, nil, nil, fmt.Errorf("daemon did not start; see %s", filepath.Join(Dir(), "daemon.log"))
+	if barred(err) || locked() {
+		return nil, nil, nil, unreachable(err)
+	}
+	return nil, nil, nil, fmt.Errorf("UCU's background process did not start; see %s", filepath.Join(Dir(), "daemon.log"))
 }
+
+// unreachable is what the agent is told when UCU runs and err keeps this program from it. It
+// was told that UCU had not started, though it had (Codex's app on Windows, 2026-12-12).
+func unreachable(err error) error {
+	return fmt.Errorf("the system does not let this program connect to UCU, so starting UCU again does not help; the program it was started from is probably confined (a sandbox, a packaged app): %w", err)
+}
+
+// locked reports whether a daemon is running, reachable or not: it holds the lock.
+func locked() bool {
+	f, err := os.OpenFile(filepath.Join(Dir(), lockName), os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if !tryLock(f) {
+		return true
+	}
+	unlock(f)
+	return false
+}
+
+// Answers reports whether a daemon is at the socket.
+func Answers() bool {
+	conn, err := net.DialTimeout("unix", SocketPath(), time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+// Packaged reports whether this process is part of a packaged app, where the daemon must not
+// run (startDetached).
+func Packaged() bool { return packageName() != "" }
 
 // started is this program's file as it started. An update puts a new UCU.app in place of
 // the one a running client (an agent's MCP server) came from; that client then uses the new
@@ -250,7 +289,10 @@ var started = func() os.FileInfo {
 	if err != nil {
 		return nil
 	}
-	info, _ := os.Stat(exe)
+	info, err := os.Stat(exe)
+	if err == nil {
+		os.SameFile(info, info) // on Windows Go reads which file it is only when first asked, by its path
+	}
 	return info
 }()
 
@@ -274,10 +316,7 @@ func waitGone() {
 	}
 }
 
-// spawn starts a detached daemon. Inside UCU.app it is started through LaunchServices,
-// so macOS attributes its privacy grants to UCU.app; a bare binary (a development build)
-// runs it as a child, inheriting the grants of the app that started the chain (terminal,
-// agent app).
+// spawn starts a detached daemon, which stays after agents leave if resident.
 func spawn(resident bool) error {
 	exe, err := fileutil.Executable()
 	if err != nil {
@@ -296,16 +335,21 @@ func spawn(resident bool) error {
 	if resident {
 		env["UCU_RESIDENT"] = "1"
 	}
-	if bundle, ok := fileutil.AppBundle(exe); ok {
-		return platform.LaunchAppWith(bundle, []string{"daemon"}, env)
+	return launch(exe, env)
+}
+
+// startChild starts the daemon as a child of this process that outlives it.
+func startChild(program string, env map[string]string) error {
+	cmd := exec.Command(program, "daemon")
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); k != "UCU_RESIDENT" {
+			cmd.Env = append(cmd.Env, kv)
+		}
 	}
-	cmd := exec.Command(exe, "daemon")
-	cmd.Env = os.Environ()
-	if resident {
+	if env["UCU_RESIDENT"] != "" {
 		cmd.Env = append(cmd.Env, "UCU_RESIDENT=1")
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	if err := startDetached(cmd); err != nil {
 		return err
 	}
 	go func() { _ = cmd.Wait() }() // reap it when it exits, so no zombie stays behind

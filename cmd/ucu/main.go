@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -18,9 +17,7 @@ import (
 	"ucu/internal/browser"
 	"ucu/internal/daemon"
 	"ucu/internal/engine"
-	"ucu/internal/fileutil"
 	"ucu/internal/journal"
-	"ucu/internal/l10n"
 	"ucu/internal/mcp"
 	"ucu/internal/platform"
 	"ucu/internal/version"
@@ -29,20 +26,18 @@ import (
 // AppKit needs the process's main thread; keep the main goroutine on it.
 func init() { runtime.LockOSThread() }
 
-const usage = `ucu — background computer use for macOS agents
+var usage = `ucu — background computer use for ` + platform.SystemName + ` agents
 
 Usage:
   ucu mcp                      Serve MCP over stdio (Claude Code, Codex, Antigravity, pi, …)
   ucu call <tool> ['<json>']   Run one tool; screenshots are saved as PNG files
   ucu tools [--json]           List tools
-  ucu doctor                   Check Accessibility, Screen Recording and Input Monitoring
-  ucu setup                    Ask macOS for the permissions the daemon is missing
-  ucu open                     Show the UCU window (permissions, settings, connecting agents)
+` + permissionUsage + `  ucu open                     Show the UCU window (` + windowHolds + `)
   ucu log [-n N] [-f]          Show what agents did (the last N calls; -f keeps following)
   ucu record start [name]|stop Save agents' actions with screenshots, for review or replay
   ucu replay <name> [--from N] [--dry-run]
                                Run a recording again, finding each element anew
-  ucu pause | resume           Pause or resume all agents (also: Esc three times, menu bar)
+  ucu pause | resume           Pause or resume all agents (also: Esc three times, ` + platform.StatusArea + `)
   ucu extension                Install the Chrome extension's files and show how to load it
   ucu stop                     Stop the shared daemon
   ucu version
@@ -64,8 +59,9 @@ func main() {
 		os.Exit(2)
 	}
 	if strings.HasPrefix(os.Args[1], "chrome-extension://") { // Chrome started us for the extension
+		leaveProgramFolder()
 		// The browser is the process that started us; the daemon is told which it is.
-		hello, _ := json.Marshal(daemon.Request{Op: browser.LinkOp, PID: os.Getppid()})
+		hello, _ := json.Marshal(daemon.Request{Op: browser.LinkOp, PID: browser.BrowserPID(os.Args)})
 		browser.RunHost(daemon.SocketPath(), hello, os.Stdin, os.Stdout)
 		return
 	}
@@ -76,12 +72,13 @@ func main() {
 			fmt.Fprintln(os.Stderr, "ucu:", err)
 			os.Exit(1)
 		}
-		// Read by the user, not by an agent.
-		fmt.Println(l10n.F("The extension’s files are in %s\n1. In Chrome, open chrome://extensions and turn on Developer mode at the top right.\n2. Click Load unpacked and choose the folder above (in the chooser, Cmd+Shift+G lets you paste the path).", dir))
-		_ = exec.Command("/usr/bin/open", "-R", filepath.Join(dir, "manifest.json")).Run()
+		fmt.Println(loadSteps(dir)) // read by the user, not by an agent
+		reveal(dir)                 // the folder the user drags onto the extensions page; a file in it opens as a page
 	case "mcp":
 		exitOn(mcp.Serve(os.Stdin, os.Stdout))
 	case "daemon":
+		leaveProgramFolder()
+		removeReplaced()
 		if err := daemon.Serve(false); !errors.Is(err, daemon.ErrRunning) { // another one serves: nothing failed
 			exitOn(err)
 		}
@@ -107,14 +104,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "setup":
-		// The daemon asks for its own permissions: with UCU.app that is where they belong.
-		var c daemon.Client
-		defer c.Close()
-		if _, err := c.Do(daemon.Request{Op: "setup"}); err != nil {
-			fmt.Fprintln(os.Stderr, "ucu:", err)
-			os.Exit(1)
-		}
-		fmt.Println("macOS asks for each missing permission; grant them, then run ucu doctor.")
+		exitOn(setup())
 	case "pause", "resume":
 		var c daemon.Client
 		defer c.Close()
@@ -230,8 +220,7 @@ func listTools(asJSON bool) {
 }
 
 func doctor() {
-	fmt.Println("This process (inherits the grants of the app that started it):")
-	fmt.Print(indent(daemon.Doctor()))
+	ownPermissions()
 	var c daemon.Client
 	defer c.Close()
 	resp, err := c.Do(daemon.Request{Op: "doctor"})
@@ -289,30 +278,18 @@ func showLog(args []string) int {
 	return 0
 }
 
-// openedAsApp: UCU.app started from Finder, the Dock or Spotlight, not the CLI run
-// without arguments.
-func openedAsApp() bool {
-	exe, err := fileutil.Executable()
-	if err != nil {
-		return false
-	}
-	if _, inApp := fileutil.AppBundle(exe); !inApp {
-		return false
-	}
-	// LaunchServices starts an app as a child of launchd. The CLI, typed in a terminal or run
-	// by an agent with its output piped, has the shell or the agent as its parent.
-	return os.Getppid() == 1
-}
-
-// runApp runs the daemon as the app the user opened; if it is already running, it asks
+// runApp runs the daemon as the app the user opened; if one is already running, it asks
 // that one to show its window.
 func runApp() {
-	err := daemon.Serve(true)
-	if errors.Is(err, daemon.ErrRunning) {
-		var c daemon.Client
-		defer c.Close()
-		_, _ = c.Do(daemon.Request{Op: "show"})
-		return
+	leaveProgramFolder()
+	if !daemon.Answers() && !daemon.Packaged() {
+		removeReplaced()
+		if err := daemon.Serve(true); !errors.Is(err, daemon.ErrRunning) {
+			exitOn(err)
+			return
+		}
 	}
-	exitOn(err)
+	var c daemon.Client
+	defer c.Close()
+	_, _ = c.Do(daemon.Request{Op: "show"})
 }

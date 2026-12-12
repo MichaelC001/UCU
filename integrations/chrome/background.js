@@ -122,16 +122,20 @@ async function runInPage({ tabId, expectOrigin }, func, args) {
 
 /**
  * Waits for a page load the command started: one under way, or one that begins within a
- * moment (a link's), until it completes; at most 10 seconds.
+ * moment (a link's), until it completes; at most 10 seconds. The tab is also looked at
+ * every quarter second: the first page opened after Chrome restarted had loaded in 0.1 s,
+ * and the call still waited the whole 10 s (Windows, 2026-12-12).
  */
 function settle(tabId) {
   return new Promise((resolve) => {
     let timer;
+    let poll;
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearInterval(poll);
       chrome.tabs.onUpdated.removeListener(changed);
       resolve();
     };
@@ -139,6 +143,9 @@ function settle(tabId) {
       if (done) return;
       clearTimeout(timer);
       timer = setTimeout(finish, 10000);
+      poll ??= setInterval(() => {
+        chrome.tabs.get(tabId).then((tab) => tab.status === "complete" && finish(), finish);
+      }, 250);
     };
     const changed = (id, change) => {
       if (id !== tabId) return;

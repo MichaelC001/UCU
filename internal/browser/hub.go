@@ -30,8 +30,8 @@ var (
 // callTimeout bounds a whole call: waiting to send, sending and the reply.
 var callTimeout = 45 * time.Second
 
-// linkWait is how long a call waits for an extension to link: right after the daemon
-// starts, the host needs up to 1.5 s to find it.
+// linkWait is how long an extension may take to link after the daemon or the browser has
+// started, or the link before has ended: the host needs up to 1.5 s to find a new daemon.
 var linkWait = 3 * time.Second
 
 // Error is a failure reported by the extension, or the lack of one to ask.
@@ -50,8 +50,16 @@ func Code(err error) string {
 	return ""
 }
 
-var errNoExtension = &Error{Code: "no_extension", Message: "the UCU browser extension is not connected: " +
-	"Chrome must be running with the UCU extension installed (the user can run `ucu extension` to see how)"}
+// errNoExtension tells an agent how to install the extension, with the folder itself: one
+// was told of a command that prints it, which its sandbox stopped, as it writes files too,
+// and then turned Developer mode off again after each install, which stops the extension
+// (Codex on Windows, 2026-12-12).
+func (h *Hub) errNoExtension() *Error {
+	return &Error{Code: "no_extension", Message: fmt.Sprintf("the UCU browser extension is not connected: "+
+		"%s must be running with it installed. If the user wants it, you can install it with these tools: open %s "+
+		"(open_url with app and new_tab=true), turn on %s, click Load unpacked and give the folder %s "+
+		"in the chooser. Leave Developer mode on: the extension stops without it", browsers, extensionsPage, developerMode, h.Folder)}
+}
 
 type request struct {
 	ID      string `json:"id"`
@@ -102,12 +110,22 @@ func (l *link) forget(id string) {
 // Hub holds the extension links. Each Chrome profile with the extension connects once;
 // the first one is used and the others take over when it goes away.
 type Hub struct {
+	Folder string // where Chrome loads the extension from, set before the hub is used
+
 	mu      sync.Mutex
 	links   []*link
 	arrived chan struct{} // closed when a link attaches, then replaced
+	due     time.Time     // until when a call waits for one; later there is no extension
 }
 
-func NewHub() *Hub { return &Hub{arrived: make(chan struct{})} }
+func NewHub() *Hub { return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait)} }
+
+// Expect has calls wait for a link again: a browser has just been opened.
+func (h *Hub) Expect() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.due = time.Now().Add(linkWait)
+}
 
 // Connected reports whether an extension is linked.
 func (h *Hub) Connected() bool {
@@ -147,6 +165,7 @@ func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
 			break
 		}
 	}
+	h.due = time.Now().Add(linkWait)
 	h.mu.Unlock()
 	l.mu.Lock()
 	l.closed = true
@@ -167,9 +186,8 @@ func (h *Hub) PID() int {
 	return h.links[0].pid
 }
 
-// current returns the link in use, waiting a moment for one right after the daemon started.
+// current returns the link in use, waiting for one that is due, or nil.
 func (h *Hub) current() *link {
-	var deadline <-chan time.Time // set when there is no link yet
 	for {
 		h.mu.Lock()
 		if len(h.links) > 0 {
@@ -177,15 +195,14 @@ func (h *Hub) current() *link {
 			h.mu.Unlock()
 			return l
 		}
-		arrived := h.arrived
+		arrived, wait := h.arrived, time.Until(h.due)
 		h.mu.Unlock()
-		if deadline == nil {
-			deadline = time.After(linkWait)
+		if wait <= 0 {
+			return nil
 		}
 		select {
 		case <-arrived:
-		case <-deadline:
-			return nil
+		case <-time.After(wait):
 		}
 	}
 }
@@ -196,7 +213,7 @@ func (h *Hub) call(command string, args, result any) error {
 	deadline := time.Now().Add(callTimeout)
 	l := h.current()
 	if l == nil {
-		return errNoExtension
+		return h.errNoExtension()
 	}
 	l.mu.Lock()
 	if l.closed {

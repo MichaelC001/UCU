@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime/debug"
 	"sync"
-	"syscall"
 	"time"
 
 	"ucu/internal/browser"
@@ -170,7 +170,7 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		if d.resident.Load() {
 			stays = "yes"
 		}
-		resp.Info = Doctor() + "Stays in the menu bar: " + stays + "\n" + "Version: " + version.Version + "\n" + d.updateStatus() + "\n"
+		resp.Info = Doctor() + "Stays in the " + platform.StatusArea + ": " + stays + "\n" + fmt.Sprintf("Version: %s\nBuild: %s, process %d\n%s\n", version.Version, version.Build, os.Getpid(), d.updateStatus())
 	case "pause", "resume":
 		d.ctl.SetPaused(req.Op == "pause")
 	case "setup":
@@ -235,9 +235,6 @@ func peerPID(conn net.Conn) int {
 		return 0
 	}
 	pid := 0
-	_ = raw.Control(func(fd uintptr) {
-		const solLocal, localPeerPID = 0, 2 // <sys/un.h>
-		pid, _ = syscall.GetsockoptInt(int(fd), solLocal, localPeerPID)
-	})
+	_ = raw.Control(func(fd uintptr) { pid = socketPeerPID(fd) })
 	return pid
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -131,5 +133,26 @@ func TestUnknownRequestIsRefused(t *testing.T) {
 	var d daemon
 	if resp := d.answer(Request{Op: "record_strat"}, nil); resp.Error == "" || resp.Result != nil {
 		t.Fatalf("got %+v", resp)
+	}
+}
+
+// Codex's app confines what it starts: UCU ran, could not be reached, and the agent was told
+// that it had not started (Windows, 2026-12-12).
+func TestUnreachableDaemonIsNotCalledStopped(t *testing.T) {
+	fakeDaemon(t, nil)
+	lock, err := os.Create(filepath.Join(Dir(), lockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if !tryLock(lock) {
+		t.Fatal("the lock is free")
+	}
+	if err := os.Chmod(SocketPath(), 0); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, _, _, err := connect(); err == nil || !strings.Contains(err.Error(), "does not let this program connect") || time.Since(start) > 2*time.Second {
+		t.Errorf("after %s: %v", time.Since(start), err)
 	}
 }

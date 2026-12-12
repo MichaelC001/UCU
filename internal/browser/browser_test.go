@@ -62,6 +62,7 @@ func TestHubCallsTheExtension(t *testing.T) {
 	if _, err := hub.Tabs("s", nil); Code(err) != "no_extension" {
 		t.Fatalf("no extension linked: %v", err)
 	}
+	hub.Expect()
 	defer serveExtension(hub, func(command string, args json.RawMessage) map[string]any {
 		if command == "snapshot" {
 			return map[string]any{"ok": false, "code": OriginChanged, "error": "the tab moved"}

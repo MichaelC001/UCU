@@ -8,7 +8,6 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"os"
@@ -80,6 +79,9 @@ func Dir() string { return control.Home() }
 // messaging host connect to.
 func SocketPath() string { return filepath.Join(Dir(), "ucu.sock") }
 
+// lockName is the file the running daemon holds a lock on.
+const lockName = "ucu.lock"
+
 func quitPath() string { return filepath.Join(Dir(), "quit") }
 
 // QuitByUser reports that the user quit UCU from the menu bar and has not opened it since.
@@ -89,15 +91,15 @@ func QuitByUser() bool {
 }
 
 // InstallExtension puts the browser extension shipped in UCU.app where Chrome loads it
-// from, and registers this binary with Chrome as the extension's host. A daemon with a
+// from, and registers UCU's command line with Chrome as the extension's host. A daemon with a
 // directory of its own (UCU_HOME, tests) leaves Chrome's settings alone.
 func InstallExtension() (string, error) {
 	exe, err := fileutil.Executable()
 	if err != nil {
 		return "", err
 	}
-	bundled := filepath.Join(filepath.Dir(filepath.Dir(exe)), "Resources", "chrome-extension")
-	return browser.Install(control.Home(), bundled, exe, os.Getenv("UCU_HOME") == "")
+	bundled := browser.BundledExtension(exe)
+	return browser.Install(control.Home(), bundled, fileutil.CommandLine(exe), os.Getenv("UCU_HOME") == "")
 }
 
 // LogPath is the action log: one line per tool call.
@@ -143,7 +145,7 @@ func Serve(app bool) error {
 		return err
 	}
 	var err error
-	if d.lock, err = os.OpenFile(filepath.Join(Dir(), "ucu.lock"), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
+	if d.lock, err = os.OpenFile(filepath.Join(Dir(), lockName), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return err
 	}
 	if !d.takeLock() {
@@ -165,6 +167,7 @@ func Serve(app bool) error {
 	platform.SetQuietApps(engine.QuietApps)
 	d.ctl = control.New()
 	d.eng = engine.New(d.ctl)
+	d.eng.Browser.Folder = browser.Folder(control.Home())
 	d.ctl.Start(control.Hooks{
 		RealInput: d.eng.RealInputToDialog,
 		Opened:    func() { d.resident.Store(true) },
@@ -198,6 +201,9 @@ func Serve(app bool) error {
 		log.Printf("text recognition ready after %s", time.Since(start).Round(time.Second))
 	}()
 	log.Printf("ucu %s daemon listening on %s", version.Identity(), SocketPath())
+	if p := packageName(); p != "" {
+		log.Printf("running as part of the packaged app %s: what it writes to the registry stays in that app", p)
+	}
 	d.startUpdates()
 	platform.RunApp() // returns only through stop, which exits the process
 	return nil
@@ -207,7 +213,7 @@ func Serve(app bool) error {
 // hold the lock for a moment.
 func (d *daemon) takeLock() bool {
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if syscall.Flock(int(d.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		if tryLock(d.lock) {
 			_ = d.lock.Truncate(0)
 			_, _ = d.lock.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0) // who holds the lock
 			return true
@@ -271,19 +277,6 @@ func (d *daemon) stop() {
 	})
 }
 
-// Doctor reports the permissions of the calling process.
-func Doctor() string {
-	mark := func(ok bool) string {
-		if ok {
-			return "granted"
-		}
-		return "MISSING"
-	}
-	return fmt.Sprintf("Accessibility: %s\nScreen Recording: %s\nInput Monitoring (pause shortcut): %s\nBackground pointer routing (SkyLight): %s\n",
-		mark(platform.AccessibilityTrusted(false)), mark(platform.ScreenRecordingGranted(false)),
-		mark(platform.InputMonitoringGranted()), mark(platform.SkyLightAvailable()))
-}
-
 // redirectOutput sends the daemon's log and any crash output to a file: started through
 // LaunchServices it has no terminal. The file is cleared once it passes 1 MB.
 func redirectOutput(path string) {
@@ -294,21 +287,5 @@ func redirectOutput(path string) {
 	if err != nil {
 		return
 	}
-	_ = syscall.Dup2(int(f.Fd()), 1)
-	_ = syscall.Dup2(int(f.Fd()), 2)
-	_ = f.Close() // the log goes on through stderr
-}
-
-// setup asks macOS for each permission the daemon lacks; the system shows its prompts.
-// Only on the user's request (ucu setup).
-func setup() {
-	if !platform.AccessibilityTrusted(false) {
-		platform.AccessibilityTrusted(true)
-	}
-	if !platform.ScreenRecordingGranted(false) {
-		platform.ScreenRecordingGranted(true)
-	}
-	if !platform.InputMonitoringGranted() {
-		platform.RequestInputMonitoring()
-	}
+	redirectStd(f)
 }

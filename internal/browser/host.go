@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"ucu/internal/fileutil"
 )
 
 // maxFrame bounds one native message; Chrome itself allows the extension far more.
@@ -49,7 +51,9 @@ const LinkOp = "browser_link"
 // relays between Chrome (stdin, stdout) and the daemon's socket. hello is the request
 // (LinkOp) that makes a daemon connection the link, sent first on each. It never starts
 // a daemon. While none runs it keeps trying, so the extension is linked within moments
-// of a daemon starting; it exits when Chrome closes its end.
+// of a daemon starting; it exits when Chrome closes its end, or once UCU was uninstalled:
+// Chrome on Windows starts it through a cmd.exe that stays in UCU's folder as long as this
+// runs, and Windows does not delete a folder that is in use so (2026-12-12).
 func RunHost(socketPath string, hello []byte, in io.Reader, out io.Writer) {
 	var mu sync.Mutex
 	var daemon net.Conn
@@ -57,7 +61,15 @@ func RunHost(socketPath string, hello []byte, in io.Reader, out io.Writer) {
 	hello = append(hello, '\n')
 
 	go func() {
+		missing := 0
 		for {
+			if programGone() {
+				if missing++; missing > 1 { // not just being replaced by the installer
+					os.Exit(0)
+				}
+			} else {
+				missing = 0
+			}
 			conn, err := net.DialTimeout("unix", socketPath, time.Second)
 			if err == nil {
 				if _, err = conn.Write(hello); err == nil {
@@ -98,29 +110,31 @@ func RunHost(socketPath string, hello []byte, in io.Reader, out io.Writer) {
 	}
 }
 
+// programGone reports whether this program's file is no longer there.
+func programGone() bool {
+	exe, err := fileutil.Executable()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(exe)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// Folder is the folder to load in chrome://extensions, in UCU's own folder home.
+func Folder(home string) string { return filepath.Join(home, "chrome-extension") }
+
 // Install puts the extension where Chrome can load it from and tells Chrome which program
 // is its native messaging host. bundled is the extension shipped with this build and host
 // the ucu binary Chrome should start. It returns the folder to load in chrome://extensions.
 func Install(home, bundled, host string, registerWithChrome bool) (string, error) {
-	dir := filepath.Join(home, "chrome-extension")
+	dir := Folder(home)
 	if err := syncDir(bundled, dir); err != nil {
 		return dir, err
 	}
 	if !registerWithChrome {
 		return dir, nil
 	}
-	support, err := os.UserConfigDir() // ~/Library/Application Support
-	if err != nil {
-		return dir, err
-	}
-	// Other Chromium browsers keep the same layout under their own folder.
-	chrome := filepath.Join(support, "Google", "Chrome")
-	if _, err := os.Stat(chrome); errors.Is(err, fs.ErrNotExist) {
-		return dir, nil // Chrome has not run on this Mac
-	} else if err != nil {
-		return dir, err
-	}
-	return dir, WriteHostManifest(filepath.Join(chrome, "NativeMessagingHosts"), host)
+	return dir, register(home, host)
 }
 
 // WriteHostManifest registers host as the extension's native messaging host in dir.

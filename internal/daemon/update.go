@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"ucu/internal/fileutil"
@@ -116,7 +115,7 @@ func (d *daemon) update() bool {
 // not, the new process is ended and this daemon takes the lock and socket back.
 func (d *daemon) handOver(v string) error {
 	_ = d.ln.Close()
-	_ = syscall.Flock(int(d.lock.Fd()), syscall.LOCK_UN)
+	unlock(d.lock)
 	err := spawn(d.resident.Load())
 	if err == nil {
 		err = waitFor(v)
@@ -125,7 +124,9 @@ func (d *daemon) handOver(v string) error {
 		return nil
 	}
 	if pid := lockHolder(); pid > 0 && pid != os.Getpid() {
-		_ = syscall.Kill(pid, syscall.SIGKILL) // the process the new daemon wrote in the lock
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill() // the process the new daemon wrote in the lock
+		}
 	}
 	if !d.takeLock() {
 		return fmt.Errorf("%w; and the lock could not be taken back", err)
@@ -158,7 +159,7 @@ func waitFor(v string) error {
 
 // lockHolder is the process that wrote itself into the lock file.
 func lockHolder() int {
-	b, err := os.ReadFile(filepath.Join(Dir(), "ucu.lock"))
+	b, err := os.ReadFile(filepath.Join(Dir(), lockName))
 	if err != nil {
 		return 0
 	}
