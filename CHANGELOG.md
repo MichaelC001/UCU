@@ -2,6 +2,46 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.2.4
+
+- Added drop-down lists and date and time fields on web pages: an agent can choose an option or fill in a date in the background.
+- Added clicks with a key held, such as ⌘, so an agent can select several items of a list in the background.
+- Added showing you a window: when you ask to see one, the agent can bring it to the front and leave it there.
+- Added apps by any of their names: an agent finds Calculator as 计算器 and WeChat as 微信 or Weixin, whatever language your Mac uses.
+- Fixed typing with the real keyboard, for apps that take nothing else: it was slow on a busy Mac, could go on into a second copy of the same app, and a letter or two could land in the window you switched to.
+- Fixed system password dialogs on a busy Mac: one that was still open could be taken for closed, so you were not asked again or the password was filled in twice.
+- Fixed lost input in windows that had just opened: the first click in Safari's kind of web page, and the first drag in Chrome.
+- Fixed typing into web editors that showed the text while the page never received it, typing after a click in VS Code's editor, and text that was added to what was selected instead of replacing it.
+- Fixed clicks that landed on the wrong row of a web page when the row was out of sight, and text that went into the address field after a click in the page.
+- Fixed your front window being disturbed: UCU no longer fights an app that keeps coming forward, and no longer sends back a window you opened with Return.
+- Fixed approval banners that ended up off the screen when many were open: they now wait for room.
+- Fixed a step handed to you being lost when it took longer than the agent waits: the panel stays, and the agent gets your answer when it asks again.
+- Fixed approvals for apps with the same name: UCU finds out which one is meant before it asks, and the banner shows its folder. If opening an app starts a different program, you are asked about that one too.
+- Fixed save dialogs whose fields and buttons an agent could not read.
+- Fixed line breaks in messages for WeChat, which sent the message halfway: they now only break the line. Finding text in WeChat works too.
+- Fixed waits with nothing to wait for: web tools without the browser extension, and pages that had already loaded.
+- Improved what agents are told after each action: dragging, opening an address and typing are no longer reported as done when that could not be seen, so agents check or try again.
+- Improved installing the browser extension: its folder is selected for you in Finder, and an agent can do the steps if you ask it to.
+
+- 添加了网页下拉框和日期、时间框的填写：智能体可以在后台选一个选项或填日期。
+- 添加了按住 ⌘ 这类键再点击：智能体可以在后台选中列表里的多个项目。
+- 添加了把窗口拿给你看：你想看某个窗口时，智能体可以把它放到最前面并留在那里。
+- 添加了用任何一种名字找应用：不管 Mac 用什么语言，说“计算器”或 Calculator、“微信”或 Weixin 都能找到。
+- 修复了用真实键盘打字的几个问题（只用于不接受后台输入的应用）：电脑忙时很慢，同一个应用开着两份时字会接着打进另一份，你切换窗口时会有一两个字进到你的窗口。
+- 修复了电脑忙时处理系统密码框的问题：还开着的密码框可能被当成已经关闭，结果没有再问你，或者密码填了两遍。
+- 修复了刚打开的窗口里操作丢失的问题：Safari 这类网页的第一次点击，以及 Chrome 里的第一次拖动。
+- 修复了网页编辑框显示了文字、网页却没有收到的问题，点击 VS Code 编辑区后不能打字的问题，以及打字没有替换选中内容、反而加在旁边的问题。
+- 修复了网页里看不见的行被点错位置的问题，以及点击网页后文字却进了地址栏的问题。
+- 修复了打扰你前台窗口的问题：某个应用反复跳到前面时，UCU 不再和它争抢；你按回车打开的窗口也不会再被送回后面。
+- 修复了授权横幅太多时跑到屏幕外的问题：放不下的会排队等候。
+- 修复了交给你做的步骤超过智能体的等待时间后丢失的问题：面板会留着，智能体再问时就能得到你的回答。
+- 修复了同名应用的授权问题：先弄清是哪一个再问你，横幅上会写出它所在的文件夹。打开应用时实际启动的是另一个程序，也会再问你一次。
+- 修复了智能体读不到“存储”面板里的输入框和按钮的问题。
+- 修复了给微信打的字里有换行时消息被提前发出的问题：现在只换行，不发送。在微信里查找文字也能用了。
+- 修复了没有必要的等待：没有安装浏览器扩展时的网页工具，以及已经加载完的网页。
+- 提升了每次操作后告诉智能体的结果：拖动、打开网址和打字在看不出是否成功时，不再报告为已完成，智能体会检查或重试。
+- 提升了浏览器扩展的安装：会在访达里替你选中扩展的文件夹，你也可以让智能体代做这些步骤。
+
 ## 0.2.3
 
 - Fixed your app not coming back to the front: with Chrome in front, an agent that had to bring another app forward for a moment could leave that app there.
