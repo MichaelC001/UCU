@@ -487,6 +487,8 @@ func Display(client string) string {
 		return "Claude Code"
 	case "codex-mcp-client", "codex":
 		return "Codex"
+	case "antigravity-client":
+		return "Antigravity"
 	case "cursor-vscode", "cursor":
 		return "Cursor"
 	case "pi":

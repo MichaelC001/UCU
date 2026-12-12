@@ -3,8 +3,10 @@
 package agents
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tailscale/hujson"
 
 	"ucu/internal/fileutil"
 	"ucu/internal/identity"
@@ -61,18 +65,43 @@ func findClaude() string {
 	return ""
 }
 
-// hasMCPServer reports whether a JSON config (Claude Code's, pi's) lists ucu.
-func hasMCPServer(path string) bool {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return false
+// jsonServers reads a JSON config that lists MCP servers (Claude Code's, pi's, Antigravity's)
+// and its servers. Antigravity's may hold comments and trailing commas.
+func jsonServers(b []byte) (cfg hujson.Value, servers map[string]json.RawMessage, err error) {
+	if b = bytes.TrimSpace(b); len(b) == 0 || string(b) == "null" {
+		b = []byte("{}")
 	}
-	var cfg struct {
+	if cfg, err = hujson.Parse(b); err != nil {
+		return cfg, nil, err
+	}
+	plain := cfg.Clone()
+	plain.Standardize()
+	var list struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
-	_ = json.Unmarshal(b, &cfg)
-	_, ok := cfg.MCPServers[identity.Command]
-	return ok
+	err = json.Unmarshal(plain.Pack(), &list)
+	return cfg, list.MCPServers, err
+}
+
+// mcpServer is ucu's entry in a JSON config, if it has one.
+func mcpServer(path string) (json.RawMessage, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	_, servers, _ := jsonServers(b)
+	raw, ok := servers[identity.Command]
+	return raw, ok
+}
+
+func hasMCPServer(path string) bool { _, ok := mcpServer(path); return ok }
+
+// hasAntigravityServer: Antigravity can also switch a server off and keep it in its file.
+func hasAntigravityServer(path string) bool {
+	raw, ok := mcpServer(path)
+	var entry struct{ Disabled bool }
+	_ = json.Unmarshal(raw, &entry)
+	return ok && !entry.Disabled
 }
 
 // codexTable is ucu's table in Codex's settings; one commented out is not there.
@@ -85,42 +114,61 @@ func hasCodexTable(path string) bool {
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
-// addPiServer adds ucu to pi's mcp.json, keeping what else is there. Its tools load when
-// needed, and the timeout outlasts a step handed to the user (pi's default is 60 seconds).
-func addPiServer(path string) error {
-	cfg := map[string]json.RawMessage{}
+// addServer lists ucu in a JSON config, starting it as given plus extra; what else the file
+// holds stays, comments included. An entry already there keeps its own fields and is on again.
+func addServer(path string, extra map[string]any) error {
 	b, err := os.ReadFile(path)
-	if err == nil {
-		err = json.Unmarshal(b, &cfg)
-	} else if os.IsNotExist(err) {
-		err = nil
+	if err != nil && !os.IsNotExist(err) {
+		return err
 	}
+	cfg, servers, err := jsonServers(b)
 	if err != nil {
 		return err
 	}
-	if cfg == nil { // the file holds null
-		cfg = map[string]json.RawMessage{}
-	}
-	servers := map[string]json.RawMessage{}
-	if raw, ok := cfg["mcpServers"]; ok {
-		if err := json.Unmarshal(raw, &servers); err != nil {
+	entry := map[string]any{"command": ucuCommand(), "args": []string{"mcp"}}
+	maps.Copy(entry, extra)
+	if raw, ok := servers[identity.Command]; ok {
+		var own map[string]any
+		if err := json.Unmarshal(raw, &own); err != nil {
 			return err
 		}
+		maps.Copy(entry, own)
+		delete(entry, "disabled")
 	}
+	type op struct {
+		Op    string `json:"op"`
+		Path  string `json:"path"`
+		Value any    `json:"value"`
+	}
+	var ops []op
 	if servers == nil {
-		servers = map[string]json.RawMessage{}
+		ops = append(ops, op{"add", "/mcpServers", map[string]any{}})
 	}
-	servers[identity.Command], _ = json.Marshal(map[string]any{"command": ucuCommand(), "args": []string{"mcp"},
-		"exposure": "deferred", "timeout": 660})
-	cfg["mcpServers"], _ = json.Marshal(servers)
-	out, err := json.MarshalIndent(cfg, "", "  ")
+	patch, err := json.Marshal(append(ops, op{"add", "/mcpServers/" + identity.Command, entry}))
 	if err != nil {
 		return err
+	}
+	if err := cfg.Patch(patch); err != nil {
+		return err
+	}
+	out := cfg.Pack()
+	if cfg.IsStandard() { // no comments: laid out as the agents write it
+		var laid bytes.Buffer
+		if err := json.Indent(&laid, out, "", "  "); err != nil {
+			return err
+		}
+		out = laid.Bytes()
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return fileutil.WriteWhole(path, append(out, '\n'))
+	return fileutil.WriteWhole(path, append(bytes.TrimSpace(out), '\n'))
+}
+
+// Where each agent keeps its servers. Antigravity's app, editor and command line share one file.
+func piConfig(home string) string { return filepath.Join(home, ".pi", "agent", "mcp.json") }
+func antigravityConfig(home string) string {
+	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 }
 
 // List reports each agent's state, re-read at most every few seconds unless fresh.
@@ -137,8 +185,11 @@ func List(fresh bool) []Agent {
 		{ID: "codex", Name: "Codex",
 			Connected: hasCodexTable(filepath.Join(home, ".codex", "config.toml")),
 			Available: exists(filepath.Join(home, ".codex"))},
+		{ID: "antigravity", Name: "Antigravity", // its folder: Gemini CLI uses .gemini too
+			Connected: hasAntigravityServer(antigravityConfig(home)),
+			Available: exists(filepath.Dir(antigravityConfig(home)))},
 		{ID: "pi", Name: "Pi",
-			Connected: hasMCPServer(filepath.Join(home, ".pi", "agent", "mcp.json")),
+			Connected: hasMCPServer(piConfig(home)),
 			Available: exists(filepath.Join(home, ".pi"))},
 	}
 	integrationsAt = time.Now()
@@ -171,8 +222,12 @@ func Connect(id string) error {
 		defer f.Close()
 		_, err = fmt.Fprintf(f, "\n[mcp_servers.%s]\ncommand = %q\nargs = [\"mcp\"]\n", identity.Command, ucuCommand())
 		return err
-	case "pi":
-		return addPiServer(filepath.Join(home, ".pi", "agent", "mcp.json"))
+	// The timeouts, in seconds, outlast a step handed to the user, 10 minutes at most: a call
+	// gets 3 minutes in Antigravity and 1 in pi otherwise.
+	case "antigravity":
+		return addServer(antigravityConfig(home), map[string]any{"timeoutSeconds": 660})
+	case "pi": // its tools load when needed
+		return addServer(piConfig(home), map[string]any{"exposure": "deferred", "timeout": 660})
 	}
 	return nil
 }
