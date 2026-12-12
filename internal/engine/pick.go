@@ -101,21 +101,31 @@ func (k pickKeys) choose(n *platform.Node, want string) error {
 	}
 	// Typed again, a name goes on from the option it found, past a longer one that begins
 	// the same.
-	now, chosen := "", false
-	for try := 0; try < 2 && !chosen; try++ {
-		if try > 0 {
-			time.Sleep(typeAheadReset)
-		}
-		k.text(want)
-		now, chosen = k.shows(n, is(want))
-	}
+	k.text(want)
+	now, chosen := k.shows(n, is(want))
 	if chosen {
 		return nil
 	}
-	if now != was && was != "" {
+	// Seconds have passed, and the keys go to whatever has the browser's focus by now.
+	again := func(name string) error {
 		time.Sleep(typeAheadReset)
-		k.text(was)
-		now, _ = k.shows(n, is(was))
+		if platform.BesideUser(k.t.win.ID) {
+			return fmt.Errorf("the list shows %q: %w", now, errBeside)
+		}
+		if err := k.focus(n); err != nil {
+			return err
+		}
+		k.text(name)
+		now, chosen = k.shows(n, is(name))
+		return nil
+	}
+	if err := again(want); err != nil || chosen {
+		return err
+	}
+	if now != was && was != "" {
+		if err := again(was); err != nil {
+			return err
+		}
 	}
 	return fmt.Errorf("the list took no option named %q; it shows %q. Pass the name as the list shows it: click the list to see them", want, now)
 }

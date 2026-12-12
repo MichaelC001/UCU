@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -279,6 +280,7 @@ func programNames(path string) []string {
 	defer free()
 	var names []string
 	_ = decode(C.ucu_app_names(c), &names)
+	names = slices.Clip(names) // callers append to it, several at once
 	bundleNames.Store(path, names)
 	return names
 }

@@ -83,6 +83,7 @@ func (q *bannerQueue) dismissAll(which func(*banner) bool) {
 			hidePrompt(b.spec.Token)
 		}
 	}
+	q.fill() // one that waited may have held up a lower one behind it
 }
 
 // fill shows the waiting banners there is room for. q.mu is held.
