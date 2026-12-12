@@ -25,6 +25,7 @@ type stateOpts struct {
 	takesFocus bool          // the agent allowed this action to bring the app forward
 	blind      bool          // the action went to bare coordinates: only pixels can confirm it
 	probe      *probe        // the window just before the action, for the verdict
+	verdict    string        // whether it did anything, when the action found out itself
 	retry      time.Duration // read once more after this long if the elements show no change yet
 	ignored    string        // what the verdict advises when nothing visibly changed; "" for the usual
 }
@@ -202,7 +203,9 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 	if note != "" {
 		b.WriteString(note + "\n")
 	}
-	if opt.probe != nil {
+	if opt.verdict != "" {
+		b.WriteString(opt.verdict + "\n")
+	} else if opt.probe != nil {
 		b.WriteString(opt.probe.verdict(snap, o.png, opt.ignored) + "\n")
 	}
 	if snap != nil && opt.scope == 0 && !opt.overview && opt.session != "" {
@@ -211,7 +214,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 			// The verdict above tells whether anything changed; this tells of the elements,
 			// when there is no verdict or they are as before. A window without elements (an
 			// app read from screenshots) has none to tell of.
-			if opt.probe == nil && !d.empty() || d.empty() && len(snap.Nodes) > 0 {
+			if opt.probe == nil && !d.empty() || d.empty() && len(snap.Nodes) > 0 && opt.verdict == "" {
 				b.WriteString(d.summary() + "\n")
 			}
 			// After an action the agent already holds this window's elements: send what changed.

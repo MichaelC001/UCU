@@ -26,9 +26,12 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
     var count = 0
     var canvasClicks = 0
     var panel: NSPanel?
+    var secondWindow: NSWindow?
+    var second: NSTextField?
+    var secret: NSSecureTextField?
 
     func dump() {
-        let state: [String: Any] = ["count": count, "field": field.stringValue, "text": body.string, "canvas": canvasClicks, "panel": panel != nil]
+        let state: [String: Any] = ["count": count, "field": field.stringValue, "text": body.string, "canvas": canvasClicks, "panel": panel != nil, "second": second?.stringValue ?? "", "secret": secret?.stringValue ?? ""]
         try? JSONSerialization.data(withJSONObject: state).write(to: URL(fileURLWithPath: statePath))
     }
 
@@ -74,11 +77,31 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         [field, button, label, scroll, canvas].forEach { v.addSubview($0!) }
         window.contentView = v
         window.orderFrontRegardless()
+        if ProcessInfo.processInfo.environment["UCU_TEST_SECOND_WINDOW"] != nil { openSecond() }
         dump()
         // With UCU_TEST_OTHER_SPACE, moved onto a desktop the user is not looking at.
         if ProcessInfo.processInfo.environment["UCU_TEST_OTHER_SPACE"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [unowned self] in if !moveToOtherSpace(window) { exit(3) } }
         }
+    }
+
+    // With UCU_TEST_SECOND_WINDOW: another window of the app below the first, with a field
+    // and a password field of its own, where the app has its focus.
+    func openSecond() {
+        let w = makeWindow(frame.x, frame.y + frame.h + 40, frame.w, 120, [.titled])
+        w.title = "EvalSecond"
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: frame.w, height: 120))
+        second = NSTextField(frame: NSRect(x: 16, y: 50, width: 220, height: 28))
+        second!.placeholderString = "Second"
+        second!.delegate = self
+        v.addSubview(second!)
+        secret = NSSecureTextField(frame: NSRect(x: 250, y: 50, width: 160, height: 28))
+        secret!.placeholderString = "Secret"
+        secret!.delegate = self
+        v.addSubview(secret!)
+        w.contentView = v
+        w.orderFrontRegardless()
+        secondWindow = w
     }
 
     // A panel over the window, as an app asks for a file.

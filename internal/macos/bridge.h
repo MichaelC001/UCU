@@ -65,7 +65,9 @@ int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char 
 int ucu_ax_splice_value(int pid, uint32_t wid, int ident, const char *text, char **err);
 void ucu_ax_forget(int pid, uint32_t wid);
 int ucu_ax_window_present(int pid, uint32_t wid);
+int ucu_ax_suggestion_of(int pid, uint32_t wid, int at, int field); // 1 yes, 0 no, -1 in a list not tied to the field
 uint32_t ucu_ax_focused_window(int pid); // 0 when the app names none
+uint32_t ucu_ax_keys_to(int pid, uint32_t wid, int change); // the other window that takes the keys, or 0
 int ucu_ax_window(int pid, uint32_t wid, const char *action, double x, double y, double w, double h, char **err);
 int ucu_ax_window_minimized(int pid, uint32_t wid);
 

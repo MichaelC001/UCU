@@ -10,6 +10,7 @@ import "C"
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -112,8 +113,11 @@ func Keymap() map[string]KeyStroke {
 }
 
 // InputMethodEnabled reports whether an input method (Pinyin, Kana, …) is enabled,
-// in which case letters sent as key events may be composed instead of typed.
-func InputMethodEnabled() bool { return C.ucu_input_method_enabled() != 0 }
+// in which case letters sent as key events may be composed instead of typed. With
+// UCU_NO_INPUT_METHOD, tests have text typed as on a Mac without one.
+func InputMethodEnabled() bool {
+	return os.Getenv("UCU_NO_INPUT_METHOD") == "" && C.ucu_input_method_enabled() != 0
+}
 
 // KeyTouch tells the input layer the agent is still working in a window, so that a web
 // window it was made key for stays key.

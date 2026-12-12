@@ -18,6 +18,7 @@ type probe struct {
 	px, py  int // the action's point in screenshot pixels, -1 when it has none
 	pid     int
 	windows map[uint32]macos.Window
+	field   int // the text field the action was to write in, 0 for none
 }
 
 // appWindows lists the windows of an app one can work in, by id.
@@ -56,6 +57,17 @@ func (p *probe) changedElements(after *macos.Snapshot) int {
 	return len(d.touched) + len(d.gone)
 }
 
+// missedField reports whether the field the action was to write in holds what it held
+// before, as far as the elements tell.
+func (p *probe) missedField(after *macos.Snapshot) bool {
+	was, ok := p.nodes[p.field]
+	if !ok || after == nil {
+		return false
+	}
+	now, ok := listingOf(after.Nodes)[p.field]
+	return ok && now.value == was.value
+}
+
 func (p *probe) treeChanged(after *macos.Snapshot) bool { return p.changedElements(after) > 0 }
 
 // verdict states whether the action visibly did something, including windows it opened
@@ -76,6 +88,8 @@ func (p *probe) verdict(after *macos.Snapshot, afterPNG []byte, ignored string) 
 		}
 	}
 	switch {
+	case changed > 0 && p.missedField(after):
+		return fmt.Sprintf("Result: the field's value is as before, though %d element(s) changed: see below where the text went.", changed) + windows.String()
 	case changed > 0:
 		return fmt.Sprintf("Result: confirmed, %d element(s) changed.", changed) + windows.String()
 	case windows.Len() > 0:

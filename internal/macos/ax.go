@@ -31,7 +31,7 @@ type Node struct {
 	Selected  bool     `json:"selected"`
 	Disabled  bool     `json:"disabled"`
 	Menu      bool     `json:"menu"` // item of an open context or pop-up menu
-	Rich      bool     `json:"rich"` // web rich-text editor (contenteditable)
+	Rich      bool     `json:"rich"` // web rich-text editor (contenteditable), or a page that is one
 	More      int      `json:"more"` // descendants left out by an overview
 	Window    uint32   `json:"window"`
 }
@@ -116,6 +116,17 @@ func AXFocusedWindow(pid int) uint32 {
 	return uint32(C.ucu_ax_focused_window(C.int(pid)))
 }
 
+// AXKeysTo has the app's keys go to a window, when they go to another, and returns the
+// window that still takes them, or 0 when it is this one or nobody can tell. The app stays
+// behind and its windows keep their order. Without change it only looks, as for a window
+// on another desktop.
+func AXKeysTo(pid int, wid uint32, change bool) uint32 {
+	if Quiet(pid) {
+		return 0
+	}
+	return uint32(C.ucu_ax_keys_to(C.int(pid), C.uint32_t(wid), cbool(change)))
+}
+
 // AXHits reports what a hit test at a screen point says about an element: 1 when it
 // gives the element, a part of it or its container; 0 when something else lies there;
 // -1 when the app gives no answer.
@@ -146,6 +157,16 @@ func AXFocused(pid int, wid uint32) *Node {
 		return nil
 	}
 	return n
+}
+
+// AXSuggestionOf tells whether an element a page names as its focused one is a suggestion
+// shown for a text field, which keeps the keys: 1 when it is, 0 when it is none, and -1 when
+// it is in a list the page does not tie to the field.
+func AXSuggestionOf(pid int, wid uint32, at, field int) int {
+	if Quiet(pid) {
+		return 0
+	}
+	return int(C.ucu_ax_suggestion_of(C.int(pid), C.uint32_t(wid), C.int(at), C.int(field)))
 }
 
 // AXForeign reports whether another process draws the element in this window (System

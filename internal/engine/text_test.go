@@ -3,7 +3,10 @@ package engine
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+
+	"ucu/internal/macos"
 )
 
 // A label of only spaces names no element; typing must not then focus nothing (it crashed
@@ -34,6 +37,7 @@ func (f *fakeField) write(way, line string) error {
 func (f *fakeField) insert(line string) error { return f.write("insert", line) }
 func (f *fakeField) splice(line string) error { return f.write("splice", line) }
 func (f *fakeField) keys(line string)         { _ = f.write("keys", line) }
+func (f *fakeField) ready() error             { return nil }
 func (f *fakeField) enter()                   { f.writes = append(f.writes, "enter") }
 
 // A password field shows no value, so a write cannot be read back; retrying typed the
@@ -64,5 +68,79 @@ func TestPasswordWrittenOnce(t *testing.T) {
 	writeSecret(f, false, "pw\n")
 	if !slices.Equal(f.writes, []string{"insert:pw", "enter"}) {
 		t.Errorf("password then Return: %v", f.writes)
+	}
+}
+
+// fakeForm is a page with a user name and a password field whose focus a click on the
+// password field does not move. Keys go where the focus is.
+type fakeForm struct {
+	fakeField
+	focus, user, password string
+}
+
+func (f *fakeForm) ready() error {
+	if f.focus != "password" {
+		return errors.New("the focus is elsewhere")
+	}
+	return nil
+}
+func (f *fakeForm) keys(line string) {
+	if f.focus == "user" {
+		f.user += line
+	} else {
+		f.password += line
+	}
+}
+func (f *fakeForm) enter() { f.keys("\n") }
+
+// A page ignored the click on a password field, and the password went into the user name, in
+// the clear, and was reported as typed (2026-12-12). Keys, Return among them, are sent only
+// once the field has the focus, whether it takes a write or only keys.
+func TestPasswordNotTypedElsewhere(t *testing.T) {
+	for name, byKeys := range map[string]bool{"a field that takes keys alone": true, "a field written into": false} {
+		f := &fakeForm{fakeField: fakeField{refuse: map[string]bool{"insert": byKeys, "splice": byKeys}}, focus: "user"}
+		writeSecret(f, true, "pw\n")
+		if f.user != "" {
+			t.Errorf("%s: without the focus, the user name holds %q", name, f.user)
+		}
+		f.focus = "password"
+		writeSecret(f, true, "pw\n")
+		if f.user != "" || !strings.HasSuffix(f.password, "\n") {
+			t.Errorf("%s: with the focus, user name %q, password %q", name, f.user, f.password)
+		}
+	}
+}
+
+// Keys follow the focus, so they are sent for a field only when the focus is in it.
+func TestKeysGo(t *testing.T) {
+	field := macos.Node{ID: 7, Role: "AXTextField", TextInput: true, Web: true, Window: 1, X: 100, Y: 100, W: 200, H: 30}
+	with := func(change func(*macos.Node)) *macos.Node { n := field; change(&n); return &n }
+	password := with(func(n *macos.Node) { n.ID, n.Sub, n.Y = 8, "AXSecureTextField", 140 })
+	native := with(func(n *macos.Node) { n.Web = false })
+	focused := with(func(n *macos.Node) { n.Focused = true })
+	page := &macos.Node{ID: 1, Role: "AXWebArea", Web: true, Window: 1, W: 800, H: 600}
+	window := &macos.Node{ID: 2, Role: "AXWindow", Window: 1}
+	inside := with(func(n *macos.Node) { n.ID, n.X, n.W = 9, 110, 150 })
+	for _, c := range []struct {
+		name  string
+		n, at *macos.Node
+		want  destination
+	}{
+		{"the field", &field, &field, intoField},
+		{"the text of a combo box", &field, inside, intoField},
+		{"the editor around it", inside, &field, intoField},
+		{"a suggestion below it", focused, &macos.Node{ID: 3, Role: "AXStaticText", Web: true, Window: 1}, intoField},
+		{"the same place in another window", native, with(func(n *macos.Node) { n.ID, n.Window = 5, 2 }), elsewhere},
+		{"the user name, for the password", password, &field, elsewhere},
+		{"the page", &field, page, elsewhere},
+		{"a text next to a password, over it", with(func(n *macos.Node) { n.Sub = "AXSecureTextField" }), inside, elsewhere},
+		{"another field of a native app", native, with(func(n *macos.Node) { n.ID, n.Y = 5, 300 }), elsewhere},
+		{"a window", native, window, untold},
+		{"a window, for a password", password, window, untold},
+		{"nothing", password, nil, untold},
+	} {
+		if got := keysGo(c.n, c.at); got != c.want {
+			t.Errorf("focus in %s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

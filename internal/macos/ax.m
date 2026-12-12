@@ -157,6 +157,29 @@ char *ucu_ax_focused(int pid, uint32_t wid) {
     }
 }
 
+// Chromium names the option aria-activedescendant points at as the focused element, says it
+// has the focus, and that the field, which gets the keys, has none (measured 2026-12-12).
+// What tells is that the field links to the list the option is in.
+int ucu_ax_suggestion_of(int pid, uint32_t wid, int at, int field) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef option = ucu_lookup(pid, wid, at, NULL, NULL), input = ucu_lookup(pid, wid, field, NULL, NULL);
+        if (!option || !input) return 0;
+        NSMutableArray *linked = [NSMutableArray array];
+        for (NSString *name in @[@"AXOwns", (__bridge NSString *)kAXLinkedUIElementsAttribute]) {
+            id some = ucu_attr(input, (__bridge CFStringRef)name);
+            if ([some isKindOfClass:NSArray.class]) [linked addObjectsFromArray:some];
+        }
+        BOOL listed = NO;
+        id cur = (__bridge id)option;
+        for (int i = 0; cur && i < 10; i++, cur = ucu_attr((__bridge AXUIElementRef)cur, kAXParentAttribute)) {
+            if ([linked containsObject:cur]) return 1;
+            listed = listed || [ucu_attr((__bridge AXUIElementRef)cur, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXListRole];
+        }
+        return listed ? -1 : 0;
+    }
+}
+
 static NSString *ucu_ax_name(const char *action) {
     NSString *a = [NSString stringWithUTF8String:action];
     return [a hasPrefix:@"AX"] ? a : [@"AX" stringByAppendingString:a];
@@ -272,6 +295,10 @@ int ucu_ax_set_value(int pid, uint32_t wid, int ident, const char *value, char *
     }
 }
 
+static BOOL ucu_is_secure(AXUIElementRef el) {
+    return [ucu_attr(el, kAXSubroleAttribute) isEqual:(__bridge NSString *)kAXSecureTextFieldSubrole];
+}
+
 // Inserts text at the element's insertion point through accessibility: no key events,
 // so input methods cannot compose it.
 int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char **err) {
@@ -279,6 +306,10 @@ int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char 
     @synchronized(ucu_ax_lock(pid)) {
         AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
         if (!el) return 0;
+        if (ucu_is_secure(el)) { // AppKit's says it took the text and stays empty (macOS 27.2, 2026-12-12)
+            ucu_set_err(err, @"a password field takes no insertion");
+            return 0;
+        }
         NSString *s = [NSString stringWithUTF8String:text];
         AXError e = AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute, (__bridge CFTypeRef)s);
         if (e != kAXErrorSuccess) {
@@ -299,6 +330,13 @@ int ucu_ax_splice_value(int pid, uint32_t wid, int ident, const char *text, char
         if (!el) return 0;
         NSString *current = ucu_attr(el, kAXValueAttribute);
         if (![current isKindOfClass:NSString.class]) current = @"";
+        // A password reads as dots, which would be written back in its place. In an empty field
+        // only Chromium tells the page of it: WebKit shows the dots, and the page sends an empty
+        // password (macOS 27.2, 2026-12-12). Keys do it, which no input method composes there.
+        if (ucu_is_secure(el) && (current.length || !ucu_chromium(pid))) {
+            ucu_set_err(err, @"this password field takes keys only");
+            return 0;
+        }
         CFRange sel = CFRangeMake((CFIndex)current.length, 0);
         id range = ucu_attr(el, kAXSelectedTextRangeAttribute);
         if (range) AXValueGetValue((__bridge AXValueRef)range, kAXValueTypeCFRange, &sel);

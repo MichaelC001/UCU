@@ -60,6 +60,7 @@ internal/
     webconfirm.go            网页上的点击和填写：危险操作和支付页面的确认，与桌面工具同一套判断
     website.go               网站：授权的单位，请求和查询授权
     text.go                  type_text、press_key、set_value，兼顾输入法的文字输入
+    field.go                 字进哪个框：指定的窗口接收按键，指定的框有焦点才打；密码框的写入和结果判断
     system.go                list_apps（带窗口数目）、list_windows（不指定应用时只给所有窗口的标题）、open_app、perform_action、invoke_menu、get_app_state 参数、manage_window
     verify.go                动作前后对比：元素树、截图局部像素、打开或关闭的窗口
     focus.go                 会打开菜单的操作：授权检查、等待用户停手、20 秒自动关闭；后台动作后的焦点保护，前台操作开始时作废
@@ -124,6 +125,7 @@ test/e2e/                    端到端测试（构建标签 e2e）
   devtools_test.go           经 Chrome 开发者工具的管道，在无界面浏览器里替用户做手动操作（拖出组、关标签页、查窗口）
   extension_test.go          浏览器扩展：无界面浏览器里的开页、标签组、点出来的新页、会话结束时关页、网页里的拖动和长按；有界面的网页光标（需 UCU_E2E_FOCUS=1）
   e2e_test.go                AppKit、SwiftUI、Chrome、Electron、WebKit、MCP 各项测试
+  typing_test.go             打字进哪个框：登录页、原生密码框、同一应用的两个窗口，开着和没开输入法各一遍；真实 Chrome 的登录页（需 UCU_E2E_FOCUS=1）
   find_test.go               find、wait_for、batch、按文字指定、list_menus、zoom、annotate
   actions_test.go            动作结果核对、菜单授权、前台兜底、浏览器（转移焦点的部分需 UCU_E2E_FOCUS=1）
   control_test.go            应用授权、倒计时确认、交给用户、暂停（暂停快捷键的测试需 UCU_E2E_FOCUS=1）

@@ -35,7 +35,8 @@ What each file does is in [DETAILS.md](../DETAILS.md) (in Chinese).
   - with an input method on (such as Pinyin), native text fields get the text inserted at the caret through accessibility;
   - web text fields get the text spliced in at the caret and written back whole, so the page receives a trusted input event;
   - rich text editors do not accept that, so the text is sent whole in key events and read back to check;
-  - the input method is never involved, and the clipboard is never touched.
+  - the input method is never involved, and the clipboard is never touched;
+  - before any key is sent, UCU checks that the named field has the focus; if not, it types nothing and tells the agent where the focus is, so a password cannot end up in the user name.
 - **Stable element numbers:** an element keeps its number while it exists. After a daemon restart, numbering starts from a new point, so an old number fails instead of pointing at another element.
 - **One coordinate system:** the screenshot scale depends only on the window size, and screenshots from reading state and from actions share the same pixel coordinates.
 - **Yields to you:** if the app you are using is the target, the action waits until you pause; while you work in another app, agents carry on.

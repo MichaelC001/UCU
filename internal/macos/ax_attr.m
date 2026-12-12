@@ -93,8 +93,12 @@ NSMutableDictionary *ucu_node_json(AXUIElementRef el, int ident, NSString *role,
     if (web) n[@"web"] = @YES;
     BOOL textInput = ucu_is_text_input(role, subrole);
     if (textInput) n[@"text_input"] = @YES;
-    // Rich editors (contenteditable) do not report value writes to the page as input.
-    if (web && textInput && ucu_is_rich_editor(el, role)) n[@"rich"] = @YES;
+    // Rich editors (contenteditable) do not report value writes to the page as input. A page
+    // that is one as a whole (designMode) is a web area whose value can be written.
+    Boolean settable = false;
+    if (web && (textInput ? ucu_is_rich_editor(el, role)
+                          : [role isEqualToString:@"AXWebArea"] && AXUIElementIsAttributeSettable(el, kAXValueAttribute, &settable) == kAXErrorSuccess && settable))
+        n[@"rich"] = @YES;
     return n;
 }
 

@@ -49,11 +49,17 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 		if node, err = elementFor(t, a.Element, a.Target, ""); err != nil {
 			return errorResult("%v", err)
 		}
-	} else {
-		node = macos.AXFocused(t.app.PID, t.win.ID)
 	}
 	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
 		return errorResult("%v", err)
+	}
+	if !named {
+		if err := aimKeys(t, a.appArgs); err != nil {
+			return errorResult("%v", err)
+		}
+		if node, err = focusedElement(t, a.Foreground); err != nil {
+			return errorResult("%v", err)
+		}
 	}
 	if err := e.confirmPayment(session, t, node); err != nil {
 		return errorResult("%v", err)
@@ -62,6 +68,15 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 	e.begin(t, 0, 0, false, &opt)
 	if node != nil && node.W > 0 {
 		e.moveCursor(session, node.X+node.W/2, node.Y+node.H/2, t.win.ID)
+	}
+	// Text on one line is told by the field it went into: a Return may send the form, and
+	// the field with it.
+	var blank []byte
+	watched := node != nil && node.TextInput && !strings.Contains(a.Text, "\n")
+	rest := func() {
+		if watched && secret(node) {
+			blank = restingField(t, node)
+		}
 	}
 	if a.Foreground {
 		var points [][2]float64
@@ -74,7 +89,10 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 				macos.HIDClick(p[0], p[1], 0, 1)
 				time.Sleep(80 * time.Millisecond)
 			}
-			typeErr = typeForeground(t, a.Text)
+			if _, typeErr = (axField{t, node}).focus(); typeErr == nil {
+				rest()
+				typeErr = typeForeground(t, a.Text)
+			}
 		})
 		if err == nil {
 			err = typeErr
@@ -84,6 +102,9 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 			return errorResult("typing failed: %v", err)
 		}
 		settle()
+		if watched {
+			opt.judge(t, node, named, blank)
+		}
 		return e.state(t, fmt.Sprintf("Typed %d characters into %s via %s.", len([]rune(a.Text)), describeTarget(node, t), foregroundMethod), opt)
 	}
 	if named {
@@ -93,15 +114,19 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
+	rest()
 	method, err := insertText(t, node, a.Text)
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("typing failed: %v", err)
 	}
 	settle()
+	if watched {
+		opt.judge(t, node, named, blank)
+	}
 
 	note := fmt.Sprintf("Typed %d characters into %s via %s.", len([]rune(a.Text)), describeTarget(node, t), method)
-	if node != nil && !node.Web && node.Sub != "AXSecureTextField" && !strings.Contains(a.Text, "\n") {
+	if node != nil && !node.Web && !secret(node) && !strings.Contains(a.Text, "\n") {
 		if fresh, err := macos.AXInfo(t.app.PID, t.win.ID, node.ID); err == nil {
 			if v, ok := fresh.Value.(string); ok && !strings.Contains(v, a.Text) {
 				note += " Warning: the field's value does not contain the typed text; check the screenshot."
@@ -125,7 +150,8 @@ func describeTarget(n *macos.Node, t target) string {
 // web fields (Chromium reports that as an input event). A field that takes neither, as
 // rich-text editors do, gets the text as whole strings in key events, which is not a
 // key an input method composes; it is read back, since that is not certain. A password
-// field is the exception (writeSecret). "\n" presses Return.
+// field is the exception (writeSecret). "\n" presses Return. Keys, Return among them, go
+// wherever the focus is, so none is sent before the field has it (axField.ready).
 func insertText(t target, n *macos.Node, text string) (string, error) {
 	pid, wid := t.app.PID, t.win.ID
 	if n == nil && macos.Quiet(pid) && macos.InputMethodEnabled() {
@@ -140,20 +166,26 @@ func insertText(t target, n *macos.Node, text string) (string, error) {
 		}
 		return "text key events (an input method is enabled)", nil
 	}
+	f := axField{t, n}
 	if !macos.InputMethodEnabled() || n == nil || !n.TextInput {
+		if err := f.ready(); err != nil {
+			return "", fmt.Errorf("%w; nothing was typed", err)
+		}
 		typeRunes(pid, text, macos.Keymap())
 		if macos.InputMethodEnabled() {
 			return "key events (an input method is enabled and may compose them; pass a text field as element)", nil
 		}
 		return "key events", nil
 	}
-	f := axField{t, n}
-	if n.Sub == "AXSecureTextField" {
-		return writeSecret(f, n.Web, text), nil
+	if secret(n) {
+		return writeSecret(f, n.Web, text)
 	}
 	method := "accessibility value"
 	for i, line := range strings.Split(text, "\n") {
 		if i > 0 {
+			if err := f.ready(); err != nil {
+				return "", fmt.Errorf("%w; Return was not pressed after line %d, and nothing after it was typed", err, i)
+			}
 			f.enter()
 		}
 		if line == "" {
@@ -184,6 +216,9 @@ func insertText(t target, n *macos.Node, text string) (string, error) {
 				}
 			}
 		}
+		if err := f.ready(); err != nil {
+			return "", fmt.Errorf("%w; the text was not typed", err)
+		}
 		f.keys(line)
 		if valueContains(t, n, line) {
 			method = "text key events"
@@ -192,57 +227,6 @@ func insertText(t target, n *macos.Node, text string) (string, error) {
 		return "", fmt.Errorf("this field did not take the text in the background (an input method is enabled, and it may have composed the key events); retry with foreground=true (it pastes the text)")
 	}
 	return method, nil
-}
-
-// writeSecret writes into a password field, which shows no value: nothing written to it
-// can be read back, and retrying typed the password two or three times. Each line is
-// written once, by the first way the field accepts.
-func writeSecret(f textField, web bool, text string) string {
-	method := "accessibility value"
-	for i, line := range strings.Split(text, "\n") {
-		if i > 0 {
-			f.enter()
-		}
-		switch {
-		case line == "":
-		case !web && f.insert(line) == nil:
-			method = "accessibility text insertion"
-		case f.splice(line) == nil:
-			method = "accessibility value"
-		default:
-			f.keys(line)
-			method = "text key events"
-		}
-	}
-	return method + " (a password field shows no value, so it was written once and not read back)"
-}
-
-// textField is a text field as insertText writes into it; axField is the real one.
-type textField interface {
-	insert(line string) error // at the caret
-	splice(line string) error // into the value
-	keys(line string)         // as whole strings in key events
-	enter()                   // Return
-}
-
-type axField struct {
-	t target
-	n *macos.Node
-}
-
-func (f axField) insert(line string) error {
-	return macos.AXInsertText(f.t.app.PID, f.t.win.ID, f.n.ID, line)
-}
-
-func (f axField) splice(line string) error {
-	return macos.AXSpliceValue(f.t.app.PID, f.t.win.ID, f.n.ID, line)
-}
-
-func (f axField) keys(line string) { typeStrings(f.t.app.PID, line) }
-
-func (f axField) enter() {
-	pressCombo(f.t.app.PID, KeyCombo{Code: 36})
-	time.Sleep(60 * time.Millisecond)
 }
 
 // typeStrings sends text as key events that carry whole strings instead of key codes,
@@ -342,6 +326,9 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
 		return errorResult("%v", err)
 	}
+	if err := aimKeys(t, a.appArgs); err != nil {
+		return errorResult("%v", err)
+	}
 	focused := macos.AXFocused(t.app.PID, t.win.ID)
 	if focused != nil {
 		// Return or Space on a focused button presses it.
@@ -420,6 +407,9 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 	n, err := elementFor(t, a.Element, a.Target, "")
 	if err == nil && n == nil {
 		err = fmt.Errorf("pass element (an id from get_app_state) or target (its label)")
+	}
+	if err == nil && secret(n) {
+		err = fmt.Errorf("a password field accepts a value written directly and may stay empty, so nothing was written; use type_text")
 	}
 	if err != nil {
 		return errorResult("%v", err)

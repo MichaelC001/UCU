@@ -175,6 +175,55 @@ uint32_t ucu_ax_focused_window(int pid) {
     }
 }
 
+// Whether a window is one an app works in, as opposed to a palette, a popover or a list
+// of suggestions, which show while another window keeps the keys.
+static BOOL ucu_takes_keys(AXUIElementRef win) {
+    NSString *subrole = ucu_attr(win, kAXSubroleAttribute);
+    return [subrole isEqual:(__bridge NSString *)kAXStandardWindowSubrole] || [subrole isEqual:(__bridge NSString *)kAXDialogSubrole];
+}
+
+// The window the app's keys go to, when it is neither this one nor one that belongs to it
+// (its sheet, the alert it shows); else 0.
+static uint32_t ucu_keys_elsewhere(int pid, AXUIElementRef app, uint32_t wid) {
+    id focused = ucu_attr(app, kAXFocusedWindowAttribute);
+    if (!focused || !ucu_takes_keys((__bridge AXUIElementRef)focused)) return 0;
+    uint32_t at = 0;
+    for (id cur = focused; cur; cur = ucu_attr((__bridge AXUIElementRef)cur, kAXParentAttribute)) {
+        if ([ucu_attr((__bridge AXUIElementRef)cur, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXApplicationRole]) break;
+        uint32_t got = ucu_window_id_of((__bridge AXUIElementRef)cur);
+        if (got == wid) return 0;
+        if (!at) at = got;
+    }
+    return at && ucu_hosted_window(pid, wid, NULL) != at ? at : 0;
+}
+
+// Has the app's keys go to a window when they go to another of its windows. Making it the
+// main window moves them in an app that is not in front, for AppKit, WebKit and Chromium
+// alike, and leaves the order of the windows as it is (measured on macOS 27, 2026-12-12).
+// Telling the app that the window is key (ucu_key_hold) does so only while no other window
+// of it was told the same. Returns the window that takes the keys in the end, 0 when it is
+// this one or the app does not tell.
+uint32_t ucu_ax_keys_to(int pid, uint32_t wid, int change) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        uint32_t other = ucu_keys_elsewhere(pid, app, wid);
+        AXUIElementRef win = other ? ucu_window_element(app, wid) : NULL;
+        if (win && !ucu_takes_keys(win)) other = 0;
+        if (win && other && change && ![ucu_attr(win, kAXMinimizedAttribute) boolValue] &&
+            AXUIElementSetAttributeValue(win, kAXMainAttribute, kCFBooleanTrue) == kAXErrorSuccess) {
+            for (int i = 0; i < 10 && other; i++) {
+                usleep(30000);
+                other = ucu_keys_elsewhere(pid, app, wid);
+            }
+        }
+        if (win) CFRelease(win);
+        CFRelease(app);
+        return other;
+    }
+}
+
 // Window management through accessibility: minimize, restore, move, resize, and raise
 // within the app (without activating the app). Minimized windows stay in AXWindows,
 // so they can be restored even though they cannot be captured.

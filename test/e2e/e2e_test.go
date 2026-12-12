@@ -205,7 +205,9 @@ func TestChrome(t *testing.T) {
 	testWeb(t, pid, win, "chrome")
 }
 
-func TestElectron(t *testing.T) {
+// openElectron shows pages in Electron, one window each, side by side.
+func openElectron(t *testing.T, pages ...string) (int, macos.Window) {
+	t.Helper()
 	appPath := cachedPath("UCU_E2E_ELECTRON", "electron/node_modules/electron/dist/Electron.app")
 	if appPath == "" {
 		t.Skip("Electron not found; run test/e2e/setup.sh")
@@ -213,16 +215,28 @@ func TestElectron(t *testing.T) {
 	dir := filepath.Join(root, "test/e2e/fixtures/electron")
 	profile := filepath.Join(work, "electron-profile") // its data, and a path the suite ends it by
 	t.Cleanup(func() { endProcesses(profile) })
-	pid, win := launch(t, appPath, "MacOS/Electron "+dir, dir, "--user-data-dir="+profile, "--url="+webURL+"?host=electron",
-		"--x="+ftoa(originX), "--y="+ftoa(originY+440))
+	args := []string{dir, "--user-data-dir=" + profile, "--url=" + pages[0], "--x=" + ftoa(originX), "--y=" + ftoa(originY+440)}
+	if len(pages) > 1 {
+		args = append(args, "--second="+pages[1])
+	}
+	return launch(t, appPath, "MacOS/Electron "+dir, args...)
+}
+
+// openWebKit shows a page in WebKit (Safari's engine) in a fixture window, without Safari or
+// its data.
+func openWebKit(t *testing.T, page string) (int, macos.Window) {
+	t.Helper()
+	app := fixtureApp("EvalWebKit", "webkit.swift")
+	return launch(t, app, app+"/Contents/MacOS/EvalWebKit", page, ftoa(originX+480), ftoa(originY+440), "560", "620")
+}
+
+func TestElectron(t *testing.T) {
+	pid, win := openElectron(t, webURL+"?host=electron")
 	testWeb(t, pid, win, "electron")
 }
 
-// WebKit (Safari's engine) in a fixture window, without Safari or its data.
 func TestWebKit(t *testing.T) {
-	app := fixtureApp("EvalWebKit", "webkit.swift")
-	pid, win := launch(t, app, app+"/Contents/MacOS/EvalWebKit", webURL+"?host=webkit",
-		ftoa(originX+480), ftoa(originY+440), "560", "620")
+	pid, win := openWebKit(t, webURL+"?host=webkit")
 	testWeb(t, pid, win, "webkit")
 }
 
