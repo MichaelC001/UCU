@@ -2,6 +2,24 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.2.2
+
+- Fixed text going into the wrong field: when the click on a field had no effect, a password could end up in the user name, in the clear. UCU now types only when the field it was given has the focus; otherwise it types nothing and tells the agent where the focus is.
+- Fixed text meant for one window of an app going into another window of the same app.
+- Fixed text reported as typed that never arrived: passwords in native apps and Safari while an input method is enabled, and text for a page where no field has the focus.
+- Fixed background clicks on web pages reaching the page twice, which broke up double clicks.
+- Fixed approval requests that stayed on the screen after the agent had stopped waiting; a request already waiting now follows a rule you change in the meantime.
+- Added Antigravity to the agents that connect with one click in the main window.
+- Improved approvals: an agent asked which windows are open now needs one approval for all window titles instead of one for each app, and none to count the windows. The contents of each app still need their own.
+
+- 修复了文字打进别的输入框的问题：点击输入框没有生效时，密码可能以明文打进账号框。现在只有焦点确实在指定的框里才会打字，否则一个字也不打，并告诉智能体焦点在哪里。
+- 修复了同一个应用开着几个窗口时，文字打进另一个窗口的问题。
+- 修复了文字没有打进去却报告成功的问题：启用了输入法时在原生应用和 Safari 里填密码，以及网页里没有输入框获得焦点时打字。
+- 修复了后台点击网页时网页收到两次点击、双击因此被打断的问题。
+- 修复了智能体不再等待后授权请求仍留在屏幕上的问题；正在等待的请求会按你新改的规则处理。
+- 添加了 Antigravity：在主窗口里点一下就能接入。
+- 提升了授权：智能体要知道开着哪些窗口时，所有窗口的标题只问一次，不再每个应用各问一次；只数窗口数目时不用问。查看和操作每个应用的内容仍然要单独授权。
+
 ## 0.2.1
 
 - Improved the Apps and Websites list in the main window: apps and websites are now on two lists you switch between.
