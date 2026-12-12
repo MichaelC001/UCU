@@ -135,9 +135,5 @@ func standDown(pid int) {
 	focusGuards.Unlock()
 }
 
-// inFront reports whether the app has the keyboard. A Chromium app that is starting
-// answers no accessibility calls, and then the app in front tells.
-func inFront(pid int) bool {
-	kb := macos.KeyboardPID()
-	return kb == pid || (kb == 0 && macos.FrontmostPID() == pid)
-}
+// inFront reports whether the app has the keyboard.
+func inFront(pid int) bool { return macos.KeyboardPID() == pid }

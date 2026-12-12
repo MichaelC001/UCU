@@ -18,8 +18,11 @@ static void ucu_hid_post(CGEventRef e) {
     CFRelease(e);
 }
 
-// The app that receives the keyboard right now, read from accessibility. Unlike
-// NSWorkspace.frontmostApplication it is never stale.
+// The app that receives the keyboard right now, read from accessibility, which, unlike
+// NSWorkspace.frontmostApplication, is never stale. It names none while Chrome is in front
+// with its accessibility off (macOS 27.2, 2026-12-04): the front process by the window
+// server answers then, or foreground input would have no app to give the front back to
+// (the user's Chrome stayed behind, 2026-12-12).
 int ucu_keyboard_pid(void) {
     // Asking accessibility may reach the app itself: one never reached that way is
     // named by the window server, which knows the front process as well.
@@ -33,7 +36,7 @@ int ucu_keyboard_pid(void) {
         CFRelease(app);
     }
     CFRelease(sys);
-    return pid;
+    return pid ?: front;
 }
 
 // Fallback when an app ignores a normal activation request (Chromium sometimes does):
@@ -71,13 +74,7 @@ int ucu_same_app(int pid, int other) {
     return [holder hasPrefix:@"/System/Library/ExtensionKit/Extensions/"] && ucu_frontmost_pid() == pid;
 }
 
-// Whether the app has the keyboard. Accessibility names no focused app while Chrome is in
-// front with its accessibility off (measured 2026-12-04, macOS 27.2): then the window
-// server's front process answers.
-int ucu_has_keyboard(int pid) {
-    int kb = ucu_keyboard_pid();
-    return ucu_same_app(pid, kb) || (kb == 0 && ucu_frontmost_pid() == pid);
-}
+int ucu_has_keyboard(int pid) { return ucu_same_app(pid, ucu_keyboard_pid()); }
 
 // The app's frontmost window on screen, or 0: the one it comes back with when no window
 // is named (the user's app, given back after foreground input).

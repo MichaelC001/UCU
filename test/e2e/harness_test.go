@@ -273,15 +273,23 @@ func cachedApp(name, src string) string {
 	return app
 }
 
+// frontPID finds the pid in what lsappinfo prints: "pid"=123 once, and among much else
+// pid = 123 on macOS 27.2 (2026-12-12).
+var frontPID = regexp.MustCompile(`\bpid"?\s*=\s*"?(\d+)`)
+
 // frontApp returns the pid and bundle path of the app in front, read fresh from
 // LaunchServices (this process has no AppKit run loop to keep NSWorkspace current).
 func frontApp() (int, string) {
 	asn, err := exec.Command("lsappinfo", "front").Output()
 	if err != nil {
-		return 0, ""
+		panic(err)
 	}
 	out, _ := exec.Command("lsappinfo", "info", "-only", "pid", strings.TrimSpace(string(asn))).Output()
-	pid, _ := strconv.Atoi(strings.Trim(strings.TrimPrefix(strings.TrimSpace(string(out)), `"pid"=`), `"`))
+	m := frontPID.FindSubmatch(out)
+	if m == nil { // every check that the front stayed would pass, 0 being 0
+		panic(fmt.Sprintf("lsappinfo tells no pid: %q", out))
+	}
+	pid, _ := strconv.Atoi(string(m[1]))
 	apps, _ := macos.Apps()
 	for _, a := range apps {
 		if a.PID == pid {
