@@ -4,7 +4,7 @@
 GOARCH ?= arm64
 GOENV := GOARCH=$(GOARCH) GOFLAGS=-trimpath CGO_ENABLED=1 CC="clang -arch $(GOARCH)" CGO_CFLAGS="-O2 -g -mmacosx-version-min=14.0" CGO_LDFLAGS="-mmacosx-version-min=14.0"
 
-.PHONY: build extension app icon test vet e2e install clean cursor-preview window-preview version
+.PHONY: build extension app icon test vet e2e install clean cursor-preview window-preview readme-window window-preview-tool version
 
 # UCU's identity: bundle identifier, browser host, extension key, command, team.
 include internal/identity/identity.env
@@ -96,13 +96,21 @@ cursor-preview:
 
 # The UCU window with made-up data, in both languages, light and dark, to bin/window-preview.
 # Nothing shows on screen; the terminal needs the Screen Recording permission.
-window-preview:
-	mkdir -p bin/window-preview
-	cp -R packaging/l10n/ bin/window-preview/
-	clang -arch $(GOARCH) -fobjc-arc -mmacosx-version-min=14.0 -Iinternal/macos test/visual/window_preview.m \
-		-framework AppKit -framework QuartzCore -framework CoreImage -framework IOKit -framework UniformTypeIdentifiers \
-		-framework ApplicationServices -o bin/window-preview/draw
-	swiftc -parse-as-library -O test/visual/window_still.swift -o bin/window-preview/still
+window-preview: window-preview-tool
 	for lang in en zh-Hans; do for look in light dark; do \
 		bin/window-preview/draw bin/window-preview/$$lang-$$look.png bin/window-preview/still $$look -AppleLanguages "($$lang)" || exit 1; \
 	done; done
+
+# The README's pictures of the window. The version shown is this one, or VERSION=0.2.2. Apps'
+# icons follow the Mac's icon style; fixed here, so a picture changes only where UCU did.
+readme-window: window-preview-tool
+	bin/window-preview/draw docs/images/window.png "" readme -AppleLanguages "(en)" -AppleIconAppearanceTheme ClearDark
+	bin/window-preview/draw docs/images/window.zh-CN.png "" readme -AppleLanguages "(zh-Hans)" -AppleIconAppearanceTheme ClearDark
+
+window-preview-tool:
+	mkdir -p bin/window-preview
+	cp -R packaging/l10n/ bin/window-preview/
+	clang -arch $(GOARCH) -fobjc-arc -mmacosx-version-min=14.0 -Iinternal/macos -DUCU_VERSION='"$(VERSION)"' test/visual/window_preview.m \
+		-framework AppKit -framework QuartzCore -framework CoreImage -framework IOKit -framework UniformTypeIdentifiers \
+		-framework ApplicationServices -o bin/window-preview/draw
+	swiftc -parse-as-library -O test/visual/window_still.swift -o bin/window-preview/still

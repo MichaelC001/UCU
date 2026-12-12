@@ -136,7 +136,7 @@ test/e2e/                    端到端测试（构建标签 e2e）
   setup.sh                   下载 Chrome for Testing 和 Electron 到 .cache
 test/visual/
   cursor_preview.m           离屏渲染光标的外观和运动（make cursor-preview）
-  window_preview.m           用假数据离屏画出整个 UCU 窗口，中英文、深浅色各一张（make window-preview，输出到 bin/window-preview，要有一块比窗口高的屏幕）
+  window_preview.m           用假数据离屏画出整个 UCU 窗口，中英文、深浅色各一张（make window-preview，输出到 bin/window-preview，要有一块比窗口高的屏幕）；首页的窗口图也由它画（make readme-window，输出到 docs/images）
   window_still.swift         把窗口连同底板合成截图，玻璃材质才有真实的样子
   frames.swift               把录屏拆成逐帧拼图
 docs/reference.md            参考（英文；中文在 reference.zh-CN.md）：接入、命令行、工具、设置、浏览器扩展、已知限制

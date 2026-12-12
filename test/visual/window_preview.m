@@ -2,7 +2,8 @@
 // anything: the window sits below the wallpaper, over a plain backdrop, and window_still
 // has the window server compose the two, so the glass shows what is behind it (a capture of
 // the window alone turns glass grey). It needs a display at least as tall as the window.
-// Usage: window_preview <out.png> <window_still> [dark] -AppleLanguages '(zh-Hans)'
+// Usage: window_preview <out.png> <window_still> [light|dark|readme] -AppleLanguages '(zh-Hans)'
+// readme is the README's picture: light, the websites shown, the window alone with its shadow.
 // The window's sources are compiled in here, so this follows them; the state is the JSON
 // internal/control/status.go pushes.
 #import <objc/runtime.h>
@@ -15,6 +16,7 @@
 #include "approvals.m"
 
 static UCUState *gState;
+static BOOL gReadme;
 UCUState *ucu_status_state(void) { return gState; }
 void ucu_status_send(NSString *action, NSString *arg) {}
 void ucu_status_highlight(BOOL on) {}
@@ -22,17 +24,24 @@ NSString *ucu_site_input(NSString *text, BOOL *listed) { return @""; }
 
 static NSString *T(NSString *k) { return NSLocalizedString(k, nil); }
 
+static NSDictionary *site(NSString *label, NSString *key, BOOL allow, NSString *domain) {
+    return @{@"label": label, @"key": key, @"allow": @(allow), @"domain": domain};
+}
+
 static void makeState(void) {
     int64_t now = (int64_t)NSDate.date.timeIntervalSince1970;
     BOOL zh = [NSBundle.mainBundle.preferredLocalizations.firstObject hasPrefix:@"zh"];
     NSString *calc = zh ? @"计算器" : @"Calculator", *edit = zh ? @"文本编辑" : @"TextEdit", *messages = zh ? @"信息" : @"Messages";
+    NSArray *websites = @[
+        site(@"example.com", @"site:*.example.com", YES, @"example.com"), site(@"mail.example.com", @"site:mail.example.com", NO, @"example.com"),
+        site(@"bank.example.net", @"site:bank.example.net", NO, @"example.net"), site(@"github.com", @"site:github.com", YES, @"github.com")];
     NSDictionary *j = @{
-        @"paused": @NO, @"confirm": @YES, @"needs_input_monitoring": @NO, @"all_sites": @NO, @"version": @"0.2.1",
+        @"paused": @NO, @"confirm": @YES, @"needs_input_monitoring": @NO, @"all_sites": @NO, @"version": @UCU_VERSION,
         @"shortcut": @"esc3", @"shortcuts": @[@[@"esc3", T(@"Esc Three Times")]],
         @"activity": @[
             @{@"client": @"Claude Code", @"name": calc, @"icon": @"/System/Applications/Calculator.app", @"verb": T(@"clicking"), @"at": @(now)},
             @{@"client": @"Codex", @"name": edit, @"icon": @"/System/Applications/TextEdit.app", @"verb": T(@"typing"), @"at": @(now)}],
-        @"approvals": @[
+        @"approvals": gReadme ? websites : @[
             @{@"label": calc, @"key": @"com.apple.calculator", @"allow": @YES},
             @{@"label": edit, @"key": @"com.apple.TextEdit", @"allow": @YES},
             @{@"label": messages, @"key": @"com.apple.MobileSMS", @"allow": @NO},
@@ -74,6 +83,7 @@ static void draw(NSString *out, NSString *still) {
     hide(back, 2);
 
     UCUMainWindow *m = ucu_main();
+    m.showSites = gReadme;
     [m build];
     [m redrawIfChanged];
     [m.content layoutSubtreeIfNeeded];
@@ -88,8 +98,15 @@ static void draw(NSString *out, NSString *still) {
     activeGlass(w.contentView);
     // The apps' icons load in the background.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        NSRect r = NSInsetRect(w.frame, -30, -30);
         NSTask *t = [NSTask new];
+        if (gReadme) {
+            t.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+            t.arguments = @[@"-x", [NSString stringWithFormat:@"-l%ld", (long)w.windowNumber], out];
+            [t launchAndReturnError:nil];
+            [t waitUntilExit];
+            exit(t.terminationStatus);
+        }
+        NSRect r = NSInsetRect(w.frame, -30, -30);
         t.executableURL = [NSURL fileURLWithPath:still];
         NSMutableArray *args = [NSMutableArray arrayWithObject:@(getpid()).stringValue];
         for (NSNumber *n in @[@(NSMinX(r)), @(NSMaxY(NSScreen.screens[0].frame) - NSMaxY(r)), @(NSWidth(r)), @(NSHeight(r))]) [args addObject:n.stringValue];
@@ -104,6 +121,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *out = @(argv[1]), *still = @(argv[2]);
         BOOL dark = argc > 3 && !strcmp(argv[3], "dark");
+        gReadme = argc > 3 && !strcmp(argv[3], "readme");
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
         NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
