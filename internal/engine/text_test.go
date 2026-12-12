@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // A label of only spaces names no element; typing must not then focus nothing (it crashed
@@ -113,28 +113,28 @@ func TestPasswordNotTypedElsewhere(t *testing.T) {
 
 // Keys follow the focus, so they are sent for a field only when the focus is in it.
 func TestKeysGo(t *testing.T) {
-	field := macos.Node{ID: 7, Role: "AXTextField", TextInput: true, Web: true, Window: 1, X: 100, Y: 100, W: 200, H: 30}
-	with := func(change func(*macos.Node)) *macos.Node { n := field; change(&n); return &n }
-	password := with(func(n *macos.Node) { n.ID, n.Sub, n.Y = 8, "AXSecureTextField", 140 })
-	native := with(func(n *macos.Node) { n.Web = false })
-	focused := with(func(n *macos.Node) { n.Focused = true })
-	page := &macos.Node{ID: 1, Role: "AXWebArea", Web: true, Window: 1, W: 800, H: 600}
-	window := &macos.Node{ID: 2, Role: "AXWindow", Window: 1}
-	inside := with(func(n *macos.Node) { n.ID, n.X, n.W = 9, 110, 150 })
+	field := platform.Node{ID: 7, Role: "AXTextField", TextInput: true, Web: true, Window: 1, X: 100, Y: 100, W: 200, H: 30}
+	with := func(change func(*platform.Node)) *platform.Node { n := field; change(&n); return &n }
+	password := with(func(n *platform.Node) { n.ID, n.Sub, n.Y = 8, "AXSecureTextField", 140 })
+	native := with(func(n *platform.Node) { n.Web = false })
+	focused := with(func(n *platform.Node) { n.Focused = true })
+	page := &platform.Node{ID: 1, Role: "AXWebArea", Web: true, Window: 1, W: 800, H: 600}
+	window := &platform.Node{ID: 2, Role: "AXWindow", Window: 1}
+	inside := with(func(n *platform.Node) { n.ID, n.X, n.W = 9, 110, 150 })
 	for _, c := range []struct {
 		name  string
-		n, at *macos.Node
+		n, at *platform.Node
 		want  destination
 	}{
 		{"the field", &field, &field, intoField},
 		{"the text of a combo box", &field, inside, intoField},
 		{"the editor around it", inside, &field, intoField},
-		{"a suggestion below it", focused, &macos.Node{ID: 3, Role: "AXStaticText", Web: true, Window: 1}, intoField},
-		{"the same place in another window", native, with(func(n *macos.Node) { n.ID, n.Window = 5, 2 }), elsewhere},
+		{"a suggestion below it", focused, &platform.Node{ID: 3, Role: "AXStaticText", Web: true, Window: 1}, intoField},
+		{"the same place in another window", native, with(func(n *platform.Node) { n.ID, n.Window = 5, 2 }), elsewhere},
 		{"the user name, for the password", password, &field, elsewhere},
 		{"the page", &field, page, elsewhere},
-		{"a text next to a password, over it", with(func(n *macos.Node) { n.Sub = "AXSecureTextField" }), inside, elsewhere},
-		{"another field of a native app", native, with(func(n *macos.Node) { n.ID, n.Y = 5, 300 }), elsewhere},
+		{"a text next to a password, over it", with(func(n *platform.Node) { n.Sub = "AXSecureTextField" }), inside, elsewhere},
+		{"another field of a native app", native, with(func(n *platform.Node) { n.ID, n.Y = 5, 300 }), elsewhere},
 		{"a window", native, window, untold},
 		{"a window, for a password", password, window, untold},
 		{"nothing", password, nil, untold},

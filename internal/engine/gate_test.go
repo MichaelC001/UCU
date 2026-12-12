@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"ucu/internal/control"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // A call runs on the very app that was approved: Finder by its bundle id, whatever the
@@ -29,7 +29,7 @@ func TestSubjectPinsTheApp(t *testing.T) {
 			t.Errorf("%s runs with %v", spec, run)
 		}
 	}
-	if _, found := macos.FindApp("no such app 2026"); found {
+	if _, found := platform.FindApp("no such app 2026"); found {
 		t.Skip("an app has that name")
 	}
 	if _, _, ok, err := subjectOf(byApp, json.RawMessage(`{"app":"no such app 2026"}`)); ok || err == nil {

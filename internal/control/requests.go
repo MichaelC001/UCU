@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 const (
@@ -24,8 +24,8 @@ const (
 
 // The Mac's banners; tests show none.
 var (
-	showPrompt = macos.Prompt
-	hidePrompt = macos.DismissPrompt
+	showPrompt = platform.Prompt
+	hidePrompt = platform.DismissPrompt
 )
 
 // callWait: a call returns before the agent's own limit on a tool call (Codex: one minute).
@@ -111,8 +111,8 @@ type button struct {
 
 // promptSpec lays out a prompt's buttons for the Mac: the default first (in the given order
 // during a countdown, where Cancel leads), extras behind "more" with the destructive last.
-func promptSpec(title, message, icon, badge, tint string, buttons []button, def int, countdown float64) macos.PromptSpec {
-	spec := macos.PromptSpec{Title: title, Message: message, Default: def, Countdown: countdown, Icon: icon, Badge: badge, Tint: tint}
+func promptSpec(title, message, icon, badge, tint string, buttons []button, def int, countdown float64) platform.PromptSpec {
+	spec := platform.PromptSpec{Title: title, Message: message, Default: def, Countdown: countdown, Icon: icon, Badge: badge, Tint: tint}
 	var extras, risky []int
 	if countdown == 0 && def >= 0 && def < len(buttons) && !buttons[def].extra {
 		spec.Row = append(spec.Row, def)
@@ -449,10 +449,10 @@ func (c *Controller) RequestScreenshot(id string) ([]byte, error) {
 
 // dialogPicture is a picture of a dialog. A window other than the dialog's own counts only
 // when its text shows the dialog's title.
-func dialogPicture(d macos.SysDialog, title string) ([]byte, error) {
+func dialogPicture(d platform.SysDialog, title string) ([]byte, error) {
 	// The window that shows it may appear after the one that answers for it was found.
 	if !d.Hosted {
-		d.Shots = macos.SystemDialogShots(d.Window)
+		d.Shots = platform.SystemDialogShots(d.Window)
 	}
 	for _, shot := range d.Shots {
 		pic := drawnPicture(shot)
@@ -465,12 +465,12 @@ func dialogPicture(d macos.SysDialog, title string) ([]byte, error) {
 
 // drawnPicture is a window's picture, or nil when it shows nothing even after a moment:
 // one that has just appeared may not be drawn yet.
-func drawnPicture(shot macos.SysShot) []byte {
+func drawnPicture(shot platform.SysShot) []byte {
 	for try := 0; try < 6; try++ {
 		if try > 0 {
 			time.Sleep(200 * time.Millisecond)
 		}
-		pic, err := macos.CaptureWindow(shot.Window, int(shot.W*2), int(shot.H*2))
+		pic, err := platform.CaptureWindow(shot.Window, int(shot.W*2), int(shot.H*2))
 		if err != nil {
 			return nil
 		}
@@ -519,7 +519,7 @@ func showsTitle(png []byte, title string) bool {
 	if len(want) > 8 {
 		want = want[:8]
 	}
-	boxes, err := macos.OCR(png)
+	boxes, err := platform.OCR(png)
 	if err != nil {
 		return false
 	}
@@ -554,7 +554,7 @@ func originOf(pid int) (Origin, map[string]string) {
 		return Origin{}, nil
 	}
 	o, env := Origin{PID: pid}, map[string]string{}
-	for _, p := range macos.ProcessChain(pid) {
+	for _, p := range platform.ProcessChain(pid) {
 		o.Chain = append(o.Chain, Proc{p.PID, p.Path})
 		for k, v := range p.Env {
 			if _, seen := env[k]; !seen {

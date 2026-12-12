@@ -3,7 +3,7 @@ package engine
 import (
 	"strings"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Roles that only wrap content: a row or cell whose subtree is plain text reads better
@@ -14,8 +14,8 @@ var passiveRoles = map[string]bool{"AXStaticText": true, "AXImage": true, "AXCel
 
 // compactNodes folds unlabeled rows, cells and groups whose subtree holds only text
 // into a single node labeled with that text. The folded node keeps its id.
-func compactNodes(nodes []macos.Node) []macos.Node {
-	out := make([]macos.Node, 0, len(nodes))
+func compactNodes(nodes []platform.Node) []platform.Node {
+	out := make([]platform.Node, 0, len(nodes))
 	for i := 0; i < len(nodes); i++ {
 		n := nodes[i]
 		end := i + 1
@@ -48,7 +48,7 @@ func compactNodes(nodes []macos.Node) []macos.Node {
 	return out
 }
 
-func allPassive(nodes []macos.Node) bool {
+func allPassive(nodes []platform.Node) bool {
 	for _, c := range nodes {
 		if !passiveRoles[c.Role] {
 			return false
@@ -62,7 +62,7 @@ func allPassive(nodes []macos.Node) bool {
 	return true
 }
 
-func nodeText(n macos.Node) string {
+func nodeText(n platform.Node) string {
 	if n.Label != "" {
 		return n.Label
 	}
@@ -76,7 +76,7 @@ func nodeText(n macos.Node) string {
 // their children move up a level. Their ids stay valid.
 var structuralRoles = map[string]bool{"AXGroup": true, "AXGenericElement": true, "AXSplitGroup": true, "AXLayoutArea": true, "AXWebArea": true, "AXScrollArea": true}
 
-func isWrapper(n macos.Node) bool {
+func isWrapper(n platform.Node) bool {
 	if !structuralRoles[n.Role] || n.Label != "" || n.Value != nil || n.Focused || n.Selected {
 		return false
 	}
@@ -90,8 +90,8 @@ func isWrapper(n macos.Node) bool {
 }
 
 // hideWrappers drops unlabeled structural nodes and lifts their descendants.
-func hideWrappers(nodes []macos.Node) []macos.Node {
-	out := make([]macos.Node, 0, len(nodes))
+func hideWrappers(nodes []platform.Node) []platform.Node {
+	out := make([]platform.Node, 0, len(nodes))
 	var hidden []int // depths of hidden ancestors of the current node
 	for _, n := range nodes {
 		for len(hidden) > 0 && hidden[len(hidden)-1] >= n.Depth {
@@ -108,14 +108,14 @@ func hideWrappers(nodes []macos.Node) []macos.Node {
 }
 
 // liftDepth shifts a group of nodes so the shallowest starts at depth 0.
-func liftDepth(nodes []macos.Node) []macos.Node {
+func liftDepth(nodes []platform.Node) []platform.Node {
 	min := -1
 	for _, n := range nodes {
 		if min < 0 || n.Depth < min {
 			min = n.Depth
 		}
 	}
-	out := make([]macos.Node, len(nodes))
+	out := make([]platform.Node, len(nodes))
 	for i, n := range nodes {
 		n.Depth -= min
 		out[i] = n

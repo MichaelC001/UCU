@@ -7,7 +7,7 @@ import (
 	"image/png"
 	"strings"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // probe is the window as it was just before an action, to tell afterwards whether the
@@ -17,14 +17,14 @@ type probe struct {
 	png     []byte
 	px, py  int // the action's point in screenshot pixels, -1 when it has none
 	pid     int
-	windows map[uint32]macos.Window
+	windows map[uint32]platform.Window
 	field   int // the text field the action was to write in, 0 for none
 }
 
 // appWindows lists the windows of an app one can work in, by id.
-func appWindows(pid int) map[uint32]macos.Window {
-	out := map[uint32]macos.Window{}
-	wins, _ := macos.Windows(pid)
+func appWindows(pid int) map[uint32]platform.Window {
+	out := map[uint32]platform.Window{}
+	wins, _ := platform.Windows(pid)
 	for _, w := range wins {
 		if usableWindow(w) {
 			out[w.ID] = w
@@ -35,12 +35,12 @@ func appWindows(pid int) map[uint32]macos.Window {
 
 func (e *Engine) takeProbe(t target, gx, gy float64, point, pixels bool) *probe {
 	p := &probe{px: -1, py: -1, pid: t.app.PID, windows: appWindows(t.app.PID)}
-	if snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
+	if snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
 		p.nodes = listingOf(snap.Nodes)
 	}
 	if pixels {
 		pw, ph := t.view.PixelSize()
-		p.png, _ = macos.CaptureWindow(t.win.ID, pw, ph)
+		p.png, _ = platform.CaptureWindow(t.win.ID, pw, ph)
 	}
 	if point {
 		p.px, p.py = t.view.ToPixel(gx, gy)
@@ -49,7 +49,7 @@ func (e *Engine) takeProbe(t target, gx, gy float64, point, pixels bool) *probe 
 }
 
 // changedElements counts the elements that differ from the ones before the action.
-func (p *probe) changedElements(after *macos.Snapshot) int {
+func (p *probe) changedElements(after *platform.Snapshot) int {
 	if p.nodes == nil || after == nil {
 		return 0
 	}
@@ -59,7 +59,7 @@ func (p *probe) changedElements(after *macos.Snapshot) int {
 
 // missedField reports whether the field the action was to write in holds what it held
 // before, as far as the elements tell.
-func (p *probe) missedField(after *macos.Snapshot) bool {
+func (p *probe) missedField(after *platform.Snapshot) bool {
 	was, ok := p.nodes[p.field]
 	if !ok || after == nil {
 		return false
@@ -68,12 +68,12 @@ func (p *probe) missedField(after *macos.Snapshot) bool {
 	return ok && now.value == was.value
 }
 
-func (p *probe) treeChanged(after *macos.Snapshot) bool { return p.changedElements(after) > 0 }
+func (p *probe) treeChanged(after *platform.Snapshot) bool { return p.changedElements(after) > 0 }
 
 // verdict states whether the action visibly did something, including windows it opened
 // or closed (a new document, a dialog), which the target window's own tree cannot show.
 // ignored is the advice for when nothing did, "" for the usual.
-func (p *probe) verdict(after *macos.Snapshot, afterPNG []byte, ignored string) string {
+func (p *probe) verdict(after *platform.Snapshot, afterPNG []byte, ignored string) string {
 	changed := p.changedElements(after)
 	var windows strings.Builder
 	now := appWindows(p.pid)

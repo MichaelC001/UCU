@@ -16,7 +16,7 @@ import (
 
 	"ucu/internal/engine"
 	"ucu/internal/fileutil"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 	"ucu/internal/version"
 )
 
@@ -297,7 +297,7 @@ func spawn(resident bool) error {
 		env["UCU_RESIDENT"] = "1"
 	}
 	if bundle, ok := fileutil.AppBundle(exe); ok {
-		return macos.LaunchAppWith(bundle, []string{"daemon"}, env)
+		return platform.LaunchAppWith(bundle, []string{"daemon"}, env)
 	}
 	cmd := exec.Command(exe, "daemon")
 	cmd.Env = os.Environ()

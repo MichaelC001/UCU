@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"ucu/internal/browser"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Beside the notes window, not under it: a system drag and drop lands in the window on top
 // at that point, the notes window when it stands in for the user's app.
-func launchDrag(t *testing.T) (string, int, macos.Window) {
+func launchDrag(t *testing.T) (string, int, platform.Window) {
 	app := fixtureApp("EvalDrag", "drag.swift")
 	statePath := filepath.Join(work, fmt.Sprintf("drag-%d.json", time.Now().UnixNano()))
 	pid, win := launch(t, app, app+"/Contents/MacOS/EvalDrag "+statePath, statePath,
@@ -88,10 +88,10 @@ func TestDrag(t *testing.T) {
 // of the user's in front with the keyboard.
 func TestDragAndDrop(t *testing.T) {
 	needsFocus(t)
-	if macos.KeyboardPID() == 0 {
+	if platform.KeyboardPID() == 0 {
 		standInForUser(t)
 	}
-	user := macos.KeyboardPID()
+	user := platform.KeyboardPID()
 	statePath, pid, _ := launchDrag(t)
 	app := strconv.Itoa(pid)
 	st := getState(t, app)
@@ -99,7 +99,7 @@ func TestDragAndDrop(t *testing.T) {
 	out := call(t, "drag", map[string]any{"app": app, "from_element": item.ID, "to_element": well.ID, "screenshot": false})
 	eventually(t, "the item was dropped", func() bool { return readJSON(statePath)["dropped"] == "ucu fixture item" })
 	time.Sleep(500 * time.Millisecond)
-	if now := macos.KeyboardPID(); now != user {
+	if now := platform.KeyboardPID(); now != user {
 		t.Errorf("the keyboard is back with the user's app %d; it is with %d\n%s", user, now, out)
 	}
 }
@@ -110,7 +110,7 @@ func TestDragAndDrop(t *testing.T) {
 func TestDragForeground(t *testing.T) {
 	needsFocus(t)
 	userPID, _ := frontApp()
-	mx, my := macos.MouseLocation()
+	mx, my := platform.MouseLocation()
 	statePath, pid, win := launchDrag(t)
 	app := strconv.Itoa(pid)
 	st := getState(t, app)
@@ -146,10 +146,10 @@ func TestDragForeground(t *testing.T) {
 	if now, _ := frontApp(); now != userPID {
 		t.Errorf("front app not restored: was %d, now %d", userPID, now)
 	}
-	if held := macos.ModifiersHeld(); held != 0 {
+	if held := platform.ModifiersHeld(); held != 0 {
 		t.Errorf("modifiers left held: %#x", held)
 	}
-	if x, y := macos.MouseLocation(); x != mx || y != my {
+	if x, y := platform.MouseLocation(); x != mx || y != my {
 		t.Errorf("pointer not put back: was %.0f,%.0f, now %.0f,%.0f", mx, my, x, y)
 	}
 }

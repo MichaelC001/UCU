@@ -6,14 +6,14 @@ import (
 	"sync"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Roles whose press opens a menu. While a menu is open the menu holds keyboard focus
 // system-wide, so the user's typing would go into it.
 var menuRoles = map[string]bool{"AXPopUpButton": true, "AXMenuButton": true, "AXMenuBarItem": true}
 
-func opensMenu(n *macos.Node) bool { return n != nil && menuRoles[n.Role] }
+func opensMenu(n *platform.Node) bool { return n != nil && menuRoles[n.Role] }
 
 const menuAutoClose = 20 * time.Second
 
@@ -52,7 +52,7 @@ func (w *menuWatch) arm(pid int) {
 		}
 		w.mu.Unlock()
 		if mine {
-			macos.AXCloseMenus(pid)
+			platform.AXCloseMenus(pid)
 		}
 	})
 	w.timers[pid] = t
@@ -80,7 +80,7 @@ func (w *menuWatch) closeAll() {
 	w.timers = nil
 	w.mu.Unlock()
 	for _, pid := range pids {
-		macos.AXCloseMenus(pid)
+		platform.AXCloseMenus(pid)
 	}
 }
 
@@ -89,7 +89,7 @@ func (w *menuWatch) closeAll() {
 // straight back to the user's app, unless the user clicked since the action began, in
 // which case the switch may be theirs. Moving the mouse or typing does not switch apps,
 // so it does not count (it did, and a Finder window kept the focus it took).
-func guardFocus(pid int) { guardFocusFrom(pid, macos.KeyboardPID(), 3*time.Second) }
+func guardFocus(pid int) { guardFocusFrom(pid, platform.KeyboardPID(), 3*time.Second) }
 
 // focusGuards counts, per app, the foreground actions that brought it forward on purpose:
 // a watch started before the latest of them stands down.
@@ -114,11 +114,11 @@ func guardFocusFrom(pid, prev int, span time.Duration) {
 			if !inFront(pid) {
 				continue
 			}
-			if macos.SecondsSinceClick() >= time.Since(start).Seconds() {
+			if platform.SecondsSinceClick() >= time.Since(start).Seconds() {
 				// Held while switching, so a foreground action cannot take the app in between.
 				focusGuards.Lock()
 				if focusGuards.round[pid] == round {
-					_ = macos.Activate(prev, 0)
+					_ = platform.Activate(prev, 0)
 					log.Printf("pid %d brought itself forward after an action; gave the keyboard back to pid %d", pid, prev)
 				}
 				focusGuards.Unlock()
@@ -136,4 +136,4 @@ func standDown(pid int) {
 }
 
 // inFront reports whether the app has the keyboard.
-func inFront(pid int) bool { return macos.KeyboardPID() == pid }
+func inFront(pid int) bool { return platform.KeyboardPID() == pid }

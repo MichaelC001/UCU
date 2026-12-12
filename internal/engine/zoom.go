@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"math"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // zoom returns a region of the window at full display resolution, to read small text.
@@ -19,7 +19,7 @@ func (e *Engine) zoom(t target, region []float64) Result {
 		return errorResult("zoom needs [x, y, width, height] in screenshot pixels")
 	}
 	backing := 2.0
-	if screens, err := macos.Screens(); err == nil {
+	if screens, err := platform.Screens(); err == nil {
 		cx, cy := t.win.X+t.win.W/2, t.win.Y+t.win.H/2
 		for _, s := range screens {
 			if cx >= s.X && cx < s.X+s.W && cy >= s.Y && cy < s.Y+s.H {
@@ -28,7 +28,7 @@ func (e *Engine) zoom(t target, region []float64) Result {
 		}
 	}
 	fullW, fullH := int(t.win.W*backing), int(t.win.H*backing)
-	raw, err := macos.CaptureWindow(t.win.ID, fullW, fullH)
+	raw, err := platform.CaptureWindow(t.win.ID, fullW, fullH)
 	if err != nil {
 		return errorResult("capture failed: %v", err)
 	}
@@ -114,14 +114,14 @@ func shrink(src image.Image, r image.Rectangle, w, h int) *image.RGBA {
 }
 
 // annotationBoxes are the actionable elements of a snapshot, in screenshot pixels.
-func annotationBoxes(nodes []macos.Node, v View) []macos.Box {
-	var out []macos.Box
+func annotationBoxes(nodes []platform.Node, v View) []platform.Box {
+	var out []platform.Box
 	for _, n := range nodes {
 		if n.W <= 0 || n.H <= 0 || (len(n.Actions) == 0 && !n.TextInput) {
 			continue
 		}
 		x, y := v.ToPixel(n.X, n.Y)
-		out = append(out, macos.Box{ID: n.ID, X: x, Y: y, W: int(n.W * v.Scale), H: int(n.H * v.Scale)})
+		out = append(out, platform.Box{ID: n.ID, X: x, Y: y, W: int(n.W * v.Scale), H: int(n.H * v.Scale)})
 		if len(out) == 150 {
 			break
 		}

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"ucu/internal/identity"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // restartDaemon gives the next daemon the environment set by the test.
@@ -391,7 +391,7 @@ func TestSystemPrivacyReal(t *testing.T) {
 	if r := p.send(t, map[string]any{"screenshot": req.ID}); !r.OK || len(r.PNG) < 3000 {
 		t.Errorf("screenshot: ok=%v %d bytes", r.OK, len(r.PNG))
 	} else {
-		boxes, _ := macos.OCR(r.PNG)
+		boxes, _ := platform.OCR(r.PNG)
 		var text strings.Builder
 		for _, b := range boxes {
 			text.WriteString(b.Text)

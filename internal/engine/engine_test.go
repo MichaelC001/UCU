@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 var usKeymap = map[string]KeyStroke{
@@ -100,7 +100,7 @@ func TestFlexInt(t *testing.T) {
 }
 
 func TestCompactNodes(t *testing.T) {
-	nodes := []macos.Node{
+	nodes := []platform.Node{
 		{ID: 1, Role: "AXOutline", Depth: 0},
 		{ID: 2, Role: "AXRow", Depth: 1},
 		{ID: 3, Role: "AXCell", Depth: 2},
@@ -130,7 +130,7 @@ func TestCompactNodes(t *testing.T) {
 }
 
 func TestHideWrappers(t *testing.T) {
-	nodes := []macos.Node{
+	nodes := []platform.Node{
 		{ID: 1, Role: "AXWebArea", Label: "Page", Depth: 0},
 		{ID: 2, Role: "AXGroup", Depth: 1},
 		{ID: 3, Role: "AXGroup", Depth: 2},
@@ -153,8 +153,8 @@ func TestHideWrappers(t *testing.T) {
 // After an action the agent is sent the elements that changed, not the whole window again.
 func TestChangedElementsListing(t *testing.T) {
 	e := &Engine{core: &core{}}
-	tg := target{win: macos.Window{ID: 7, Title: "Calc", W: 200, H: 300}, view: NewView(0, 0, 200, 300)}
-	nodes := []macos.Node{
+	tg := target{win: platform.Window{ID: 7, Title: "Calc", W: 200, H: 300}, view: NewView(0, 0, 200, 300)}
+	nodes := []platform.Node{
 		{ID: 1, Role: "AXStaticText", Value: "0", X: 10, Y: 10, W: 50, H: 20},
 		{ID: 2, Role: "AXButton", Label: "1", X: 10, Y: 60, W: 40, H: 40},
 		{ID: 3, Role: "AXButton", Label: "2", X: 60, Y: 60, W: 40, H: 40},
@@ -164,7 +164,7 @@ func TestChangedElementsListing(t *testing.T) {
 		t.Fatal("the first look at a window has nothing to compare with")
 	}
 
-	after := append([]macos.Node(nil), nodes[:3]...) // the display changed, Clear went away
+	after := append([]platform.Node(nil), nodes[:3]...) // the display changed, Clear went away
 	after[0].Value = "1"
 	if _, known := e.diffSince("b", tg.key(), after); known {
 		t.Fatal("another session's first look gets the whole window, whoever read it before")
@@ -173,7 +173,7 @@ func TestChangedElementsListing(t *testing.T) {
 	if !known || !d.touched[1] || len(d.touched) != 1 || len(d.gone) != 1 || !d.brief(len(after)) {
 		t.Fatalf("diff: %+v known=%v", d, known)
 	}
-	text := stateText(tg, &macos.Snapshot{Nodes: after}, shotOmitted, stateExtra{only: d.touched, gone: d.gone, brief: true})
+	text := stateText(tg, &platform.Snapshot{Nodes: after}, shotOmitted, stateExtra{only: d.touched, gone: d.gone, brief: true})
 	if !strings.Contains(text, `1 text "1"`) || !strings.Contains(text, "Gone: 4") {
 		t.Errorf("the changed element and the gone id must be listed:\n%s", text)
 	}
@@ -196,11 +196,11 @@ func TestChangedElementsListing(t *testing.T) {
 // Clicking into a field, selecting a row and a button turning on are changes: the
 // listing shows them (they were reported as "nothing changed").
 func TestStatesAreChanges(t *testing.T) {
-	field := macos.Node{ID: 1, Role: "AXTextField", X: 10, Y: 10, W: 100, H: 20}
-	for name, change := range map[string]func(*macos.Node){
-		"focused":  func(n *macos.Node) { n.Focused = true },
-		"selected": func(n *macos.Node) { n.Selected = true },
-		"disabled": func(n *macos.Node) { n.Disabled = true },
+	field := platform.Node{ID: 1, Role: "AXTextField", X: 10, Y: 10, W: 100, H: 20}
+	for name, change := range map[string]func(*platform.Node){
+		"focused":  func(n *platform.Node) { n.Focused = true },
+		"selected": func(n *platform.Node) { n.Selected = true },
+		"disabled": func(n *platform.Node) { n.Disabled = true },
 	} {
 		after := field
 		change(&after)
@@ -212,17 +212,17 @@ func TestStatesAreChanges(t *testing.T) {
 
 // A full-screen Chrome keeps its tab strip in untitled windows in front of the page.
 func TestToolbarStripIsNotTheDefaultWindow(t *testing.T) {
-	page := macos.Window{ID: 678, Title: "Docs", X: 0, Y: 88, W: 2048, H: 1064, Onscreen: true}
-	strip := macos.Window{ID: 681, X: 0, Y: 41, W: 2048, H: 47, Onscreen: true}
-	alert := macos.Window{ID: 700, X: 800, Y: 400, W: 260, H: 120, Onscreen: true}
-	all := []macos.Window{strip, alert, page}
+	page := platform.Window{ID: 678, Title: "Docs", X: 0, Y: 88, W: 2048, H: 1064, Onscreen: true}
+	strip := platform.Window{ID: 681, X: 0, Y: 41, W: 2048, H: 47, Onscreen: true}
+	alert := platform.Window{ID: 700, X: 800, Y: 400, W: 260, H: 120, Onscreen: true}
+	all := []platform.Window{strip, alert, page}
 	if !toolbarStrip(strip, all) {
 		t.Error("the detached toolbar of a full-screen window must be skipped")
 	}
 	if toolbarStrip(alert, all) || toolbarStrip(page, all) {
 		t.Error("an untitled dialog in front, and the page itself, stay eligible")
 	}
-	if toolbarStrip(strip, []macos.Window{strip}) {
+	if toolbarStrip(strip, []platform.Window{strip}) {
 		t.Error("with no content window behind it, the strip is all there is")
 	}
 }
@@ -230,7 +230,7 @@ func TestToolbarStripIsNotTheDefaultWindow(t *testing.T) {
 // A window id is matched exactly before any title, though a window in front has the
 // number in its title.
 func TestWindowNamedPrefersID(t *testing.T) {
-	all := []macos.Window{
+	all := []platform.Window{
 		{ID: 31, Title: "Invoice 4512", W: 400, H: 300, Alpha: 1},
 		{ID: 4512, Title: "Draft", W: 400, H: 300, Alpha: 1},
 	}

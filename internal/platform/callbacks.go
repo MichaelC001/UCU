@@ -1,4 +1,4 @@
-package macos
+package platform
 
 // Callbacks from Objective-C. A file with //export may only declare C functions in its
 // preamble, so these live apart from the wrappers.

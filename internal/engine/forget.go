@@ -5,10 +5,10 @@ import (
 	"sync"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
-// A window the engine has read keeps an element registry in the macos package and, per
+// A window the engine has read keeps an element registry in the platform package and, per
 // session, the listing last sent. Both are dropped once the window is gone: closed, or
 // its app quit. The system still lists a window on another desktop, minimized or hidden,
 // and that one is kept.
@@ -58,7 +58,7 @@ func (e *Engine) forgetClosed() {
 // listedWindows are the ids of the windows the system lists for an app: on any desktop,
 // minimized or hidden too; none once it quit.
 func listedWindows(pid int) (map[uint32]bool, error) {
-	wins, err := macos.Windows(pid)
+	wins, err := platform.Windows(pid)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func (e *Engine) forget(read map[int][]uint32) {
 			if open[wid] {
 				continue
 			}
-			macos.AXForget(pid, wid)
+			platform.AXForget(pid, wid)
 			e.seenMu.Lock()
 			delete(e.seen, windowKey(pid, wid))
 			e.seenMu.Unlock()

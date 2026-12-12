@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 type typeArgs struct {
@@ -22,16 +22,16 @@ type typeArgs struct {
 // window is the fallback, e.g. for web inputs that ignore accessibility focus while their
 // app is inactive. Not deliverClick: it answers a native text field with the same
 // accessibility focus that was just refused.
-func focusElement(t target, n *macos.Node) error {
+func focusElement(t target, n *platform.Node) error {
 	if n == nil {
 		return errors.New("no element to focus")
 	}
-	if err := macos.AXFocus(t.app.PID, t.win.ID, n.ID); err == nil {
-		if fresh, err := macos.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && fresh.Focused {
+	if err := platform.AXFocus(t.app.PID, t.win.ID, n.ID); err == nil {
+		if fresh, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && fresh.Focused {
 			return nil
 		}
 	}
-	return macos.Click(t.input(), n.X+n.W/2, n.Y+n.H/2, 0, 1, n.Web)
+	return platform.Click(t.input(), n.X+n.W/2, n.Y+n.H/2, 0, 1, n.Web)
 }
 
 func (e *Engine) typeText(session string, a typeArgs) Result {
@@ -44,7 +44,7 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 		return errorResult("%v", err)
 	}
 	named := a.Element != 0 || a.Target != ""
-	var node *macos.Node
+	var node *platform.Node
 	if named {
 		if node, err = elementFor(t, a.Element, a.Target, ""); err != nil {
 			return errorResult("%v", err)
@@ -86,7 +86,7 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 		var typeErr error
 		err = e.inForeground(t, points, func() {
 			for _, p := range points {
-				macos.HIDClick(p[0], p[1], 0, 1)
+				platform.HIDClick(p[0], p[1], 0, 1)
 				time.Sleep(80 * time.Millisecond)
 			}
 			if _, typeErr = (axField{t, node}).focus(); typeErr == nil {
@@ -127,7 +127,7 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 
 	note := fmt.Sprintf("Typed %d characters into %s via %s.", len([]rune(a.Text)), describeTarget(node, t), method)
 	if node != nil && !node.Web && !secret(node) && !strings.Contains(a.Text, "\n") {
-		if fresh, err := macos.AXInfo(t.app.PID, t.win.ID, node.ID); err == nil {
+		if fresh, err := platform.AXInfo(t.app.PID, t.win.ID, node.ID); err == nil {
 			if v, ok := fresh.Value.(string); ok && !strings.Contains(v, a.Text) {
 				note += " Warning: the field's value does not contain the typed text; check the screenshot."
 			}
@@ -136,7 +136,7 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 	return e.state(t, note, opt)
 }
 
-func describeTarget(n *macos.Node, t target) string {
+func describeTarget(n *platform.Node, t target) string {
 	if n == nil {
 		return "the focused element of " + t.app.Name
 	}
@@ -152,9 +152,9 @@ func describeTarget(n *macos.Node, t target) string {
 // key an input method composes; it is read back, since that is not certain. A password
 // field is the exception (writeSecret). "\n" presses Return. Keys, Return among them, go
 // wherever the focus is, so none is sent before the field has it (axField.ready).
-func insertText(t target, n *macos.Node, text string) (string, error) {
+func insertText(t target, n *platform.Node, text string) (string, error) {
 	pid, wid := t.app.PID, t.win.ID
-	if n == nil && macos.Quiet(pid) && macos.InputMethodEnabled() {
+	if n == nil && platform.Quiet(pid) && platform.InputMethodEnabled() {
 		// No accessibility to write through, and key codes would be composed (WeChat in
 		// front with Pinyin on took "UCU名单测试abc" as "UCU'abc"): whole strings get past it.
 		for i, line := range strings.Split(text, "\n") {
@@ -167,12 +167,12 @@ func insertText(t target, n *macos.Node, text string) (string, error) {
 		return "text key events (an input method is enabled)", nil
 	}
 	f := axField{t, n}
-	if !macos.InputMethodEnabled() || n == nil || !n.TextInput {
+	if !platform.InputMethodEnabled() || n == nil || !n.TextInput {
 		if err := f.ready(); err != nil {
 			return "", fmt.Errorf("%w; nothing was typed", err)
 		}
-		typeRunes(pid, text, macos.Keymap())
-		if macos.InputMethodEnabled() {
+		typeRunes(pid, text, platform.Keymap())
+		if platform.InputMethodEnabled() {
 			return "key events (an input method is enabled and may compose them; pass a text field as element)", nil
 		}
 		return "key events", nil
@@ -210,7 +210,7 @@ func insertText(t target, n *macos.Node, text string) (string, error) {
 			// A code editor's hidden input (Monaco, in Cursor) passes the text on to the
 			// editor and empties itself: typing it again would write it twice.
 			if before != nil {
-				if after, err := macos.AXSnapshot(pid, wid, maxNodes, 0, 0); err == nil && before.treeChanged(after) {
+				if after, err := platform.AXSnapshot(pid, wid, maxNodes, 0, 0); err == nil && before.treeChanged(after) {
 					method = "accessibility value (the field passed it on to the page; the screenshot shows the result)"
 					continue
 				}
@@ -236,7 +236,7 @@ func typeStrings(pid int, text string) {
 	units := 0
 	flush := func() {
 		if len(chunk) > 0 {
-			macos.UnicodeEvent(pid, string(chunk))
+			platform.UnicodeEvent(pid, string(chunk))
 			time.Sleep(8 * time.Millisecond)
 			chunk, units = chunk[:0], 0
 		}
@@ -254,17 +254,17 @@ func typeStrings(pid int, text string) {
 
 // elementsNow is the window's elements as they are, to tell later whether any changed.
 func elementsNow(t target) *probe {
-	snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return nil
 	}
 	return &probe{nodes: listingOf(snap.Nodes)}
 }
 
-func valueContains(t target, n *macos.Node, s string) bool {
+func valueContains(t target, n *platform.Node, s string) bool {
 	// Chromium updates its accessibility tree asynchronously after a write.
 	for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(60 * time.Millisecond) {
-		if fresh, err := macos.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil {
+		if fresh, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil {
 			if v, ok := fresh.Value.(string); ok && strings.Contains(v, s) {
 				return true
 			}
@@ -288,7 +288,7 @@ func typeRunes(pid int, text string, keymap map[string]KeyStroke) {
 			if ks, ok := keymap[string(r)]; ok {
 				pressCombo(pid, KeyCombo{Code: ks.Code, Flags: ks.Flags})
 			} else {
-				macos.UnicodeEvent(pid, string(r))
+				platform.UnicodeEvent(pid, string(r))
 			}
 		}
 		time.Sleep(8 * time.Millisecond)
@@ -296,9 +296,9 @@ func typeRunes(pid int, text string, keymap map[string]KeyStroke) {
 }
 
 func pressCombo(pid int, k KeyCombo) {
-	macos.KeyEvent(pid, k.Code, k.Flags, true)
+	platform.KeyEvent(pid, k.Code, k.Flags, true)
 	time.Sleep(12 * time.Millisecond)
-	macos.KeyEvent(pid, k.Code, k.Flags, false)
+	platform.KeyEvent(pid, k.Code, k.Flags, false)
 }
 
 type keyArgs struct {
@@ -311,7 +311,7 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	keymap := macos.Keymap()
+	keymap := platform.Keymap()
 	var combos []KeyCombo
 	for _, spec := range strings.Fields(a.Key) {
 		k, err := ParseKey(spec, keymap)
@@ -329,7 +329,7 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 	if err := aimKeys(t, a.appArgs); err != nil {
 		return errorResult("%v", err)
 	}
-	focused := macos.AXFocused(t.app.PID, t.win.ID)
+	focused := platform.AXFocused(t.app.PID, t.win.ID)
 	if focused != nil {
 		// Return or Space on a focused button presses it.
 		for _, k := range combos {
@@ -352,7 +352,7 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 	if a.Foreground {
 		if err := e.inForeground(t, nil, func() {
 			for _, k := range combos {
-				macos.HIDCombo(k.Code, k.Flags)
+				platform.HIDCombo(k.Code, k.Flags)
 				time.Sleep(30 * time.Millisecond)
 			}
 		}); err != nil {
@@ -360,7 +360,7 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 			return errorResult("%v", err)
 		}
 	} else if id := foreignCancel(t, combos); id != 0 {
-		if err := macos.AXPerform(t.app.PID, t.win.ID, id, "AXPress"); err != nil {
+		if err := platform.AXPerform(t.app.PID, t.win.ID, id, "AXPress"); err != nil {
 			e.cursorFail(session)
 			return errorResult("%v", err)
 		}
@@ -370,7 +370,7 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 		keyForKeys(t)
 		for _, k := range combos {
 			if k.Flags&flagCommand != 0 { // a menu command: carried out in the app's key window only
-				macos.KeyWindow(t.app.PID, t.win.ID)
+				platform.KeyWindow(t.app.PID, t.win.ID)
 				break
 			}
 		}
@@ -390,7 +390,7 @@ func foreignCancel(t target, combos []KeyCombo) int {
 	if len(combos) != 1 || combos[0].Code != 53 || combos[0].Flags != 0 {
 		return 0
 	}
-	return macos.AXForeignCancel(t.app.PID, t.win.ID)
+	return platform.AXForeignCancel(t.app.PID, t.win.ID)
 }
 
 type setValueArgs struct {
@@ -424,7 +424,7 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 	opt := a.optsFor(session, true)
 	e.begin(t, 0, 0, false, &opt)
 	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, t.win.ID)
-	if err := macos.AXSetValue(t.app.PID, t.win.ID, n.ID, a.Value); err != nil {
+	if err := platform.AXSetValue(t.app.PID, t.win.ID, n.ID, a.Value); err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}

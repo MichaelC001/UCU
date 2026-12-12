@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // bothWays runs a test as on a Mac with an input method, where text is written into the
@@ -123,7 +123,7 @@ func TestKeysGoToTheNamedWindow(t *testing.T) {
 		t.Run("AppKit", func(t *testing.T) {
 			statePath, pid, _ := launchNotes(t, "UCU_TEST_SECOND_WINDOW=1")
 			ids := map[string]uint32{}
-			wins, _ := macos.Windows(pid)
+			wins, _ := platform.Windows(pid)
 			for _, w := range wins {
 				ids[w.Title] = w.ID
 			}
@@ -135,7 +135,7 @@ func TestKeysGoToTheNamedWindow(t *testing.T) {
 			pid, _ := openElectron(t, loginPage(hosts[0]), loginPage(hosts[1]))
 			eventually(t, "both pages loaded", func() bool { return events.count(hosts[0], "load") > 0 && events.count(hosts[1], "load") > 0 })
 			var ids [2]uint32
-			wins, _ := macos.Windows(pid)
+			wins, _ := platform.Windows(pid)
 			for _, w := range wins {
 				if w.Onscreen && w.H > 100 {
 					if w.X < originX+300 {

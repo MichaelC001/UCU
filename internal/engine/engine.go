@@ -1,4 +1,4 @@
-// Package engine implements the computer-use tools on top of the macos package.
+// Package engine implements the computer-use tools on top of the platform package.
 package engine
 
 import (
@@ -14,11 +14,11 @@ import (
 	"ucu/internal/browser"
 	"ucu/internal/control"
 	"ucu/internal/journal"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // KeyStroke is a key code plus modifiers that types one character.
-type KeyStroke = macos.KeyStroke
+type KeyStroke = platform.KeyStroke
 
 // Result is a tool result: text for the agent plus optional PNG screenshots.
 type Result struct {
@@ -75,7 +75,7 @@ type core struct {
 
 // QuietApps watch for automation and act against it (WeChat logs out and blocks screen
 // capture): UCU never reaches them through accessibility, only with screenshots and events
-// sent to them alone (macos.SetQuietApps; docs/apps.md). Their helpers count too.
+// sent to them alone (platform.SetQuietApps; docs/apps.md). Their helpers count too.
 var QuietApps = []string{"com.tencent.xinWeChat"}
 
 // New creates an engine. The agent cursor is on unless UCU_CURSOR=0.
@@ -177,11 +177,11 @@ func (e *Engine) clientOf(session string) string {
 // yieldToUser waits while the user is typing or clicking in the target app itself.
 // Apps the user is not using are never blocked: their input is not shared with ours.
 func yieldToUser(pid int, name string) error {
-	if macos.FrontmostPID() != pid {
+	if platform.FrontmostPID() != pid {
 		return nil
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for macos.UserIdleSeconds() < 1.0 {
+	for platform.UserIdleSeconds() < 1.0 {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the user is working in %s right now; retry when they pause", name)
 		}
@@ -194,26 +194,26 @@ func yieldToUser(pid int, name string) error {
 // wid, and waits for it to land.
 func (e *Engine) moveCursor(session string, gx, gy float64, wid uint32) {
 	if e.cursor {
-		macos.OverlayMove(session, gx, gy, 900, wid)
+		platform.OverlayMove(session, gx, gy, 900, wid)
 	}
 }
 
 func (e *Engine) cursorClick(session string) {
 	if e.cursor {
-		macos.OverlayClick(session)
+		platform.OverlayClick(session)
 	}
 }
 
 // cursorPress has the cursor follow a press from where it is.
 func (e *Engine) cursorPress(session string, p press) {
 	if e.cursor {
-		macos.OverlayPress(session, p.pts, p.up)
+		platform.OverlayPress(session, p.pts, p.up)
 	}
 }
 
 func (e *Engine) cursorFail(session string) {
 	if e.cursor {
-		macos.OverlayFail(session)
+		platform.OverlayFail(session)
 	}
 }
 
@@ -227,7 +227,7 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	if opt.shot == shotIfUnchanged && e.rec.Load() != nil {
 		opt.shot = shotAlways // a recording keeps a picture of every step
 	}
-	if macos.Quiet(t.app.PID) {
+	if platform.Quiet(t.app.PID) {
 		opt.blind = true // no elements to show what happened: the picture has to
 	}
 	// The picture before the action is needed to compare pixels: when the picture after it

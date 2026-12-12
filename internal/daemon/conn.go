@@ -15,7 +15,7 @@ import (
 	"ucu/internal/browser"
 	"ucu/internal/control"
 	"ucu/internal/engine"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 	"ucu/internal/version"
 )
 
@@ -177,7 +177,7 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		setup()
 	case "show": // the user opened UCU.app: it stays in the menu bar from now on
 		d.resident.Store(true)
-		macos.ShowMainWindow(false)
+		platform.ShowMainWindow(false)
 	case "record_start":
 		var err error
 		resp.Info, err = d.eng.StartRecording(filepath.Join(control.Home(), "recordings"), req.Name)

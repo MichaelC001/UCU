@@ -15,7 +15,7 @@ scripts                                ──command───▶  ucu call ─�
                        ucu daemon (one per user, started on demand)
                        ├─ control: app approval, pause, confirming risky actions, handing steps to the user, menu bar settings
                        ├─ engine: tool logic, resolving apps and windows, yielding to the user
-                       └─ macos (cgo + Objective-C)
+                       └─ platform (cgo + Objective-C)
                           ├─ accessibility tree snapshots and actions
                           ├─ window capture (read straight from WindowServer, ScreenCaptureKit as fallback)
                           ├─ mouse events routed through SkyLight, keyboard events sent per process

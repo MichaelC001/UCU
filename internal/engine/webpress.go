@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"ucu/internal/browser"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Presses in web pages that last or move: browser_drag, and browser_click with hold or a
@@ -104,9 +104,9 @@ func (w webPress) path(s browser.Spots) press {
 
 // onScreen is a press in page points moved onto the screen.
 func onScreen(p press, s browser.Spots) press {
-	pts := make([]macos.PathPoint, len(p.pts))
+	pts := make([]platform.PathPoint, len(p.pts))
 	for i, q := range p.pts {
-		pts[i] = macos.PathPoint{X: s.Origin.X + q.X*s.Zoom, Y: s.Origin.Y + q.Y*s.Zoom, At: q.At}
+		pts[i] = platform.PathPoint{X: s.Origin.X + q.X*s.Zoom, Y: s.Origin.Y + q.Y*s.Zoom, At: q.At}
 	}
 	return press{pts: pts, up: p.up}
 }
@@ -169,7 +169,7 @@ func browserTarget(pid int, frame browser.Rect) (target, error) {
 	if wid == 0 {
 		return target{}, errors.New("the browser window was not found on screen")
 	}
-	apps, err := macos.Apps()
+	apps, err := platform.Apps()
 	if err != nil {
 		return target{}, err
 	}
@@ -177,7 +177,7 @@ func browserTarget(pid int, frame browser.Rect) (target, error) {
 		if a.PID != pid {
 			continue
 		}
-		wins, err := macos.Windows(pid)
+		wins, err := platform.Windows(pid)
 		if err != nil {
 			return target{}, err
 		}

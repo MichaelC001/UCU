@@ -8,7 +8,7 @@ import (
 
 	"ucu/internal/browser"
 	"ucu/internal/control"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // The tabs an agent opens with browser_open go into a Chrome tab group of its session,
@@ -46,7 +46,7 @@ func knownGroup(session string) *int {
 func (e *Engine) tabGroup(session string) browser.Group {
 	color := "blue"
 	if e.cursor {
-		color = groupColor(macos.OverlayColor(session))
+		color = groupColor(platform.OverlayColor(session))
 	}
 	return browser.Group{Session: session, Title: control.Display(e.clientOf(session)), Color: color, ID: knownGroup(session)}
 }

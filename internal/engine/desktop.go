@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 type desktopArgs struct {
@@ -18,11 +18,11 @@ type desktopArgs struct {
 // getDesktopState shows one display plus the desktop's own controls: menu bar status
 // items, Dock items and the front app's menu titles.
 func (e *Engine) getDesktopState(a desktopArgs) Result {
-	screens, err := macos.Screens()
+	screens, err := platform.Screens()
 	if err != nil || a.Display < 0 || a.Display >= len(screens) {
 		return errorResult("display must be 0..%d", len(screens)-1)
 	}
-	items, err := macos.DesktopSnapshot()
+	items, err := platform.DesktopSnapshot()
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -37,7 +37,7 @@ func (e *Engine) getDesktopState(a desktopArgs) Result {
 	}
 	var r Result
 	if a.Screenshot == nil || *a.Screenshot {
-		png, err := macos.CaptureDisplay(a.Display, pw, ph)
+		png, err := platform.CaptureDisplay(a.Display, pw, ph)
 		if err != nil {
 			fmt.Fprintf(&b, "\nNo screenshot: %v", err)
 		} else {
@@ -80,7 +80,7 @@ func (e *Engine) desktopPress(session string, id int, action string, allow bool)
 	if !allow {
 		return errorResult("desktop items take keyboard focus when used; pass allow_focus_change=true to proceed")
 	}
-	n, err := macos.AXInfo(0, 0, id)
+	n, err := platform.AXInfo(0, 0, id)
 	if err != nil {
 		return errorResult("%v; call get_desktop_state again", err)
 	}
@@ -91,7 +91,7 @@ func (e *Engine) desktopPress(session string, id int, action string, allow bool)
 	if action == "" {
 		action = "AXPress"
 	}
-	if err := macos.AXPerform(0, 0, id, action); err != nil {
+	if err := platform.AXPerform(0, 0, id, action); err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}
@@ -104,7 +104,7 @@ func (e *Engine) desktopPress(session string, id int, action string, allow bool)
 // second, before an action that takes focus away from whatever the user is doing.
 func waitUserIdle() error {
 	deadline := time.Now().Add(5 * time.Second)
-	for macos.UserIdleSeconds() < 1.0 {
+	for platform.UserIdleSeconds() < 1.0 {
 		if time.Now().After(deadline) {
 			return errors.New("the user is typing or using the mouse; this action takes focus, so it waits for a pause. Retry shortly")
 		}

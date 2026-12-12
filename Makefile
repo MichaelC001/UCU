@@ -80,8 +80,8 @@ clean:
 # The app icon and the Chrome extension's icons, drawn from the cursor art; the results are committed.
 icon:
 	mkdir -p bin
-	clang -arch $(GOARCH) -fobjc-arc -fmodules -mmacosx-version-min=14.0 -Iinternal/macos \
-		packaging/make_icon.m internal/macos/cursor_art.m -framework AppKit -framework QuartzCore -o bin/make-icon
+	clang -arch $(GOARCH) -fobjc-arc -fmodules -mmacosx-version-min=14.0 -Iinternal/platform \
+		packaging/make_icon.m internal/platform/cursor_art.m -framework AppKit -framework QuartzCore -o bin/make-icon
 	rm -rf bin/AppIcon.iconset
 	bin/make-icon bin/AppIcon.iconset integrations/chrome
 	iconutil -c icns bin/AppIcon.iconset -o packaging/AppIcon.icns
@@ -89,8 +89,8 @@ icon:
 # Offscreen render of the agent cursor (no windows, no input) to bin/cursor-preview.png.
 cursor-preview:
 	mkdir -p bin
-	clang -arch $(GOARCH) -fobjc-arc -fmodules -mmacosx-version-min=14.0 -Iinternal/macos \
-		test/visual/cursor_preview.m internal/macos/cursor_art.m internal/macos/cursor_motion.m internal/macos/cursor.m \
+	clang -arch $(GOARCH) -fobjc-arc -fmodules -mmacosx-version-min=14.0 -Iinternal/platform \
+		test/visual/cursor_preview.m internal/platform/cursor_art.m internal/platform/cursor_motion.m internal/platform/cursor.m \
 		-framework AppKit -framework QuartzCore -o bin/cursor-preview
 	bin/cursor-preview bin/cursor-preview.png
 
@@ -116,7 +116,7 @@ site-window: window-preview-tool
 window-preview-tool:
 	mkdir -p bin/window-preview
 	cp -R packaging/l10n/ bin/window-preview/
-	clang -arch $(GOARCH) -fobjc-arc -mmacosx-version-min=14.0 -Iinternal/macos -DUCU_VERSION='"$(VERSION)"' test/visual/window_preview.m \
+	clang -arch $(GOARCH) -fobjc-arc -mmacosx-version-min=14.0 -Iinternal/platform -DUCU_VERSION='"$(VERSION)"' test/visual/window_preview.m \
 		-framework AppKit -framework QuartzCore -framework CoreImage -framework IOKit -framework UniformTypeIdentifiers \
 		-framework ApplicationServices -o bin/window-preview/draw
 	swiftc -parse-as-library -O test/visual/window_still.swift -o bin/window-preview/still

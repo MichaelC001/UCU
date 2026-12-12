@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 type clickArgs struct {
@@ -77,7 +77,7 @@ func (e *Engine) click(session string, a clickArgs) Result {
 			button = 1
 		}
 		count := max(a.Count, 1)
-		method, err = foregroundMethod, e.inForeground(t, [][2]float64{{gx, gy}}, func() { macos.HIDClick(gx, gy, button, count) })
+		method, err = foregroundMethod, e.inForeground(t, [][2]float64{{gx, gy}}, func() { platform.HIDClick(gx, gy, button, count) })
 	} else {
 		method, err = deliverClick(t, gx, gy, node, a.Button == "right", a.Count)
 	}
@@ -101,7 +101,7 @@ func (e *Engine) click(session string, a clickArgs) Result {
 
 // holdAt presses at a point for a.Hold seconds and lets go: a long press. It is always a
 // pointer press, never an accessibility action.
-func (e *Engine) holdAt(session string, t target, gx, gy float64, node *macos.Node, a clickArgs, opt stateOpts) Result {
+func (e *Engine) holdAt(session string, t target, gx, gy float64, node *platform.Node, a clickArgs, opt stateOpts) Result {
 	button := 0
 	if a.Button == "right" {
 		button = 1
@@ -120,7 +120,7 @@ func (e *Engine) holdAt(session string, t target, gx, gy float64, node *macos.No
 
 // needsPointer reports whether a click on the element travels as a pointer event at a
 // point, rather than as an accessibility action on the element itself.
-func needsPointer(n *macos.Node, right bool, count int) bool {
+func needsPointer(n *platform.Node, right bool, count int) bool {
 	switch {
 	case count > 1:
 		return true
@@ -136,12 +136,12 @@ func needsPointer(n *macos.Node, right bool, count int) bool {
 // there gives something else (a sticky header or a popover lying over part of it), in
 // which case the first of a few other points where it gives the element. The center
 // stands when none does, or when the app does not answer.
-func uncoveredPoint(t target, n *macos.Node, cx, cy float64) (float64, float64) {
-	if macos.AXHits(t.app.PID, t.win.ID, n.ID, cx, cy) != 0 {
+func uncoveredPoint(t target, n *platform.Node, cx, cy float64) (float64, float64) {
+	if platform.AXHits(t.app.PID, t.win.ID, n.ID, cx, cy) != 0 {
 		return cx, cy
 	}
 	for _, f := range [][2]float64{{0.8, 0.5}, {0.2, 0.5}, {0.5, 0.8}, {0.5, 0.2}} {
-		if x, y := n.X+n.W*f[0], n.Y+n.H*f[1]; macos.AXHits(t.app.PID, t.win.ID, n.ID, x, y) == 1 {
+		if x, y := n.X+n.W*f[0], n.Y+n.H*f[1]; platform.AXHits(t.app.PID, t.win.ID, n.ID, x, y) == 1 {
 			return x, y
 		}
 	}
@@ -150,18 +150,18 @@ func uncoveredPoint(t target, n *macos.Node, cx, cy float64) (float64, float64) 
 
 // deliverClick prefers accessibility (exact, no events), then a pointer event routed
 // to the target window. A text field gets focus instead of a press.
-func deliverClick(t target, gx, gy float64, n *macos.Node, right bool, count int) (string, error) {
+func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count int) (string, error) {
 	if count <= 0 {
 		count = 1
 	}
 	pid, wid := t.app.PID, t.win.ID
-	if n != nil && !right && macos.AXForeign(pid, wid, n.ID) {
+	if n != nil && !right && platform.AXForeign(pid, wid, n.ID) {
 		return foreignClick(pid, wid, n, count)
 	}
 	if n != nil && count == 1 {
 		switch {
 		case right && n.HasAction("ShowMenu"):
-			if err := macos.AXPerform(pid, wid, n.ID, "AXShowMenu"); err == nil {
+			if err := platform.AXPerform(pid, wid, n.ID, "AXShowMenu"); err == nil {
 				return "accessibility ShowMenu", nil
 			}
 		case !right && n.TextInput && n.Web:
@@ -169,11 +169,11 @@ func deliverClick(t target, gx, gy float64, n *macos.Node, right bool, count int
 			// inactive; a routed click focuses them like a real one (WebKit's drop that
 			// focus again at once: see refocus).
 		case !right && n.TextInput:
-			if err := macos.AXFocus(pid, wid, n.ID); err == nil {
+			if err := platform.AXFocus(pid, wid, n.ID); err == nil {
 				return "accessibility focus", nil
 			}
 		case !right && n.HasAction("Press"):
-			if err := macos.AXPerform(pid, wid, n.ID, "AXPress"); err == nil {
+			if err := platform.AXPerform(pid, wid, n.ID, "AXPress"); err == nil {
 				return "accessibility Press", nil
 			}
 		}
@@ -183,10 +183,10 @@ func deliverClick(t target, gx, gy float64, n *macos.Node, right bool, count int
 		button = 1
 	}
 	primer := n != nil && n.Web
-	if err := macos.Click(t.input(), gx, gy, button, count, primer); err != nil {
+	if err := platform.Click(t.input(), gx, gy, button, count, primer); err != nil {
 		return "", err
 	}
-	if n != nil && !right && count == 1 && n.TextInput && n.Web && !macos.Chromium(pid) && refocus(t, n) {
+	if n != nil && !right && count == 1 && n.TextInput && n.Web && !platform.Chromium(pid) && refocus(t, n) {
 		return "a background pointer event, and accessibility focus to keep it (WebKit drops a field's focus while its app is not in front)", nil
 	}
 	return "a background pointer event", nil
@@ -196,10 +196,10 @@ func deliverClick(t target, gx, gy float64, n *macos.Node, right bool, count int
 // click, as it does while its app is not in front: a list that shows while the field has
 // focus would close before anything could be chosen from it. Unlike Chromium, WebKit takes
 // accessibility focus from the background. It reports whether the field needed it.
-func refocus(t target, n *macos.Node) bool {
+func refocus(t target, n *platform.Node) bool {
 	for deadline := time.Now().Add(400 * time.Millisecond); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if info, err := macos.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && !info.Focused {
-			return macos.AXFocus(t.app.PID, t.win.ID, n.ID) == nil
+		if info, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && !info.Focused {
+			return platform.AXFocus(t.app.PID, t.win.ID, n.ID) == nil
 		}
 	}
 	return false
@@ -208,20 +208,20 @@ func refocus(t target, n *macos.Node) bool {
 // foreignClick clicks in a panel another process draws in the window (System Settings'
 // open panel), which no event from the background reaches: a button is pressed, a row
 // is selected, and a double click opens what it is on.
-func foreignClick(pid int, wid uint32, n *macos.Node, count int) (string, error) {
+func foreignClick(pid int, wid uint32, n *platform.Node, count int) (string, error) {
 	switch {
 	case count == 1 && n.HasAction("Press"):
-		if err := macos.AXPerform(pid, wid, n.ID, "AXPress"); err != nil {
+		if err := platform.AXPerform(pid, wid, n.ID, "AXPress"); err != nil {
 			return "", err
 		}
 		return "accessibility Press", nil
 	case count == 1:
-		if err := macos.AXSelectRow(pid, wid, n.ID); err != nil {
+		if err := platform.AXSelectRow(pid, wid, n.ID); err != nil {
 			return "", fmt.Errorf("this panel takes no events from the background, and the element is not in a row to select (%v); use its actions or foreground=true", err)
 		}
 		return "accessibility selection (this panel takes no events from the background)", nil
 	}
-	if err := macos.AXPerform(pid, wid, n.ID, "AXOpen"); err != nil {
+	if err := platform.AXPerform(pid, wid, n.ID, "AXOpen"); err != nil {
 		return "", fmt.Errorf("this panel takes no events from the background, and the element cannot be opened (%v); use foreground=true", err)
 	}
 	return "accessibility Open (this panel takes no events from the background)", nil

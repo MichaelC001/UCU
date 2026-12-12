@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Keys are sent to an app, which hands them to whatever has the focus: so before any is
@@ -25,7 +25,7 @@ func aimKeys(t target, a appArgs) error {
 	}
 	front := inFront(t.app.PID)
 	guardFocus(t.app.PID)
-	other := macos.AXKeysTo(t.app.PID, t.win.ID, t.win.Onscreen && !front)
+	other := platform.AXKeysTo(t.app.PID, t.win.ID, t.win.Onscreen && !front)
 	switch {
 	case other == 0:
 		return nil
@@ -39,8 +39,8 @@ func aimKeys(t target, a appArgs) error {
 // through accessibility, without a click in the window, its app had no key window and dropped
 // every key sent (Chrome 154, macOS 27.2, 2026-12-12).
 func keyForKeys(t target) {
-	if macos.Chromium(t.app.PID) {
-		macos.KeyWindow(t.app.PID, t.win.ID)
+	if platform.Chromium(t.app.PID) {
+		platform.KeyWindow(t.app.PID, t.win.ID)
 	}
 }
 
@@ -48,10 +48,10 @@ func keyForKeys(t target) {
 // a page without a focused field it goes to the page, which ignores it: five such letters
 // were reported as typed (2026-12-12). Such an app names the page, or nothing until one of
 // its fields was first clicked. In front, a page may find its focus again.
-func focusedElement(t target, foreground bool) (*macos.Node, error) {
-	var at *macos.Node
+func focusedElement(t target, foreground bool) (*platform.Node, error) {
+	var at *platform.Node
 	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(40 * time.Millisecond) {
-		at = macos.AXFocused(t.app.PID, t.win.ID)
+		at = platform.AXFocused(t.app.PID, t.win.ID)
 		if foreground || at != nil && (at.Role != "AXWebArea" || at.Rich) {
 			return at, nil
 		}
@@ -61,7 +61,7 @@ func focusedElement(t target, foreground bool) (*macos.Node, error) {
 	}
 	// WebKit names the outer page also when a field or an editor in one of its frames has
 	// the focus (macOS 27.2). The field says so itself, the editor does not.
-	snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return at, nil
 	}
@@ -71,7 +71,7 @@ func focusedElement(t target, foreground bool) (*macos.Node, error) {
 		case n.Role == "AXWebArea":
 			page, editor = true, editor || n.Rich
 		case n.Web && n.TextInput:
-			if now, err := macos.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && now.Focused {
+			if now, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && now.Focused {
 				return now, nil
 			}
 		}
@@ -93,15 +93,15 @@ type textField interface {
 
 type axField struct {
 	t target
-	n *macos.Node
+	n *platform.Node
 }
 
 func (f axField) insert(line string) error {
-	return macos.AXInsertText(f.t.app.PID, f.t.win.ID, f.n.ID, line)
+	return platform.AXInsertText(f.t.app.PID, f.t.win.ID, f.n.ID, line)
 }
 
 func (f axField) splice(line string) error {
-	return macos.AXSpliceValue(f.t.app.PID, f.t.win.ID, f.n.ID, line)
+	return platform.AXSpliceValue(f.t.app.PID, f.t.win.ID, f.n.ID, line)
 }
 
 // keys types a password of a Chromium page one character at a time, as a password field has no
@@ -111,8 +111,8 @@ func (f axField) splice(line string) error {
 // there did not arrive (Chrome 154, 2026-12-12).
 func (f axField) keys(line string) {
 	pid := f.t.app.PID
-	if secret(f.n) && f.n.Web && macos.Chromium(pid) {
-		typeRunes(pid, line, macos.Keymap())
+	if secret(f.n) && f.n.Web && platform.Chromium(pid) {
+		typeRunes(pid, line, platform.Keymap())
 		return
 	}
 	typeStrings(pid, line)
@@ -144,13 +144,13 @@ func (f axField) focus() (destination, error) {
 	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(40 * time.Millisecond) {
 		n := *f.n
 		n.Focused = false // as it was when the agent looked
-		if now, err := macos.AXInfo(pid, wid, f.n.ID); err == nil {
+		if now, err := platform.AXInfo(pid, wid, f.n.ID); err == nil {
 			n = *now
 		}
-		at := macos.AXFocused(pid, wid)
+		at := platform.AXFocused(pid, wid)
 		where := keysGo(&n, at)
 		if where == elsewhere && at.Web && !at.TextInput && at.Role != "AXWebArea" {
-			switch macos.AXSuggestionOf(pid, wid, at.ID, f.n.ID) {
+			switch platform.AXSuggestionOf(pid, wid, at.ID, f.n.ID) {
 			case 1:
 				where = intoField
 			case -1:
@@ -170,7 +170,7 @@ func (f axField) focus() (destination, error) {
 }
 
 // secret reports a password field.
-func secret(n *macos.Node) bool { return n.Sub == "AXSecureTextField" }
+func secret(n *platform.Node) bool { return n.Sub == "AXSecureTextField" }
 
 // destination is where keys sent to an app go, by what it says of its focus.
 type destination int
@@ -187,7 +187,7 @@ const (
 // elsewhere, and so is the rest of a page, which tells its focus exactly (but see
 // AXSuggestionOf); a native app may name its window or a list when it has nothing better to
 // name.
-func keysGo(n, at *macos.Node) destination {
+func keysGo(n, at *platform.Node) destination {
 	switch {
 	case at == nil:
 		if n.Focused {
@@ -211,7 +211,7 @@ func keysGo(n, at *macos.Node) destination {
 	return untold
 }
 
-func encloses(out, in *macos.Node) bool {
+func encloses(out, in *platform.Node) bool {
 	const slack = 1
 	return in.W > 0 && in.X >= out.X-slack && in.Y >= out.Y-slack && in.X+in.W <= out.X+out.W+slack && in.Y+in.H <= out.Y+out.H+slack
 }
@@ -246,7 +246,7 @@ func writeSecret(f textField, web bool, text string) (string, error) {
 }
 
 // judge has the state tell whether the text reached the field, by the field itself.
-func (o *stateOpts) judge(t target, n *macos.Node, named bool, blank []byte) {
+func (o *stateOpts) judge(t target, n *platform.Node, named bool, blank []byte) {
 	if secret(n) {
 		var shown bool
 		if o.verdict, shown = secretVerdict(t, n, blank); shown && o.shot == shotIfUnchanged {
@@ -259,7 +259,7 @@ func (o *stateOpts) judge(t target, n *macos.Node, named bool, blank []byte) {
 
 // restingField is the window's picture once the password field has come to rest: pages fade
 // in the outline of a field that gets the focus. Nil when the window has no picture.
-func restingField(t target, n *macos.Node) []byte {
+func restingField(t target, n *platform.Node) []byte {
 	last := pictureOf(t)
 	for range 4 {
 		time.Sleep(120 * time.Millisecond)
@@ -274,7 +274,7 @@ func restingField(t target, n *macos.Node) []byte {
 
 // secretVerdict says whether something was typed into a password field, which the elements
 // do not tell: its dots show in the picture. An agent told of no change typed it again.
-func secretVerdict(t target, n *macos.Node, before []byte) (verdict string, shown bool) {
+func secretVerdict(t target, n *platform.Node, before []byte) (verdict string, shown bool) {
 	if before == nil {
 		return "Result: typed. Nothing confirms it: a password field does not show its value, and this window has no picture.", false
 	}
@@ -291,11 +291,11 @@ func secretVerdict(t target, n *macos.Node, before []byte) (verdict string, show
 
 func pictureOf(t target) []byte {
 	pw, ph := t.view.PixelSize()
-	png, _ := macos.CaptureWindow(t.win.ID, pw, ph)
+	png, _ := platform.CaptureWindow(t.win.ID, pw, ph)
 	return png
 }
 
-func fieldRect(t target, n *macos.Node) image.Rectangle {
+func fieldRect(t target, n *platform.Node) image.Rectangle {
 	x0, y0 := t.view.ToPixel(n.X, n.Y)
 	x1, y1 := t.view.ToPixel(n.X+n.W, n.Y+n.H)
 	return image.Rect(x0, y0, x1, y1)

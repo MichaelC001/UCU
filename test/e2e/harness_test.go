@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 var (
@@ -183,7 +183,7 @@ func pickArea() (float64, float64) {
 		fmt.Sscanf(v, "%f,%f", &x, &y)
 		return x, y
 	}
-	screens, _ := macos.Screens()
+	screens, _ := platform.Screens()
 	for i, s := range screens {
 		if i > 0 && s.W >= 1400 && s.H >= 950 && s.W > s.H {
 			return s.X + 10, s.Y + 40
@@ -290,7 +290,7 @@ func frontApp() (int, string) {
 		panic(fmt.Sprintf("lsappinfo tells no pid: %q", out))
 	}
 	pid, _ := strconv.Atoi(string(m[1]))
-	apps, _ := macos.Apps()
+	apps, _ := platform.Apps()
 	for _, a := range apps {
 		if a.PID == pid {
 			return pid, a.Path
@@ -301,13 +301,13 @@ func frontApp() (int, string) {
 
 // launch opens an app in the background and waits for its first window. Some apps
 // (Chrome) activate themselves on launch; the user's app is then put back in front.
-func launch(t *testing.T, appPath, procMatch string, args ...string) (int, macos.Window) {
+func launch(t *testing.T, appPath, procMatch string, args ...string) (int, platform.Window) {
 	t.Helper()
 	return launchEnv(t, nil, appPath, procMatch, args...)
 }
 
 // launchEnv is launch with environment variables for the app, as NAME=value.
-func launchEnv(t *testing.T, env []string, appPath, procMatch string, args ...string) (int, macos.Window) {
+func launchEnv(t *testing.T, env []string, appPath, procMatch string, args ...string) (int, platform.Window) {
 	t.Helper()
 	userPID, userPath := frontApp()
 	defer func() {
@@ -336,7 +336,7 @@ func launchEnv(t *testing.T, env []string, appPath, procMatch string, args ...st
 		if pid, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
 			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) }) // the app goes with its test
 			for time.Now().Before(deadline) {
-				wins, _ := macos.Windows(pid)
+				wins, _ := platform.Windows(pid)
 				for _, w := range wins {
 					if w.Onscreen && w.W > 100 && w.H > 100 {
 						time.Sleep(500 * time.Millisecond)
@@ -349,7 +349,7 @@ func launchEnv(t *testing.T, env []string, appPath, procMatch string, args ...st
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Fatalf("%s did not show a window", appPath)
-	return 0, macos.Window{}
+	return 0, platform.Window{}
 }
 
 // call runs `ucu call` and returns its output; failures are fatal unless allowed.
@@ -578,7 +578,7 @@ func assertUndisturbed(t *testing.T, since time.Time, pids []int, targets [][2]f
 }
 
 // toGlobal converts a state's screenshot pixel back to global points for the pointer check.
-func toGlobal(w macos.Window, s state, x, y int) [2]float64 {
+func toGlobal(w platform.Window, s state, x, y int) [2]float64 {
 	pw, _ := pixelSize(s)
 	scale := float64(pw) / w.W
 	return [2]float64{w.X + float64(x)/scale, w.Y + float64(y)/scale}

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"ucu/internal/l10n"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Recording: while it is on, every action is saved with the element it aimed at (role,
@@ -114,20 +114,20 @@ func markFor(raw json.RawMessage) *Mark {
 		return nil
 	}
 	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title}
-	var n *macos.Node
+	var n *platform.Node
 	switch {
 	case a.Element != 0 || strings.TrimSpace(a.Target) != "":
 		n, _ = elementFor(t, a.Element, a.Target, a.Role)
 	case a.X != nil && a.Y != nil:
 		gx, gy := t.view.ToGlobal(*a.X, *a.Y)
 		m.RX, m.RY = gx-t.win.X, gy-t.win.Y
-		n, _ = macos.AXHit(t.app.PID, t.win.ID, gx, gy)
+		n, _ = platform.AXHit(t.app.PID, t.win.ID, gx, gy)
 		if n != nil {
 			m.Role, m.Label = n.Role, n.Label
 		}
 		return m
 	default:
-		n = macos.AXFocused(t.app.PID, t.win.ID)
+		n = platform.AXFocused(t.app.PID, t.win.ID)
 	}
 	if n == nil {
 		return m
@@ -220,7 +220,7 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 		return nil, err
 	}
 	win, err := resolveWindow(app, "")
-	if wins, _ := macos.Windows(app.PID); m.Window != "" {
+	if wins, _ := platform.Windows(app.PID); m.Window != "" {
 		for _, w := range wins {
 			if w.Title == m.Window && usableWindow(w) {
 				win, err = w, nil
@@ -235,7 +235,7 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 	noteRead(t)
 	out := map[string]any{"app": strconv.Itoa(app.PID), "window": strconv.Itoa(int(win.ID))}
 	if m.Label != "" {
-		if snap, err := macos.AXSnapshot(app.PID, win.ID, maxNodes, 0, 0); err == nil {
+		if snap, err := platform.AXSnapshot(app.PID, win.ID, maxNodes, 0, 0); err == nil {
 			best, bestD := -1, math.MaxFloat64
 			for _, n := range snap.Nodes {
 				if n.Role != m.Role || n.Label != m.Label {
@@ -258,12 +258,12 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 
 // locateApp picks the recorded app: the same process while it runs, else an instance with
 // a window of the recorded title, else the most recently started instance.
-func locateApp(m Mark) (macos.App, error) {
-	apps, err := macos.Apps()
+func locateApp(m Mark) (platform.App, error) {
+	apps, err := platform.Apps()
 	if err != nil {
-		return macos.App{}, err
+		return platform.App{}, err
 	}
-	var same []macos.App
+	var same []platform.App
 	for _, a := range apps {
 		if appKey(a) == m.App {
 			if a.PID == m.PID {
@@ -276,7 +276,7 @@ func locateApp(m Mark) (macos.App, error) {
 		return resolveApp(m.Name)
 	}
 	for _, a := range same {
-		wins, _ := macos.Windows(a.PID)
+		wins, _ := platform.Windows(a.PID)
 		for _, w := range wins {
 			if m.Window != "" && w.Title == m.Window && usableWindow(w) {
 				return a, nil

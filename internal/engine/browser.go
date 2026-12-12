@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 type urlArgs struct {
@@ -35,7 +35,7 @@ func (e *Engine) openURL(session string, a urlArgs) Result {
 	var pid int
 	err := e.inUserPause(func() error {
 		var err error
-		pid, err = macos.OpenURL(a.URL, a.App)
+		pid, err = platform.OpenURL(a.URL, a.App)
 		time.Sleep(800 * time.Millisecond)
 		return err
 	})
@@ -57,10 +57,10 @@ func (e *Engine) inUserPause(step func() error) error {
 	if err := waitUserIdle(); err != nil {
 		return err
 	}
-	prev := macos.KeyboardPID()
+	prev := platform.KeyboardPID()
 	err := step()
-	if now := macos.KeyboardPID(); prev != 0 && now != prev {
-		_ = macos.Activate(prev, 0)
+	if now := platform.KeyboardPID(); prev != 0 && now != prev {
+		_ = platform.Activate(prev, 0)
 	}
 	return err
 }
@@ -68,7 +68,7 @@ func (e *Engine) inUserPause(step func() error) error {
 // newTab presses the browser's new-tab button: the first button after the last tab of
 // the tab strip (tabs are radio buttons; the close buttons inside them are skipped).
 func newTab(t target) error {
-	snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func newTab(t target) error {
 				continue
 			}
 			if n.Role == "AXButton" && n.HasAction("Press") {
-				if err := macos.AXPerform(t.app.PID, t.win.ID, n.ID, "AXPress"); err != nil {
+				if err := platform.AXPerform(t.app.PID, t.win.ID, n.ID, "AXPress"); err != nil {
 					return err
 				}
 				time.Sleep(500 * time.Millisecond)
@@ -110,7 +110,7 @@ func withScheme(u string) string {
 }
 
 func (e *Engine) navigateCurrent(session string, a urlArgs, t target) Result {
-	snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -124,8 +124,8 @@ func (e *Engine) navigateCurrent(session string, a urlArgs, t target) Result {
 	opt := a.optsFor(session, true)
 	e.begin(t, 0, 0, false, &opt)
 	e.moveCursor(session, field.X+field.W/2, field.Y+field.H/2, t.win.ID)
-	_ = macos.AXFocus(t.app.PID, t.win.ID, field.ID)
-	if err := macos.AXSetValue(t.app.PID, t.win.ID, field.ID, a.URL); err != nil {
+	_ = platform.AXFocus(t.app.PID, t.win.ID, field.ID)
+	if err := platform.AXSetValue(t.app.PID, t.win.ID, field.ID, a.URL); err != nil {
 		e.cursorFail(session)
 		return errorResult("could not write the address: %v", err)
 	}
@@ -137,7 +137,7 @@ func (e *Engine) navigateCurrent(session string, a urlArgs, t target) Result {
 
 // addressField finds a browser's address bar: the first text field outside the page,
 // which holds across languages and browsers.
-func addressField(nodes []macos.Node) *macos.Node {
+func addressField(nodes []platform.Node) *platform.Node {
 	for i, n := range nodes {
 		if n.TextInput && !n.Web && !n.Menu {
 			return &nodes[i]

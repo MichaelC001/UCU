@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // banners stands in for the Mac's: each stays until it is taken back.
@@ -24,7 +24,7 @@ func fakeBanners(t *testing.T) *banners {
 	t.Setenv("UCU_HOME", t.TempDir())
 	b := &banners{open: map[string]chan struct{}{}, hidden: map[string]bool{}, shown: make(chan string, 16)}
 	show, hide := showPrompt, hidePrompt
-	showPrompt = func(spec macos.PromptSpec, _ float64) int {
+	showPrompt = func(spec platform.PromptSpec, _ float64) int {
 		b.mu.Lock()
 		closed := make(chan struct{})
 		if b.hidden[spec.Token] {

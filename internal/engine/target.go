@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Finding the app and the window of it a call means: by name, bundle id or pid, and by
@@ -19,15 +19,15 @@ import (
 
 // target is a resolved app window.
 type target struct {
-	app  macos.App
-	win  macos.Window
+	app  platform.App
+	win  platform.Window
 	view View
 }
 
 func (t target) key() string { return windowKey(t.app.PID, t.win.ID) }
 
-func (t target) input() macos.Target {
-	return macos.Target{PID: t.app.PID, Window: t.win.ID, OriginX: t.win.X, OriginY: t.win.Y}
+func (t target) input() platform.Target {
+	return platform.Target{PID: t.app.PID, Window: t.win.ID, OriginX: t.win.X, OriginY: t.win.Y}
 }
 
 // resolveTarget finds the app and the window of it to act on, and unlike targetNoReopen
@@ -42,13 +42,13 @@ func resolveTarget(appSpec, windowSpec string) (target, error) {
 		if reopen(none.app) {
 			return targetNoReopen(appSpec, windowSpec)
 		}
-	case err == nil && windowSpec == "" && !t.win.Onscreen && !macos.AXWindowPresent(t.app.PID, t.win.ID):
+	case err == nil && windowSpec == "" && !t.win.Onscreen && !platform.AXWindowPresent(t.app.PID, t.win.ID):
 		if reopen(t.app) {
 			return targetNoReopen(appSpec, windowSpec)
 		}
 	}
 	if err == nil {
-		macos.KeyTouch(t.win.ID)
+		platform.KeyTouch(t.win.ID)
 	}
 	return t, err
 }
@@ -75,7 +75,7 @@ var reopened = struct {
 }{at: map[int]time.Time{}}
 
 // noWindowError is a running app with no window to act on.
-type noWindowError struct{ app macos.App }
+type noWindowError struct{ app platform.App }
 
 func (e noWindowError) Error() string {
 	return fmt.Sprintf("%s has no window (it may be hidden; open_app or a menu command can show one)", e.app.Name)
@@ -85,8 +85,8 @@ func (e noWindowError) Error() string {
 // whether one came. Chromium and Electron apps bring themselves forward when asked, so
 // they are left to open_app, which waits for the user to pause; an app that takes the
 // keyboard anyway is sent back behind the user's.
-func reopen(app macos.App) bool {
-	if app.Path == "" || macos.SelfActivates(app.Path) {
+func reopen(app platform.App) bool {
+	if app.Path == "" || platform.SelfActivates(app.Path) {
 		return false
 	}
 	// An app that gave no window when asked is not asked again for 30 s: each asking
@@ -100,13 +100,13 @@ func reopen(app macos.App) bool {
 	if recent {
 		return false
 	}
-	prev := macos.KeyboardPID()
-	if _, err := macos.LaunchApp(app.Path); err != nil {
+	prev := platform.KeyboardPID()
+	if _, err := platform.LaunchApp(app.Path); err != nil {
 		return false
 	}
 	giveBack := func() {
-		if prev != 0 && prev != app.PID && macos.KeyboardPID() == app.PID {
-			_ = macos.Activate(prev, 0)
+		if prev != 0 && prev != app.PID && platform.KeyboardPID() == app.PID {
+			_ = platform.Activate(prev, 0)
 		}
 	}
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -120,14 +120,14 @@ func reopen(app macos.App) bool {
 	return false
 }
 
-func resolveApp(spec string) (macos.App, error) {
+func resolveApp(spec string) (platform.App, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
-		return macos.App{}, errors.New("app is required (name, bundle id, or pid)")
+		return platform.App{}, errors.New("app is required (name, bundle id, or pid)")
 	}
-	apps, err := macos.Apps()
+	apps, err := platform.Apps()
 	if err != nil {
-		return macos.App{}, err
+		return platform.App{}, err
 	}
 	if pid, err := strconv.Atoi(spec); err == nil {
 		for _, a := range apps {
@@ -135,14 +135,14 @@ func resolveApp(spec string) (macos.App, error) {
 				return a, nil
 			}
 		}
-		if a, ok := macos.AppByPID(pid); ok { // launched a moment ago
+		if a, ok := platform.AppByPID(pid); ok { // launched a moment ago
 			return a, nil
 		}
-		return macos.App{}, fmt.Errorf("no running app has pid %d", pid)
+		return platform.App{}, fmt.Errorf("no running app has pid %d", pid)
 	}
 	want := strings.ToLower(spec)
-	match := func(pred func(macos.App) bool) []macos.App {
-		var out []macos.App
+	match := func(pred func(platform.App) bool) []platform.App {
+		var out []platform.App
 		for _, a := range apps {
 			if pred(a) {
 				out = append(out, a)
@@ -152,17 +152,17 @@ func resolveApp(spec string) (macos.App, error) {
 	}
 	// Localized names differ from the bundle's file name ("计算器" is Calculator.app);
 	// accept either.
-	fileName := func(a macos.App) string {
+	fileName := func(a platform.App) string {
 		return strings.ToLower(strings.TrimSuffix(filepath.Base(a.Path), ".app"))
 	}
-	for _, pred := range []func(macos.App) bool{
-		func(a macos.App) bool {
+	for _, pred := range []func(platform.App) bool{
+		func(a platform.App) bool {
 			return strings.ToLower(a.Name) == want || strings.ToLower(a.BundleID) == want || fileName(a) == want
 		},
-		func(a macos.App) bool {
+		func(a platform.App) bool {
 			return strings.HasPrefix(strings.ToLower(a.Name), want) || strings.HasPrefix(fileName(a), want)
 		},
-		func(a macos.App) bool { return strings.Contains(strings.ToLower(a.Name), want) },
+		func(a platform.App) bool { return strings.Contains(strings.ToLower(a.Name), want) },
 	} {
 		found := match(pred)
 		if len(found) == 1 {
@@ -173,10 +173,10 @@ func resolveApp(spec string) (macos.App, error) {
 			for _, a := range found {
 				names = append(names, fmt.Sprintf("%s (pid %d)", a.Name, a.PID))
 			}
-			return macos.App{}, fmt.Errorf("%q matches several apps: %s; pass the pid", spec, strings.Join(names, ", "))
+			return platform.App{}, fmt.Errorf("%q matches several apps: %s; pass the pid", spec, strings.Join(names, ", "))
 		}
 	}
-	return macos.App{}, fmt.Errorf("app %q is not running; use list_apps, or open_app to start it", spec)
+	return platform.App{}, fmt.Errorf("app %q is not running; use list_apps, or open_app to start it", spec)
 }
 
 // minWindowEdge is the size below which a window is a tooltip or a helper of its app.
@@ -184,14 +184,14 @@ const minWindowEdge = 40
 
 // usableWindow reports a window one can work in: not a tooltip, a one-pixel helper or
 // an invisible window.
-func usableWindow(w macos.Window) bool {
+func usableWindow(w platform.Window) bool {
 	return w.W >= minWindowEdge && w.H >= minWindowEdge && w.Alpha > 0
 }
 
 // toolbarStrip reports a full-screen app's detached toolbar: in full screen, Chrome and
 // others put the tab strip and toolbar in untitled windows as wide as the content
 // window and in front of it. The content window is the one an agent means.
-func toolbarStrip(w macos.Window, all []macos.Window) bool {
+func toolbarStrip(w platform.Window, all []platform.Window) bool {
 	if w.Title != "" || w.H >= 150 || w.W < 8*w.H {
 		return false
 	}
@@ -207,7 +207,7 @@ func toolbarStrip(w macos.Window, all []macos.Window) bool {
 // smaller window of the app that is listed off screen, on the same centre (see
 // ucu_hosted_window). The alert holds the app until answered, so it is the window meant,
 // though the app may list it behind its others.
-func hostedAlert(all []macos.Window) (macos.Window, bool) {
+func hostedAlert(all []platform.Window) (platform.Window, bool) {
 	for _, outer := range all {
 		if !outer.Onscreen || !usableWindow(outer) {
 			continue
@@ -221,25 +221,25 @@ func hostedAlert(all []macos.Window) (macos.Window, bool) {
 			return outer, true
 		}
 	}
-	return macos.Window{}, false
+	return platform.Window{}, false
 }
 
-func resolveWindow(app macos.App, spec string) (macos.Window, error) {
-	all, err := macos.Windows(app.PID)
+func resolveWindow(app platform.App, spec string) (platform.Window, error) {
+	all, err := platform.Windows(app.PID)
 	if err != nil {
-		return macos.Window{}, err
+		return platform.Window{}, err
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Order < all[j].Order })
 	if spec = strings.TrimSpace(spec); spec != "" {
 		if w, ok := windowNamed(all, spec); ok {
 			return w, nil
 		}
-		return macos.Window{}, fmt.Errorf("%s has no window matching %q; use list_windows", app.Name, spec)
+		return platform.Window{}, fmt.Errorf("%s has no window matching %q; use list_windows", app.Name, spec)
 	}
 	if w, ok := hostedAlert(all); ok {
 		return w, nil
 	}
-	var offscreen []macos.Window // minimized or on another Space; the state says which
+	var offscreen []platform.Window // minimized or on another Space; the state says which
 	for _, w := range all {
 		if !usableWindow(w) {
 			continue
@@ -256,18 +256,18 @@ func resolveWindow(app macos.App, spec string) (macos.Window, error) {
 // in the list is the one they had when last shown, so a panel opened on another desktop
 // over its window (System Settings' open panel, measured) can be listed behind it: the
 // window the app has focus in comes first, else the frontmost with a title.
-func offscreenWindow(app macos.App, wins []macos.Window) (macos.Window, error) {
-	var titled []macos.Window
+func offscreenWindow(app platform.App, wins []platform.Window) (platform.Window, error) {
+	var titled []platform.Window
 	for _, w := range wins {
 		if w.Title != "" {
 			titled = append(titled, w)
 		}
 	}
 	if len(titled) == 0 {
-		return macos.Window{}, noWindowError{app}
+		return platform.Window{}, noWindowError{app}
 	}
 	if len(wins) > 1 {
-		if id := macos.AXFocusedWindow(app.PID); id != 0 {
+		if id := platform.AXFocusedWindow(app.PID); id != 0 {
 			for _, w := range wins {
 				if w.ID == id {
 					return w, nil
@@ -281,7 +281,7 @@ func offscreenWindow(app macos.App, wins []macos.Window) (macos.Window, error) {
 // windowNamed finds the window a spec names: the one with that id, else the first whose
 // title contains it. The id comes first, though a window in front may have the number in
 // its title.
-func windowNamed(all []macos.Window, spec string) (macos.Window, bool) {
+func windowNamed(all []platform.Window, spec string) (platform.Window, bool) {
 	for _, w := range all {
 		if usableWindow(w) && strconv.Itoa(int(w.ID)) == spec {
 			return w, true
@@ -293,11 +293,11 @@ func windowNamed(all []macos.Window, spec string) (macos.Window, bool) {
 			return w, true
 		}
 	}
-	return macos.Window{}, false
+	return platform.Window{}, false
 }
 
 // appKey identifies an app for locking and approvals.
-func appKey(a macos.App) string {
+func appKey(a platform.App) string {
 	if a.BundleID != "" {
 		return a.BundleID
 	}

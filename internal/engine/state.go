@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 const (
@@ -23,7 +23,7 @@ type nodeSig struct {
 	focused, selected, disabled bool
 }
 
-func sigOf(n macos.Node) nodeSig {
+func sigOf(n platform.Node) nodeSig {
 	return nodeSig{n.Role, n.Label, fmt.Sprint(n.Value), int(n.X), int(n.Y), int(n.W), int(n.H),
 		n.Focused, n.Selected, n.Disabled}
 }
@@ -32,7 +32,7 @@ func sigOf(n macos.Node) nodeSig {
 // last, or the window just before an action.
 type listing map[int]nodeSig
 
-func listingOf(nodes []macos.Node) listing {
+func listingOf(nodes []platform.Node) listing {
 	l := make(listing, len(nodes))
 	for _, n := range nodes {
 		l[n.ID] = sigOf(n)
@@ -67,7 +67,7 @@ var roleNames = map[string]string{
 	"AXSearchField": "searchfield", "AXSecureTextField": "securefield", "AXCloseButton": "closebutton",
 }
 
-func roleName(n macos.Node) string {
+func roleName(n platform.Node) string {
 	if r, ok := roleNames[n.Sub]; ok {
 		return r
 	}
@@ -100,7 +100,7 @@ func isContainer(role string) bool {
 	return false
 }
 
-func formatNode(n macos.Node, v View) string {
+func formatNode(n platform.Node, v View) string {
 	var b strings.Builder
 	depth := n.Depth
 	if depth > 10 {
@@ -155,7 +155,7 @@ func formatNode(n macos.Node, v View) string {
 }
 
 // stateText renders the window header and element list.
-func stateText(t target, snap *macos.Snapshot, shot string, extra stateExtra) string {
+func stateText(t target, snap *platform.Snapshot, shot string, extra stateExtra) string {
 	var b strings.Builder
 	w, h := t.view.PixelSize()
 	if extra.brief {
@@ -172,7 +172,7 @@ func stateText(t target, snap *macos.Snapshot, shot string, extra stateExtra) st
 		b.WriteString(line + "\n")
 	}
 	if snap != nil && !snap.Elided {
-		var main, menu []macos.Node
+		var main, menu []platform.Node
 		for _, n := range snap.Nodes {
 			if n.Menu {
 				menu = append(menu, n)
@@ -221,7 +221,7 @@ func stateText(t target, snap *macos.Snapshot, shot string, extra stateExtra) st
 // changedLines lists only the elements an action changed, plus the ids that went away.
 // Empty when the full listing is wanted, or when none of the changed elements is one
 // the listing shows (wrappers), so the full listing is the honest answer.
-func changedLines(shown []macos.Node, v View, extra stateExtra) string {
+func changedLines(shown []platform.Node, v View, extra stateExtra) string {
 	if extra.only == nil {
 		return ""
 	}
@@ -291,7 +291,7 @@ type sessionListings map[string]listing
 // time and remembers the new one. known is false on the session's first look at the
 // window, though another session may have read it: element ids are shared, what each
 // session saw is its own.
-func (e *Engine) diffSince(session, window string, nodes []macos.Node) (d uiDiff, known bool) {
+func (e *Engine) diffSince(session, window string, nodes []platform.Node) (d uiDiff, known bool) {
 	e.seenMu.Lock()
 	defer e.seenMu.Unlock()
 	if e.seen == nil {

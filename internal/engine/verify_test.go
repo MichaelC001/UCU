@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 func picture(t *testing.T, changed image.Rectangle) []byte {
@@ -42,8 +42,8 @@ func TestPictureChangedAwayFromThePoint(t *testing.T) {
 // The password typed into the user name changed the window, and was "confirmed"
 // (2026-12-12): what counts for text is the field it was meant for.
 func TestTextInAnotherFieldIsNotConfirmed(t *testing.T) {
-	nodes := func(user, search string) *macos.Snapshot {
-		return &macos.Snapshot{Nodes: []macos.Node{{ID: 1, Role: "AXTextField", Value: user}, {ID: 2, Role: "AXTextField", Value: search}}}
+	nodes := func(user, search string) *platform.Snapshot {
+		return &platform.Snapshot{Nodes: []platform.Node{{ID: 1, Role: "AXTextField", Value: user}, {ID: 2, Role: "AXTextField", Value: search}}}
 	}
 	p := &probe{px: -1, py: -1, nodes: listingOf(nodes("me", "").Nodes), field: 2}
 	if v := p.verdict(nodes("me typed", ""), nil, ""); strings.Contains(v, "confirmed") {

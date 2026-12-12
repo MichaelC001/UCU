@@ -25,7 +25,7 @@ import (
 	"ucu/internal/engine"
 	"ucu/internal/fileutil"
 	"ucu/internal/journal"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 	"ucu/internal/update"
 	"ucu/internal/version"
 )
@@ -155,14 +155,14 @@ func Serve(app bool) error {
 	}
 
 	_ = os.Remove(quitPath())
-	macos.InitApp()
+	platform.InitApp()
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {
 		log.Printf("%v, exiting", <-signals)
 		d.stop()
 	}()
-	macos.SetQuietApps(engine.QuietApps)
+	platform.SetQuietApps(engine.QuietApps)
 	d.ctl = control.New()
 	d.eng = engine.New(d.ctl)
 	d.ctl.Start(control.Hooks{
@@ -176,15 +176,15 @@ func Serve(app bool) error {
 	})
 	d.eng.Journal = journal.Open(LogPath())
 	if d.eng.CursorEnabled() {
-		macos.OverlayStart()
+		platform.OverlayStart()
 	}
 	d.touch()
 	d.lastCall.Store(time.Now().UnixNano())
 	// UCU.app shows its window when opened by the user, and on its own when it lacks the
 	// permissions it needs (first launch), asking for each one in turn.
 	if exe, err := fileutil.Executable(); err == nil && (app || os.Getenv("UCU_HOME") == "") {
-		if _, inApp := fileutil.AppBundle(exe); app || (inApp && !macos.EssentialPermissions()) {
-			macos.ShowMainWindow(!macos.EssentialPermissions() || !macos.InputMonitoringGranted())
+		if _, inApp := fileutil.AppBundle(exe); app || (inApp && !platform.EssentialPermissions()) {
+			platform.ShowMainWindow(!platform.EssentialPermissions() || !platform.InputMonitoringGranted())
 		}
 	}
 	go d.exitWhenIdle()
@@ -194,12 +194,12 @@ func Serve(app bool) error {
 	}
 	go func() { // the first text recognition of a new build takes about a minute
 		start := time.Now()
-		macos.WarmOCR()
+		platform.WarmOCR()
 		log.Printf("text recognition ready after %s", time.Since(start).Round(time.Second))
 	}()
 	log.Printf("ucu %s daemon listening on %s", version.Identity(), SocketPath())
 	d.startUpdates()
-	macos.RunApp() // returns only through stop, which exits the process
+	platform.RunApp() // returns only through stop, which exits the process
 	return nil
 }
 
@@ -266,8 +266,8 @@ func (d *daemon) accept() {
 func (d *daemon) stop() {
 	d.stopping.Do(func() {
 		_ = d.ln.Close()
-		macos.KeyReleaseAll()
-		macos.StopApp()
+		platform.KeyReleaseAll()
+		platform.StopApp()
 	})
 }
 
@@ -280,8 +280,8 @@ func Doctor() string {
 		return "MISSING"
 	}
 	return fmt.Sprintf("Accessibility: %s\nScreen Recording: %s\nInput Monitoring (pause shortcut): %s\nBackground pointer routing (SkyLight): %s\n",
-		mark(macos.AccessibilityTrusted(false)), mark(macos.ScreenRecordingGranted(false)),
-		mark(macos.InputMonitoringGranted()), mark(macos.SkyLightAvailable()))
+		mark(platform.AccessibilityTrusted(false)), mark(platform.ScreenRecordingGranted(false)),
+		mark(platform.InputMonitoringGranted()), mark(platform.SkyLightAvailable()))
 }
 
 // redirectOutput sends the daemon's log and any crash output to a file: started through
@@ -302,13 +302,13 @@ func redirectOutput(path string) {
 // setup asks macOS for each permission the daemon lacks; the system shows its prompts.
 // Only on the user's request (ucu setup).
 func setup() {
-	if !macos.AccessibilityTrusted(false) {
-		macos.AccessibilityTrusted(true)
+	if !platform.AccessibilityTrusted(false) {
+		platform.AccessibilityTrusted(true)
 	}
-	if !macos.ScreenRecordingGranted(false) {
-		macos.ScreenRecordingGranted(true)
+	if !platform.ScreenRecordingGranted(false) {
+		platform.ScreenRecordingGranted(true)
 	}
-	if !macos.InputMonitoringGranted() {
-		macos.RequestInputMonitoring()
+	if !platform.InputMonitoringGranted() {
+		platform.RequestInputMonitoring()
 	}
 }

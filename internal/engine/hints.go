@@ -3,7 +3,7 @@ package engine
 import (
 	"strings"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Usage notes for kinds of apps, shown once per session the first time an agent reads
@@ -33,9 +33,9 @@ var (
 )
 
 // hintFor returns the usage note for an app, or "".
-func hintFor(a macos.App) string {
+func hintFor(a platform.App) string {
 	id := strings.ToLower(a.BundleID)
-	if macos.Quiet(a.PID) {
+	if platform.Quiet(a.PID) {
 		return quietHint
 	}
 	if h, ok := appHints[id]; ok {
@@ -46,14 +46,14 @@ func hintFor(a macos.App) string {
 			return browserHint
 		}
 	}
-	if macos.SelfActivates(a.Path) { // Chromium inside: Electron and other Chromium shells
+	if platform.SelfActivates(a.Path) { // Chromium inside: Electron and other Chromium shells
 		return electronHint
 	}
 	return ""
 }
 
 // hintOnce returns an app's note the first time a session reads it.
-func (e *Engine) hintOnce(session string, a macos.App) string {
+func (e *Engine) hintOnce(session string, a platform.App) string {
 	h := hintFor(a)
 	if h == "" {
 		return ""

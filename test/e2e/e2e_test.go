@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 var (
@@ -33,7 +33,7 @@ func fixtureApp(name, src string) string {
 	return builds[name]
 }
 
-func launchNotes(t *testing.T, env ...string) (string, int, macos.Window) {
+func launchNotes(t *testing.T, env ...string) (string, int, platform.Window) {
 	app := fixtureApp("EvalNotes", "notes.swift")
 	statePath := filepath.Join(work, fmt.Sprintf("notes-%d.json", time.Now().UnixNano()))
 	pid, win := launchEnv(t, env, app, app+"/Contents/MacOS/EvalNotes "+statePath, statePath,
@@ -43,7 +43,7 @@ func launchNotes(t *testing.T, env ...string) (string, int, macos.Window) {
 
 // launchCalc opens the SwiftUI fixture with a state file of its own, which also tells this
 // instance from the others the suite opens.
-func launchCalc(t *testing.T, x, y float64) (string, int, macos.Window) {
+func launchCalc(t *testing.T, x, y float64) (string, int, platform.Window) {
 	app := fixtureApp("EvalCalc", "calc.swift")
 	statePath := filepath.Join(work, fmt.Sprintf("calc-%d.json", time.Now().UnixNano()))
 	pid, win := launch(t, app, app+"/Contents/MacOS/EvalCalc "+statePath, statePath, ftoa(x), ftoa(y))
@@ -172,22 +172,22 @@ func standInForUser(t *testing.T) {
 	field := getState(t, app).find(t, "textfield", "Name")
 	// Brought forward before the click: coming forward within 3 s after one, it would be
 	// sent back for the app the user had in front (guardFocus).
-	if err := macos.Activate(pid, win.ID); err != nil {
+	if err := platform.Activate(pid, win.ID); err != nil {
 		t.Fatalf("the stand-in did not come forward: %v", err)
 	}
 	call(t, "click", map[string]any{"app": app, "element": field.ID, "screenshot": false})
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		focused := macos.AXFocused(pid, win.ID)
-		if macos.FrontmostPID() == pid && macos.KeyboardPID() == pid && focused != nil && strings.Contains(focused.Role, "TextField") {
+		focused := platform.AXFocused(pid, win.ID)
+		if platform.FrontmostPID() == pid && platform.KeyboardPID() == pid && focused != nil && strings.Contains(focused.Role, "TextField") {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the stand-in is not in front with its field focused (front %d, keyboard %d, stand-in %d)", macos.FrontmostPID(), macos.KeyboardPID(), pid)
+			t.Fatalf("the stand-in is not in front with its field focused (front %d, keyboard %d, stand-in %d)", platform.FrontmostPID(), platform.KeyboardPID(), pid)
 		}
 	}
 }
 
-func openChrome(t *testing.T, name string, args ...string) (int, macos.Window, string) {
+func openChrome(t *testing.T, name string, args ...string) (int, platform.Window, string) {
 	t.Helper()
 	appPath := chromePath(t)
 	profile := filepath.Join(work, name)
@@ -208,7 +208,7 @@ func TestChrome(t *testing.T) {
 }
 
 // openElectron shows pages in Electron, one window each, side by side.
-func openElectron(t *testing.T, pages ...string) (int, macos.Window) {
+func openElectron(t *testing.T, pages ...string) (int, platform.Window) {
 	t.Helper()
 	appPath := cachedPath("UCU_E2E_ELECTRON", "electron/node_modules/electron/dist/Electron.app")
 	if appPath == "" {
@@ -226,7 +226,7 @@ func openElectron(t *testing.T, pages ...string) (int, macos.Window) {
 
 // openWebKit shows a page in WebKit (Safari's engine) in a fixture window, without Safari or
 // its data.
-func openWebKit(t *testing.T, page string) (int, macos.Window) {
+func openWebKit(t *testing.T, page string) (int, platform.Window) {
 	t.Helper()
 	app := fixtureApp("EvalWebKit", "webkit.swift")
 	return launch(t, app, app+"/Contents/MacOS/EvalWebKit", page, ftoa(originX+480), ftoa(originY+440), "560", "620")
@@ -242,7 +242,7 @@ func TestWebKit(t *testing.T) {
 	testWeb(t, pid, win, "webkit")
 }
 
-func testWeb(t *testing.T, pid int, win macos.Window, host string) {
+func testWeb(t *testing.T, pid int, win platform.Window, host string) {
 	eventually(t, "page loaded", func() bool { return events.count(host, "load") > 0 })
 	since := time.Now()
 	app := strconv.Itoa(pid)

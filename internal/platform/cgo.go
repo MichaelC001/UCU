@@ -1,6 +1,6 @@
-// Package macos wraps the Objective-C layer: accessibility, window capture,
+// Package platform wraps the Objective-C layer: accessibility, window capture,
 // per-process input, and the agent cursor overlay.
-package macos
+package platform
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc -fmodules -mmacosx-version-min=14.0 -Wno-deprecated-declarations

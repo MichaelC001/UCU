@@ -76,7 +76,7 @@ internal/
     zoom.go                  截图局部放大；标注截图用的元素框
     keys.go                  按键组合解析（随键盘布局变化）
     coords.go                截图像素与屏幕坐标换算、截图尺寸规则
-  macos/                     cgo + Objective-C，只做系统调用
+  platform/                     cgo + Objective-C，只做系统调用
     bridge.h                 Go 调用的 C 接口，按定义所在的文件分组，写明返回值约定
     util.h                   Objective-C 共用的辅助函数：释放池、JSON 读写、PNG 编解码、等待异步结果、主线程执行、前台事件的标记
     skylight.h               运行时取用的系统私有调用（SkyLight、进程管理），以及发给进程的事件记录的字节布局

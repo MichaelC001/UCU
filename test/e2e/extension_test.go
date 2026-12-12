@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"ucu/internal/browser"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // webElement finds the number of a page element by its role and name, as browser_read lists it.
@@ -294,8 +294,8 @@ func TestBrowserCursor(t *testing.T) {
 	app := strconv.Itoa(pid)
 	st := getState(t, app)
 	m := regexp.MustCompile(`Window (\d+):`).FindStringSubmatch(st.text)
-	var win macos.Window
-	wins, _ := macos.Windows(pid)
+	var win platform.Window
+	wins, _ := platform.Windows(pid)
 	for _, w := range wins {
 		if m != nil && strconv.Itoa(int(w.ID)) == m[1] {
 			win = w
@@ -313,10 +313,10 @@ func TestBrowserCursor(t *testing.T) {
 }
 
 // cursorTip is where the test daemon's cursor points: its window is 132 pt square with
-// the tip at 61.9, 61.9 (internal/macos/cursor.m).
+// the tip at 61.9, 61.9 (internal/platform/cursor.m).
 func cursorTip() ([2]float64, bool) {
 	for _, p := range daemonPIDs() {
-		wins, _ := macos.Windows(p)
+		wins, _ := platform.Windows(p)
 		for _, w := range wins {
 			if w.W == 132 && w.H == 132 && w.Onscreen {
 				return [2]float64{w.X + 61.9, w.Y + 61.9}, true

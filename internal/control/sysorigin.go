@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Who asked for a system dialog, from what the system logged.
@@ -70,7 +70,7 @@ func soleRequester(logged string, pattern *regexp.Regexp) (pid int, several bool
 }
 
 // logged reports whether who asked for a dialog is found in the system log.
-func logged(d macos.SysDialog) bool { return d.Owner == "SecurityAgent" || d.Owner == "coreautha" }
+func logged(d platform.SysDialog) bool { return d.Owner == "SecurityAgent" || d.Owner == "coreautha" }
 
 func (c *Controller) setRequester(s *sysSeen, pid int) {
 	origin, env := originOf(pid)

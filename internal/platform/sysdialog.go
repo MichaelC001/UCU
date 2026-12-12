@@ -1,4 +1,4 @@
-package macos
+package platform
 
 /*
 #include <stdlib.h>

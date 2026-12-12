@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // stateOpts shapes the state returned after a call.
@@ -51,8 +51,8 @@ const (
 // stateExtra is what the listing shows besides the elements.
 type stateExtra struct {
 	notes   []string
-	ocr     []macos.TextBox
-	windows []macos.Window
+	ocr     []platform.TextBox
+	windows []platform.Window
 
 	only  map[int]bool // list only these elements: the ones an action changed
 	gone  []int        // ids that disappeared, listed with them
@@ -100,16 +100,16 @@ func (e *Engine) state(t target, note string, opt stateOpts) Result {
 
 // observation is the window as read for a state, before it is put to any session.
 type observation struct {
-	t          target         // with the frame read again: an action may have moved or resized it
-	notes      []string       // a window now in front of it, or that it is minimized
-	windows    []macos.Window // the app's other windows, when looking rather than acting
+	t          target            // with the frame read again: an action may have moved or resized it
+	notes      []string          // a window now in front of it, or that it is minimized
+	windows    []platform.Window // the app's other windows, when looking rather than acting
 	minimized  bool
-	snap       *macos.Snapshot
+	snap       *platform.Snapshot
 	axErr      error
 	png        []byte // the picture: to send, to compare with the one before the action, or to read text in
 	captureErr error
 	send       bool // the picture goes to the caller
-	ocr        []macos.TextBox
+	ocr        []platform.TextBox
 }
 
 // observe reads the window: the elements, and the picture and the text in it as far as
@@ -129,7 +129,7 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 	} else {
 		o.windows = otherWindows(t)
 	}
-	o.minimized = macos.AXWindowMinimized(t.app.PID, t.win.ID)
+	o.minimized = platform.AXWindowMinimized(t.app.PID, t.win.ID)
 	if o.minimized {
 		o.notes = append(o.notes, "This window is minimized: it has no picture, but its elements still work. manage_window action=unminimize restores it.")
 	}
@@ -140,7 +140,7 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 			depth = overviewDepth
 		}
 		start := time.Now()
-		o.snap, o.axErr = macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, opt.scope, depth)
+		o.snap, o.axErr = platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, opt.scope, depth)
 		trace("ax snapshot", start)
 	}
 	capture := func() {
@@ -149,7 +149,7 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 		}
 		pw, ph := t.view.PixelSize()
 		start := time.Now()
-		o.png, o.captureErr = macos.CaptureWindow(t.win.ID, pw, ph)
+		o.png, o.captureErr = platform.CaptureWindow(t.win.ID, pw, ph)
 		trace("capture", start)
 	}
 
@@ -179,7 +179,7 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 
 	if o.png != nil && (opt.ocr == ocrOn || opt.ocr == ocrAuto && o.send && sparse(o.snap)) {
 		start := time.Now()
-		if boxes, err := macos.OCR(o.png); err == nil {
+		if boxes, err := platform.OCR(o.png); err == nil {
 			o.ocr = boxes
 		}
 		trace("ocr", start)
@@ -220,7 +220,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 			// After an action the agent already holds this window's elements: send what changed.
 			switch {
 			case d.empty():
-				snap = &macos.Snapshot{Title: snap.Title, Elided: true}
+				snap = &platform.Snapshot{Title: snap.Title, Elided: true}
 				extra.brief = true
 			case d.brief(len(snap.Nodes)):
 				extra.only, extra.gone, extra.brief = d.touched, d.gone, true
@@ -235,7 +235,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 	if o.send && o.png != nil {
 		png := o.png
 		if opt.annotate && o.snap != nil {
-			png = macos.Annotate(png, annotationBoxes(o.snap.Nodes, t.view))
+			png = platform.Annotate(png, annotationBoxes(o.snap.Nodes, t.view))
 		}
 		r.Images = [][]byte{png}
 	}
@@ -243,7 +243,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 }
 
 // sparse reports a window whose accessibility tree says too little to act on.
-func sparse(s *macos.Snapshot) bool {
+func sparse(s *platform.Snapshot) bool {
 	if s == nil {
 		return true
 	}
@@ -256,13 +256,13 @@ func sparse(s *macos.Snapshot) bool {
 	return useful < 4
 }
 
-func otherWindows(t target) []macos.Window {
-	all, err := macos.Windows(t.app.PID)
+func otherWindows(t target) []platform.Window {
+	all, err := platform.Windows(t.app.PID)
 	if err != nil {
 		return nil
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Order < all[j].Order })
-	var out []macos.Window
+	var out []platform.Window
 	for _, w := range all {
 		if w.ID != t.win.ID && usableWindow(w) && w.Title != "" {
 			out = append(out, w)

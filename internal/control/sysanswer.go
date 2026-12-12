@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Carrying out an answer on a system dialog: pressing its buttons, filling its password
@@ -42,7 +42,7 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 	} else if !c.pressed(d, act.press) {
 		result = fillFailed
 	}
-	var now macos.SysDialog
+	var now platform.SysDialog
 	if result == fillRejected {
 		now = c.currentDialog(d) // reads it again, so not under c.mu
 	}
@@ -79,12 +79,12 @@ const (
 
 // pressed presses a button, on the dialog as it is now. A dialog that closes at once can
 // fail the press while doing what it was asked, so one that is gone counts as pressed.
-func (c *Controller) pressed(d macos.SysDialog, title string) bool {
+func (c *Controller) pressed(d platform.SysDialog, title string) bool {
 	if d.Hosted {
 		now, st := c.rereadHosted(d)
 		return st == hostedShown && c.pressHosted(now, title)
 	}
-	if macos.PressSystemDialog(d, title) == nil {
+	if platform.PressSystemDialog(d, title) == nil {
 		return true
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -93,8 +93,8 @@ func (c *Controller) pressed(d macos.SysDialog, title string) bool {
 }
 
 // findDialog is a dialog as the system lists it now, found by its window.
-func findDialog(d macos.SysDialog) (macos.SysDialog, bool) {
-	for _, now := range macos.SystemDialogs([]string{d.Owner}) {
+func findDialog(d platform.SysDialog) (platform.SysDialog, bool) {
+	for _, now := range platform.SystemDialogs([]string{d.Owner}) {
 		if now.Window == d.Window {
 			return now, true
 		}
@@ -103,7 +103,7 @@ func findDialog(d macos.SysDialog) (macos.SysDialog, bool) {
 }
 
 // sameDialog reports whether a dialog still says and offers the same.
-func sameDialog(a, b macos.SysDialog) bool {
+func sameDialog(a, b platform.SysDialog) bool {
 	if !slices.Equal(a.Texts, b.Texts) || len(a.Buttons) != len(b.Buttons) {
 		return false
 	}
@@ -115,7 +115,7 @@ func sameDialog(a, b macos.SysDialog) bool {
 	return true
 }
 
-func (c *Controller) currentDialog(d macos.SysDialog) macos.SysDialog {
+func (c *Controller) currentDialog(d platform.SysDialog) platform.SysDialog {
 	if d.Hosted {
 		if now, st := c.rereadHosted(d); st == hostedShown {
 			return now
@@ -128,7 +128,7 @@ func (c *Controller) currentDialog(d macos.SysDialog) macos.SysDialog {
 
 // fillDialog writes the password, presses the button and sees how it ends. A dialog with
 // "Use Password" shows its field only after that button.
-func (c *Controller) fillDialog(d macos.SysDialog, press, password string) int {
+func (c *Controller) fillDialog(d platform.SysDialog, press, password string) int {
 	if d.Hosted {
 		return c.fillHosted(d, press, password)
 	}
@@ -156,7 +156,7 @@ func (c *Controller) fillDialog(d macos.SysDialog, press, password string) int {
 	for _, b := range d.Buttons {
 		grey[b.Title] = !b.Enabled
 	}
-	if macos.FillSystemDialog(d, password) != nil || !c.pressed(d, press) {
+	if platform.FillSystemDialog(d, password) != nil || !c.pressed(d, press) {
 		return fillFailed
 	}
 	// Its buttons grey out while the system checks the password: gone means accepted, and
@@ -167,7 +167,7 @@ func (c *Controller) fillDialog(d macos.SysDialog, press, password string) int {
 		if !there {
 			return fillGone
 		}
-		busy := slices.ContainsFunc(now.Buttons, func(b macos.SysButton) bool { return !b.Enabled && !grey[b.Title] })
+		busy := slices.ContainsFunc(now.Buttons, func(b platform.SysButton) bool { return !b.Enabled && !grey[b.Title] })
 		if busy {
 			sawBusy = true
 		} else if sawBusy || time.Until(deadline) < 13*time.Second {

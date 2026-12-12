@@ -21,8 +21,8 @@ import (
 	"ucu/internal/fileutil"
 	"ucu/internal/journal"
 	"ucu/internal/l10n"
-	"ucu/internal/macos"
 	"ucu/internal/mcp"
+	"ucu/internal/platform"
 	"ucu/internal/version"
 )
 
@@ -172,7 +172,7 @@ func call(args []string) int {
 	}
 	// Otherwise the program behind this call (a script) names it in prompts.
 	if client == "" {
-		client = macos.ClientName(os.Getppid())
+		client = platform.ClientName(os.Getppid())
 	}
 	var c daemon.Client
 	defer c.Close()

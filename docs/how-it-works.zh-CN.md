@@ -15,7 +15,7 @@ Claude Code / Codex / Antigravity / pi ──stdio MCP──▶  ucu mcp ─┐
                        ucu daemon（每个用户一个，按需启动）
                        ├─ control：应用授权、暂停、危险操作确认、交给用户、菜单栏设置
                        ├─ engine：工具逻辑、应用和窗口解析、让步于用户
-                       └─ macos（cgo + Objective-C）
+                       └─ platform（cgo + Objective-C）
                           ├─ 辅助功能树快照与动作
                           ├─ 窗口截图（WindowServer 直接读取，ScreenCaptureKit 兜底）
                           ├─ 经 SkyLight 路由的鼠标事件，按进程发送的键盘事件

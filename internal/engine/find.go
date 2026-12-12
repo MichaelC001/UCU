@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Finding elements by their text, so an agent can search instead of reading a whole
@@ -14,12 +14,12 @@ import (
 
 // match is an element whose label or value fits the query, best first.
 type match struct {
-	node  macos.Node
+	node  platform.Node
 	score float64
 }
 
 // labelAndValue is what a query is compared with: label, then value.
-func labelAndValue(n macos.Node) (string, string) {
+func labelAndValue(n platform.Node) (string, string) {
 	value := ""
 	if n.Value != nil {
 		value = fmt.Sprint(n.Value)
@@ -30,7 +30,7 @@ func labelAndValue(n macos.Node) (string, string) {
 // findMatches ranks the elements that fit text (case-insensitive) and role: an exact
 // label first, then a label containing it, then a value containing it; elements one can
 // act on and visible ones break ties. role matches the names state listings use.
-func findMatches(nodes []macos.Node, text, role string) []match {
+func findMatches(nodes []platform.Node, text, role string) []match {
 	q := strings.ToLower(strings.TrimSpace(text))
 	role = strings.ToLower(strings.TrimSpace(role))
 	var out []match
@@ -71,7 +71,7 @@ func findMatches(nodes []macos.Node, text, role string) []match {
 }
 
 // textBox is text found by recognition on the screenshot, in screenshot pixels.
-type textBox = macos.TextBox
+type textBox = platform.TextBox
 
 func findText(boxes []textBox, text string) []textBox {
 	q := strings.ToLower(strings.TrimSpace(text))
@@ -106,7 +106,7 @@ func (e *Engine) find(session string, a findArgs) Result {
 	if limit <= 0 {
 		limit = 10
 	}
-	snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -151,17 +151,17 @@ func describeQuery(text, role string) string {
 // ocrWindow recognizes text on a fresh screenshot of the window.
 func (e *Engine) ocrWindow(t target) ([]textBox, error) {
 	pw, ph := t.view.PixelSize()
-	png, err := macos.CaptureWindow(t.win.ID, pw, ph)
+	png, err := platform.CaptureWindow(t.win.ID, pw, ph)
 	if err != nil {
 		return nil, err
 	}
-	return macos.OCR(png)
+	return platform.OCR(png)
 }
 
 // locateText resolves the element an action names by its text (target, optional role):
 // the best match.
-func locateText(t target, text, role string) (*macos.Node, error) {
-	snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+func locateText(t target, text, role string) (*platform.Node, error) {
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (e *Engine) waitFor(session string, a waitArgs) Result {
 		t, err := targetNoReopen(a.App, a.Window)
 		switch {
 		case err == nil:
-			quiet := macos.Quiet(t.app.PID)
+			quiet := platform.Quiet(t.app.PID)
 			if quiet && strings.TrimSpace(a.Text) == "" {
 				return errorResult("%s is read from screenshots only, which show no roles; wait for text", t.app.Name)
 			}
@@ -247,7 +247,7 @@ func (e *Engine) waitFor(session string, a waitArgs) Result {
 // otherwise runs when asked for. An error is a window that could not be read.
 func (e *Engine) lookFor(t target, a waitArgs, quiet bool) (bool, string, error) {
 	if !quiet {
-		snap, err := macos.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+		snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 		if err != nil {
 			return false, "", err
 		}
@@ -272,9 +272,9 @@ func (e *Engine) lookFor(t target, a waitArgs, quiet bool) (bool, string, error)
 }
 
 // elementFor resolves the element an action names: by id, or by its text (target).
-func elementFor(t target, id flexInt, text, role string) (*macos.Node, error) {
+func elementFor(t target, id flexInt, text, role string) (*platform.Node, error) {
 	if id != 0 {
-		return macos.AXInfo(t.app.PID, t.win.ID, int(id))
+		return platform.AXInfo(t.app.PID, t.win.ID, int(id))
 	}
 	if strings.TrimSpace(text) != "" {
 		return locateText(t, text, role)

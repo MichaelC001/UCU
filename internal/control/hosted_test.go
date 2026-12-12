@@ -5,11 +5,11 @@ import (
 	"slices"
 	"testing"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
-func box(text string, x, y, w, h int) macos.TextBox {
-	return macos.TextBox{Text: text, X: x, Y: y, W: w, H: h}
+func box(text string, x, y, w, h int) platform.TextBox {
+	return platform.TextBox{Text: text, X: x, Y: y, W: w, H: h}
 }
 
 // Text read from real System Settings windows on macOS 27.2 (2026-11-29), at twice their
@@ -18,7 +18,7 @@ func box(text string, x, y, w, h int) macos.TextBox {
 // The New User sheet that follows a successful unlock asks for a password to be made, not
 // for the user's: it is not a password dialog.
 func TestHostedNewUserSheet(t *testing.T) {
-	boxes := []macos.TextBox{
+	boxes := []platform.TextBox{
 		box("新用户", 58, 62, 78, 32), box("全名", 58, 140, 54, 32), box("账户名称", 58, 213, 106, 34),
 		box("这将用作个人文件夹的名称。", 60, 242, 279, 38), box("密码", 58, 320, 54, 30), box("密码要求", 60, 392, 90, 28),
 		box("✕ 输入不少于4个字符的密码。", 60, 418, 307, 38), box("确认密码", 58, 496, 106, 30), box("密码提示", 58, 570, 108, 33),
@@ -26,7 +26,7 @@ func TestHostedNewUserSheet(t *testing.T) {
 		box("账户名称", 776, 214, 106, 32), box("必填", 826, 320, 56, 32), box("确认密码", 774, 496, 106, 32),
 		box("密码提示", 774, 570, 108, 34), box("？", 54, 742, 22, 32), box("取消", 628, 746, 54, 30), box("创建用户", 772, 746, 104, 28),
 	}
-	if d, ok := layoutHosted(macos.SysDialog{W: 470, H: 411}, boxes); ok {
+	if d, ok := layoutHosted(platform.SysDialog{W: 470, H: 411}, boxes); ok {
 		t.Fatalf("read as a password dialog: %+v", d)
 	}
 }
@@ -34,26 +34,26 @@ func TestHostedNewUserSheet(t *testing.T) {
 // The unlock dialog of Users & Groups, and the Touch ID face of Privacy & Security, whose
 // "Use Password" sits just above the bottom quarter.
 func TestHostedDialogs(t *testing.T) {
-	unlock := []macos.TextBox{
+	unlock := []platform.TextBox{
 		box("“用户与群组”正在尝试解锁系统", 46, 169, 378, 35), box("设置。", 46, 208, 72, 34),
 		box("输入你的密码以继续使用用户与", 46, 246, 362, 32), box("群组。", 48, 280, 68, 32),
 		box("Alex", 40, 372, 68, 26), box("密码", 42, 444, 54, 30), box("解锁", 232, 532, 56, 30), box("取消", 232, 604, 54, 30),
 	}
-	touchID := []macos.TextBox{
+	touchID := []platform.TextBox{
 		box("“隐私与安全”正在尝试修改你", 46, 170, 374, 32), box("系统设置。", 47, 203, 122, 36),
 		box("使用触控ID或输入密码以继续使用", 48, 246, 392, 28), box("隐私与安全。", 50, 280, 144, 32),
 		box("使用密码….", 198, 371, 129, 28), box("取消", 234, 444, 52, 26),
 	}
 	for _, c := range []struct {
-		d       macos.SysDialog
-		boxes   []macos.TextBox
+		d       platform.SysDialog
+		boxes   []platform.TextBox
 		texts   []string
 		buttons []string
 		secure  bool
 	}{
-		{macos.SysDialog{W: 260, H: 338}, unlock, []string{"“用户与群组”正在尝试解锁系统设置。", "输入你的密码以继续使用用户与群组。"},
+		{platform.SysDialog{W: 260, H: 338}, unlock, []string{"“用户与群组”正在尝试解锁系统设置。", "输入你的密码以继续使用用户与群组。"},
 			[]string{"解锁", "取消"}, true},
-		{macos.SysDialog{W: 260, H: 258}, touchID, []string{"“隐私与安全”正在尝试修改你系统设置。", "使用触控ID或输入密码以继续使用隐私与安全。"},
+		{platform.SysDialog{W: 260, H: 258}, touchID, []string{"“隐私与安全”正在尝试修改你系统设置。", "使用触控ID或输入密码以继续使用隐私与安全。"},
 			[]string{"使用密码….", "取消"}, false},
 	} {
 		d, ok := layoutHosted(c.d, c.boxes)
@@ -71,12 +71,12 @@ func TestHostedDialogs(t *testing.T) {
 
 func TestJoinWrapped(t *testing.T) {
 	for _, c := range []struct {
-		lines []macos.TextBox
+		lines []platform.TextBox
 		want  []string
 	}{
-		{[]macos.TextBox{{Text: "软件更新", W: 100}, {Text: "输入密码安装软件更新。", W: 260}},
+		{[]platform.TextBox{{Text: "软件更新", W: 100}, {Text: "输入密码安装软件更新。", W: 260}},
 			[]string{"软件更新", "输入密码安装软件更新。"}},
-		{[]macos.TextBox{{Text: "System Settings is trying to", W: 400}, {Text: "unlock Users & Groups.", W: 300}},
+		{[]platform.TextBox{{Text: "System Settings is trying to", W: 400}, {Text: "unlock Users & Groups.", W: 300}},
 			[]string{"System Settings is trying to unlock Users & Groups."}},
 	} {
 		if got := joinWrapped(c.lines); !slices.Equal(got, c.want) {
@@ -89,9 +89,9 @@ func TestJoinWrapped(t *testing.T) {
 // into its password face (after 60 s): ids follow what a button does, not its place.
 func TestDialogActionIDs(t *testing.T) {
 	path := "/System/Applications/System Settings.app/Contents/MacOS/System Settings"
-	faces := []macos.SysDialog{
-		{Owner: "System Settings", Hosted: true, Buttons: []macos.SysButton{{Title: "使用密码…."}, {Title: "取消"}}},
-		{Owner: "System Settings", Hosted: true, Secure: true, Buttons: []macos.SysButton{{Title: "修改设置"}, {Title: "取消"}}},
+	faces := []platform.SysDialog{
+		{Owner: "System Settings", Hosted: true, Buttons: []platform.SysButton{{Title: "使用密码…."}, {Title: "取消"}}},
+		{Owner: "System Settings", Hosted: true, Secure: true, Buttons: []platform.SysButton{{Title: "修改设置"}, {Title: "取消"}}},
 	}
 	want := []map[string]string{
 		{"password": "使用密码….", "cancel": "取消", "always": "使用密码…."},
@@ -118,9 +118,9 @@ func TestDialogActionIDs(t *testing.T) {
 
 // A dialog dragged elsewhere is pressed where it is now, between its readings.
 func TestMovedDialog(t *testing.T) {
-	read := macos.SysDialog{X: 100, Y: 100, W: 260, H: 300, Secure: true, FieldX: 230, FieldY: 300,
-		Buttons: []macos.SysButton{{Title: "取消", X: 170, Y: 380}, {Title: "好", X: 290, Y: 380}}}
-	now := moved(read, macos.SysDialog{X: 400, Y: 50, W: 260, H: 300})
+	read := platform.SysDialog{X: 100, Y: 100, W: 260, H: 300, Secure: true, FieldX: 230, FieldY: 300,
+		Buttons: []platform.SysButton{{Title: "取消", X: 170, Y: 380}, {Title: "好", X: 290, Y: 380}}}
+	now := moved(read, platform.SysDialog{X: 400, Y: 50, W: 260, H: 300})
 	if now.FieldX != 530 || now.FieldY != 250 || now.Buttons[1].X != 590 || now.Buttons[1].Y != 330 {
 		t.Errorf("field %v,%v, button %+v", now.FieldX, now.FieldY, now.Buttons[1])
 	}
@@ -132,7 +132,7 @@ func TestMovedDialog(t *testing.T) {
 // Of a password dialog's buttons, those that go ahead take the password; one that only
 // shows details does not.
 func TestPasswordButtons(t *testing.T) {
-	d := macos.SysDialog{Owner: "SecurityAgent", Secure: true, Buttons: []macos.SysButton{
+	d := platform.SysDialog{Owner: "SecurityAgent", Secure: true, Buttons: []platform.SysButton{
 		{Title: "显示详细信息"}, {Title: "始终允许"}, {Title: "拒绝"}, {Title: "允许"}}}
 	r := &pending{sys: &sysRequest{dialog: d, seen: &sysSeen{}}}
 	(&Controller{}).describeDialog(r, false)

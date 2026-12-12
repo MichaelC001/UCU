@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"ucu/internal/l10n"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Subject is what an agent wants to see or operate: an app by bundle id, the whole screen,
@@ -73,7 +73,7 @@ type Controller struct {
 type Hooks struct {
 	// RealInput clicks the points of a dialog that takes nothing else, typing the password
 	// after the first: the engine's, which owns the real keyboard and mouse.
-	RealInput func(d macos.SysDialog, points [][2]float64, password string) error
+	RealInput func(d platform.SysDialog, points [][2]float64, password string) error
 	Quit      func() // the user quit UCU
 	Opened    func() // the user opened UCU.app
 	UpdateNow func() // the user asked for the downloaded update now
@@ -94,9 +94,9 @@ func New() *Controller {
 // Start shows the menu bar item and takes its choices, and installs the pause shortcut.
 func (c *Controller) Start(h Hooks) {
 	c.hooks = h
-	macos.OnStatusAction(c.statusAction)
-	macos.OnSiteInput(c.siteInput)
-	macos.OnPauseShortcut(func() { c.SetPaused(true) })
+	platform.OnStatusAction(c.statusAction)
+	platform.OnSiteInput(c.siteInput)
+	platform.OnPauseShortcut(func() { c.SetPaused(true) })
 	c.installShortcut()
 	c.push()
 }
@@ -104,13 +104,13 @@ func (c *Controller) Start(h Hooks) {
 // installShortcut watches for the pause shortcut once Input Monitoring is granted. It
 // never asks by itself: the menu bar item offers to, when the user wants the shortcut.
 func (c *Controller) installShortcut() bool {
-	if !macos.InputMonitoringGranted() {
+	if !platform.InputMonitoringGranted() {
 		return false
 	}
 	c.mu.Lock()
 	shortcut := c.cfg.PauseShortcut
 	c.mu.Unlock()
-	macos.SetPauseShortcut(shortcut)
+	platform.SetPauseShortcut(shortcut)
 	return true
 }
 
@@ -126,10 +126,10 @@ func (c *Controller) Ready() error {
 	if c.Paused() {
 		return ErrPaused
 	}
-	if macos.ScreenLocked() {
+	if platform.ScreenLocked() {
 		return errors.New("the screen is locked; ucu cannot see or operate apps until the user unlocks it")
 	}
-	if macos.DisplayAsleep() {
+	if platform.DisplayAsleep() {
 		return errors.New("the display is asleep; ucu cannot see or operate apps until it wakes")
 	}
 	return nil
@@ -154,7 +154,7 @@ func (c *Controller) SetPaused(p bool) {
 	}
 	log.Printf("agents paused: %v", p)
 	if p {
-		macos.DismissPrompts()
+		platform.DismissPrompts()
 		for _, f := range hooks {
 			f()
 		}
@@ -368,7 +368,7 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 	// to know, the second needs the process chain.
 	var origin Origin
 	var env map[string]string
-	idle := macos.UserIdleSeconds() > awayAfter.Seconds()
+	idle := platform.UserIdleSeconds() > awayAfter.Seconds()
 	if idle {
 		origin, env = c.originFor(session)
 	}

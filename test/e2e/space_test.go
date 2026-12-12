@@ -10,19 +10,19 @@ import (
 	"testing"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // launchNotesElsewhere opens the AppKit fixture on a desktop the user is not looking at,
 // without switching desktops. Skips when this Mac has no other desktop.
-func launchNotesElsewhere(t *testing.T) (string, int, macos.Window) {
+func launchNotesElsewhere(t *testing.T) (string, int, platform.Window) {
 	t.Helper()
 	statePath, pid, win := launchNotes(t, "UCU_TEST_OTHER_SPACE=1")
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if syscall.Kill(pid, 0) != nil {
 			t.Skip("this Mac has no other desktop")
 		}
-		wins, _ := macos.Windows(pid)
+		wins, _ := platform.Windows(pid)
 		for _, w := range wins {
 			if w.ID == win.ID && !w.Onscreen {
 				return statePath, pid, w
@@ -30,7 +30,7 @@ func launchNotesElsewhere(t *testing.T) (string, int, macos.Window) {
 		}
 	}
 	t.Fatal("the window stayed on this desktop")
-	return "", 0, macos.Window{}
+	return "", 0, platform.Window{}
 }
 
 // A window on a desktop the user is not looking at takes the same background input as one
@@ -75,12 +75,12 @@ func TestOtherSpacePanel(t *testing.T) {
 	statePath, pid, win := launchNotes(t, "UCU_TEST_PANEL_OTHER_SPACE=1")
 	app := strconv.Itoa(pid)
 	call(t, "invoke_menu", map[string]any{"app": app, "path": "Fixture > Open Panel"})
-	var panel macos.Window
+	var panel platform.Window
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if syscall.Kill(pid, 0) != nil {
 			t.Skip("this Mac has no other desktop")
 		}
-		wins, _ := macos.Windows(pid)
+		wins, _ := platform.Windows(pid)
 		moved := 0
 		for _, w := range wins {
 			if (w.ID == win.ID || w.Title == "Choose") && !w.Onscreen {
@@ -93,7 +93,7 @@ func TestOtherSpacePanel(t *testing.T) {
 		if moved == 2 {
 			break
 		}
-		panel = macos.Window{}
+		panel = platform.Window{}
 	}
 	if panel.ID == 0 {
 		t.Fatal("the window and its panel did not go to the other desktop")

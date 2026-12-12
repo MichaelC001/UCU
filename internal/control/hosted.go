@@ -10,7 +10,7 @@ import (
 	"sort"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Password dialogs of System Settings ("输入密码安装软件更新") show no elements, so they are
@@ -35,10 +35,10 @@ const (
 )
 
 type hostedRead struct {
-	dialog macos.SysDialog // the last reading as a password dialog
-	shown  bool            // it read as one, and has not been lost for longer than hostedGrace
-	at     time.Time       // when it was last read
-	lost   time.Time       // since when it has not read as one; zero while it does
+	dialog platform.SysDialog // the last reading as a password dialog
+	shown  bool               // it read as one, and has not been lost for longer than hostedGrace
+	at     time.Time          // when it was last read
+	lost   time.Time          // since when it has not read as one; zero while it does
 }
 
 // hostedState is what a fresh look at a hosted dialog found.
@@ -53,7 +53,7 @@ const (
 // readHosted fills in a hosted dialog's text and buttons from its picture, read again now
 // and then, and at once when it changed size. Windows that do not ask for a password are
 // left alone.
-func (c *Controller) readHosted(d macos.SysDialog) (macos.SysDialog, bool) {
+func (c *Controller) readHosted(d platform.SysDialog) (platform.SysDialog, bool) {
 	c.mu.Lock()
 	r := c.hosted[d.Window]
 	if r == nil {
@@ -88,7 +88,7 @@ func (c *Controller) readHosted(d macos.SysDialog) (macos.SysDialog, bool) {
 }
 
 // moved is a reading of a dialog at where its window is now.
-func moved(read, now macos.SysDialog) macos.SysDialog {
+func moved(read, now platform.SysDialog) platform.SysDialog {
 	dx, dy := now.X-read.X, now.Y-read.Y
 	read.X, read.Y = now.X, now.Y
 	if read.Secure {
@@ -103,7 +103,7 @@ func moved(read, now macos.SysDialog) macos.SysDialog {
 }
 
 // rereadHosted looks at a hosted dialog as it is now, wherever it is now.
-func (c *Controller) rereadHosted(d macos.SysDialog) (macos.SysDialog, hostedState) {
+func (c *Controller) rereadHosted(d platform.SysDialog) (platform.SysDialog, hostedState) {
 	now, there := findDialog(d)
 	if !there || !now.Hosted {
 		return d, hostedAbsent
@@ -122,8 +122,8 @@ func (c *Controller) rereadHosted(d macos.SysDialog) (macos.SysDialog, hostedSta
 
 const hostedScale = 2 // a hosted dialog is read from a picture at twice its size in points
 
-func parseHosted(d macos.SysDialog) (macos.SysDialog, bool) {
-	pic, err := macos.CaptureWindow(d.Window, int(d.W)*hostedScale, int(d.H)*hostedScale)
+func parseHosted(d platform.SysDialog) (platform.SysDialog, bool) {
+	pic, err := platform.CaptureWindow(d.Window, int(d.W)*hostedScale, int(d.H)*hostedScale)
 	if err != nil {
 		log.Printf("reading a dialog: %v", err)
 		return d, false
@@ -131,7 +131,7 @@ func parseHosted(d macos.SysDialog) (macos.SysDialog, bool) {
 	if blank(pic) { // hidden and cleared, as after it took a password
 		return d, false
 	}
-	boxes, err := macos.OCR(pic)
+	boxes, err := platform.OCR(pic)
 	if err != nil {
 		log.Printf("reading a dialog: %v", err)
 		return d, false
@@ -139,9 +139,9 @@ func parseHosted(d macos.SysDialog) (macos.SysDialog, bool) {
 	// A one-character label ("好") can be missed at this size: read the button strip
 	// again, enlarged, when nothing there goes ahead. A Touch ID face has nothing that does.
 	bottom := hostedBottom(d, boxes)
-	if !slices.ContainsFunc(boxes, func(b macos.TextBox) bool { return goesAhead(b, bottom) || passwordLabel.MatchString(b.Text) }) {
+	if !slices.ContainsFunc(boxes, func(b platform.TextBox) bool { return goesAhead(b, bottom) || passwordLabel.MatchString(b.Text) }) {
 		if strip := readStrip(pic, bottom); len(strip) > 0 {
-			boxes = append(slices.DeleteFunc(boxes, func(b macos.TextBox) bool { return b.Y+b.H/2 > bottom }), strip...)
+			boxes = append(slices.DeleteFunc(boxes, func(b platform.TextBox) bool { return b.Y+b.H/2 > bottom }), strip...)
 		}
 	}
 	return layoutHosted(d, boxes)
@@ -150,7 +150,7 @@ func parseHosted(d macos.SysDialog) (macos.SysDialog, bool) {
 // hostedBottom is where the buttons begin in the picture: its bottom quarter, or higher
 // when a Cancel or "Use Password" sits above it, as in a Touch ID face (macOS 27 stacks
 // its buttons, and in that short dialog "使用密码…" was just above the quarter).
-func hostedBottom(d macos.SysDialog, boxes []macos.TextBox) int {
+func hostedBottom(d platform.SysDialog, boxes []platform.TextBox) int {
 	bottom := int(d.H * hostedScale * 3 / 4)
 	for _, b := range boxes {
 		if cancelLabel.MatchString(b.Text) || passwordLabel.MatchString(b.Text) {
@@ -160,13 +160,13 @@ func hostedBottom(d macos.SysDialog, boxes []macos.TextBox) int {
 	return bottom
 }
 
-func goesAhead(b macos.TextBox, bottom int) bool {
+func goesAhead(b platform.TextBox, bottom int) bool {
 	return b.Y+b.H/2 > bottom && !cancelLabel.MatchString(b.Text) && !passwordLabel.MatchString(b.Text)
 }
 
 // layoutHosted makes a dialog of the text read from its picture: the buttons, the password
 // field and the text above them. Windows that do not ask for a password are left alone.
-func layoutHosted(d macos.SysDialog, boxes []macos.TextBox) (macos.SysDialog, bool) {
+func layoutHosted(d platform.SysDialog, boxes []platform.TextBox) (platform.SysDialog, bool) {
 	const scale = hostedScale
 	bottom := hostedBottom(d, boxes)
 	sort.SliceStable(boxes, func(i, j int) bool { return boxes[i].Y < boxes[j].Y })
@@ -177,7 +177,7 @@ func layoutHosted(d macos.SysDialog, boxes []macos.TextBox) (macos.SysDialog, bo
 	if !asks {
 		return d, false
 	}
-	center := func(b macos.TextBox) (float64, float64) {
+	center := func(b platform.TextBox) (float64, float64) {
 		return float64(b.X + b.W/2), float64(b.Y + b.H/2)
 	}
 	point := func(px, py float64) (float64, float64) { return d.X + px/scale, d.Y + py/scale }
@@ -188,7 +188,7 @@ func layoutHosted(d macos.SysDialog, boxes []macos.TextBox) (macos.SysDialog, bo
 		cx, cy := center(b)
 		if int(cy) > bottom {
 			x, y := point(cx, cy)
-			d.Buttons = append(d.Buttons, macos.SysButton{Title: b.Text, Enabled: true, X: x, Y: y})
+			d.Buttons = append(d.Buttons, platform.SysButton{Title: b.Text, Enabled: true, X: x, Y: y})
 			isButton[i] = true
 			if buttonTop == 0 || cy < buttonTop {
 				buttonTop = cy
@@ -215,7 +215,7 @@ func layoutHosted(d macos.SysDialog, boxes []macos.TextBox) (macos.SysDialog, bo
 		d.Secure = true
 		textsAbove = fieldY - rowAboveField - 20 // above the user name
 	}
-	var lines []macos.TextBox
+	var lines []platform.TextBox
 	for i, b := range boxes {
 		if _, cy := center(b); !isButton[i] && cy < textsAbove {
 			lines = append(lines, b)
@@ -232,7 +232,7 @@ func layoutHosted(d macos.SysDialog, boxes []macos.TextBox) (macos.SysDialog, bo
 // joinWrapped puts back together the sentences the dialog wrapped onto several lines: a
 // line wraps only when full, so one nearly as wide as the widest and not ending a sentence
 // goes on in the next. A short heading ("软件更新") stays on its own.
-func joinWrapped(lines []macos.TextBox) []string {
+func joinWrapped(lines []platform.TextBox) []string {
 	widest := 0
 	for _, l := range lines {
 		widest = max(widest, l.W)
@@ -262,7 +262,7 @@ var (
 
 // readStrip reads the part of a picture below y, enlarged three times, and gives the boxes
 // in the picture's own pixels.
-func readStrip(pic []byte, y int) []macos.TextBox {
+func readStrip(pic []byte, y int) []platform.TextBox {
 	img, err := png.Decode(bytes.NewReader(pic))
 	if err != nil {
 		return nil
@@ -282,7 +282,7 @@ func readStrip(pic []byte, y int) []macos.TextBox {
 	if png.Encode(&buf, big) != nil {
 		return nil
 	}
-	boxes, err := macos.OCR(buf.Bytes())
+	boxes, err := platform.OCR(buf.Bytes())
 	if err != nil {
 		return nil
 	}
@@ -293,16 +293,16 @@ func readStrip(pic []byte, y int) []macos.TextBox {
 	return boxes
 }
 
-func hostedButton(d macos.SysDialog, title string) (macos.SysButton, bool) {
+func hostedButton(d platform.SysDialog, title string) (platform.SysButton, bool) {
 	for _, b := range d.Buttons {
 		if b.Title == title {
 			return b, true
 		}
 	}
-	return macos.SysButton{}, false
+	return platform.SysButton{}, false
 }
 
-func (c *Controller) pressHosted(d macos.SysDialog, title string) bool {
+func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 	b, ok := hostedButton(d, title)
 	if !ok || c.hooks.RealInput == nil {
 		return false
@@ -316,7 +316,7 @@ func (c *Controller) pressHosted(d macos.SysDialog, title string) bool {
 
 // fillHosted types the password and presses the button, into the dialog as it is now and
 // only while it is still there: a password goes nowhere else.
-func (c *Controller) fillHosted(d macos.SysDialog, press, password string) int {
+func (c *Controller) fillHosted(d platform.SysDialog, press, password string) int {
 	now, st := c.rereadHosted(d)
 	if st != hostedShown {
 		return fillFailed
@@ -355,7 +355,7 @@ func (c *Controller) fillHosted(d macos.SysDialog, press, password string) int {
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
 // It shows nothing that says it is busy, so one still there after the check had time did
 // not take it.
-func (c *Controller) hostedOutcome(d macos.SysDialog) int {
+func (c *Controller) hostedOutcome(d platform.SysDialog) int {
 	var lost time.Time
 	for start := time.Now(); time.Since(start) < 8*time.Second || (!lost.IsZero() && time.Since(start) < 10*time.Second); time.Sleep(500 * time.Millisecond) {
 		_, st := c.rereadHosted(d)

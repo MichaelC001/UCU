@@ -3,7 +3,7 @@ package engine
 import (
 	"strings"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // EndSession is told when a session's connection has closed for good: its cursor fades
@@ -12,7 +12,7 @@ import (
 // as is what the user decided for it.
 func (e *Engine) EndSession(session string) {
 	if e.cursor {
-		macos.OverlayEnd(session)
+		platform.OverlayEnd(session)
 	}
 	e.seenMu.Lock()
 	for _, listings := range e.seen {

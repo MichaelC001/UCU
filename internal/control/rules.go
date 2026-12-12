@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"ucu/internal/identity"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Rules: a password dialog answered without asking, by what the user chose once. The
@@ -34,7 +34,7 @@ func (c *Controller) loadRules() {
 	if c.rulesLoaded {
 		return
 	}
-	text, found, err := macos.KeychainGet(vaultName("rules"))
+	text, found, err := platform.KeychainGet(vaultName("rules"))
 	if err != nil {
 		return // this build may not read them yet; dialogs are asked about meanwhile
 	}
@@ -45,7 +45,7 @@ func (c *Controller) loadRules() {
 			log.Printf("reading rules: %v", err)
 		}
 		if len(c.rules) == 0 { // an empty list is not kept; only UCU may delete its items
-			_ = macos.KeychainDelete(vaultName("rules"))
+			_ = platform.KeychainDelete(vaultName("rules"))
 		}
 	}
 }
@@ -55,14 +55,14 @@ func (c *Controller) loadRules() {
 // c.mu is held.
 func (c *Controller) setRules(rules []Rule) error {
 	if len(rules) == 0 {
-		err := errors.Join(macos.KeychainDelete(vaultName("rules")), macos.KeychainDelete(vaultName("password")))
+		err := errors.Join(platform.KeychainDelete(vaultName("rules")), platform.KeychainDelete(vaultName("password")))
 		if err == nil {
 			c.rules = nil
 		}
 		return err
 	}
 	b, _ := json.Marshal(rules)
-	if err := macos.KeychainSet(vaultName("rules"), string(b)); err != nil {
+	if err := platform.KeychainSet(vaultName("rules"), string(b)); err != nil {
 		return err
 	}
 	c.rules = rules
@@ -73,7 +73,7 @@ func (c *Controller) setRules(rules []Rule) error {
 // one password, which this one replaces: it is the one the system takes now. c.mu is held.
 func (c *Controller) addRule(r Rule, password string) {
 	c.loadRules()
-	if err := macos.KeychainSet(vaultName("password"), password); err != nil {
+	if err := platform.KeychainSet(vaultName("password"), password); err != nil {
 		log.Printf("saving the password: %v", err)
 		return
 	}
@@ -119,7 +119,7 @@ func (c *Controller) ruleRows() []ruleRow {
 // dialog would not come forward) leaves the rules as they are, and the user is asked this
 // once.
 func (c *Controller) autoFill(s *sysSeen) {
-	password, found, err := macos.KeychainGet(vaultName("password"))
+	password, found, err := platform.KeychainGet(vaultName("password"))
 	c.mu.Lock()
 	if err != nil || !found {
 		c.openSystem(s, false)
@@ -130,7 +130,7 @@ func (c *Controller) autoFill(s *sysSeen) {
 	press, origin, rule := submitButton(d), s.origin, filepath.Base(s.path)
 	c.mu.Unlock()
 	result := c.fillDialog(d, press, password)
-	var now macos.SysDialog
+	var now platform.SysDialog
 	if result == fillRejected {
 		now = c.currentDialog(d) // reads it again, so not under c.mu
 	}

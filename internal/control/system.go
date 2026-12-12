@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"ucu/internal/l10n"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 const sysLifetime = 24 * time.Hour
@@ -27,7 +27,7 @@ func sysOwners() []string {
 // Questions about access are told by their buttons: their wording changes with macOS.
 var accessChoice = regexp.MustCompile(`^(允许|不允许|Allow|Don.t Allow)`)
 
-func asksForAccess(d macos.SysDialog) bool {
+func asksForAccess(d platform.SysDialog) bool {
 	for _, b := range d.Buttons {
 		if accessChoice.MatchString(b.Title) {
 			return true
@@ -50,7 +50,7 @@ var interpreters = []string{"osascript", "sudo", "python", "python3", "node", "r
 // carried out and claimed once done (answering).
 type sysSeen struct {
 	first   time.Time // when it was found: the system logs who asked just before
-	dialog  macos.SysDialog
+	dialog  platform.SysDialog
 	origin  Origin
 	env     map[string]string
 	path    string
@@ -75,7 +75,7 @@ func (s *sysSeen) answering() bool {
 // sysRequest ties a request to the dialog on screen.
 type sysRequest struct {
 	busy   bool // an answer is being carried out
-	dialog macos.SysDialog
+	dialog platform.SysDialog
 	seen   *sysSeen
 	acts   []sysAction
 }
@@ -123,9 +123,9 @@ func (c *Controller) forgetDialogs() {
 // scanDialogs finds the dialogs on screen and notices the ones that went away; what takes
 // time for one dialog is done by its own follow.
 func (c *Controller) scanDialogs() {
-	found := map[uint32]macos.SysDialog{}
+	found := map[uint32]platform.SysDialog{}
 	listed := map[uint32]bool{}
-	for _, d := range macos.SystemDialogs(sysOwners()) {
+	for _, d := range platform.SystemDialogs(sysOwners()) {
 		listed[d.Window] = true
 		if d.Hosted {
 			var ok bool
@@ -242,9 +242,9 @@ func (c *Controller) follow(s *sysSeen) {
 	}
 }
 
-func dialogKind(d macos.SysDialog) string {
+func dialogKind(d platform.SysDialog) string {
 	switch {
-	case d.Owner == "coreautha" || slices.ContainsFunc(d.Buttons, func(b macos.SysButton) bool { return passwordLabel.MatchString(b.Title) }):
+	case d.Owner == "coreautha" || slices.ContainsFunc(d.Buttons, func(b platform.SysButton) bool { return passwordLabel.MatchString(b.Title) }):
 		return "system_biometric" // System Settings' Touch ID face offers "Use Password" too
 	case d.Secure:
 		return "system_password"
@@ -253,10 +253,10 @@ func dialogKind(d macos.SysDialog) string {
 }
 
 // dialogText is what identifies the question, without the program's own wording changing it.
-func dialogText(d macos.SysDialog) string { return strings.Join(d.Texts, "\n") }
+func dialogText(d platform.SysDialog) string { return strings.Join(d.Texts, "\n") }
 
 // needsPassword reports whether answering takes the password.
-func needsPassword(d macos.SysDialog) bool {
+func needsPassword(d platform.SysDialog) bool {
 	if d.Secure {
 		return true
 	}
@@ -270,7 +270,7 @@ func needsPassword(d macos.SysDialog) bool {
 
 // submitButton is the one that goes ahead: the last that is not a refusal ("允许" after
 // the keychain's own "始终允许").
-func submitButton(d macos.SysDialog) string {
+func submitButton(d platform.SysDialog) string {
 	press := ""
 	for _, b := range d.Buttons {
 		if !cancelLabel.MatchString(b.Title) && !detailsLabel.MatchString(b.Title) {
@@ -339,7 +339,7 @@ func (c *Controller) setPicture(s *sysSeen, ok bool) {
 	}
 }
 
-func dialogTitle(d macos.SysDialog) string {
+func dialogTitle(d platform.SysDialog) string {
 	if len(d.Texts) > 0 {
 		return d.Texts[0]
 	}

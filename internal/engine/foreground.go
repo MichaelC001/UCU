@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // inForeground runs fn with the target app in front, using real HID input, then puts
@@ -25,20 +25,20 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func()) error {
 		return err
 	}
 	standDown(t.app.PID) // a watch from an earlier background action would send the app back
-	prev := macos.KeyboardPID()
-	mx, my := macos.MouseLocation()
-	if err := macos.Activate(t.app.PID, t.win.ID); err != nil {
+	prev := platform.KeyboardPID()
+	mx, my := platform.MouseLocation()
+	if err := platform.Activate(t.app.PID, t.win.ID); err != nil {
 		return err
 	}
 	time.Sleep(120 * time.Millisecond)
 	// A window on another desktop, or a full-screen one, arrives with the system's slide
 	// between desktops, which takes about a second: wait for it rather than give up.
 	arrived := func() (int, bool) {
-		if !macos.HasKeyboard(t.app.PID) {
+		if !platform.HasKeyboard(t.app.PID) {
 			return -1, false
 		}
 		for i, p := range points {
-			if !macos.SameApp(t.app.PID, macos.WindowOwnerAt(p[0], p[1])) {
+			if !platform.SameApp(t.app.PID, platform.WindowOwnerAt(p[0], p[1])) {
 				return i, false
 			}
 		}
@@ -59,50 +59,50 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func()) error {
 	}
 	fn()
 	time.Sleep(150 * time.Millisecond)
-	macos.ReleaseModifiers() // the user's keys must not inherit a modifier from ours
+	platform.ReleaseModifiers() // the user's keys must not inherit a modifier from ours
 	e.restoreFront(prev, t.app.PID)
-	macos.WarpMouse(mx, my)
+	platform.WarpMouse(mx, my)
 	return nil
 }
 
 func (e *Engine) restoreFront(prev, target int) {
 	if prev != 0 && prev != target {
-		_ = macos.Activate(prev, 0)
+		_ = platform.Activate(prev, 0)
 	}
 }
 
 // RealInputToDialog clicks the given points of a dialog that takes nothing else, typing the
 // password after the first when there is one. Always real keys, never a paste: a password
 // must not pass through the clipboard. A secure field turns the input method off by itself.
-func (e *Engine) RealInputToDialog(d macos.SysDialog, points [][2]float64, password string) error {
-	keymap := macos.Keymap()
+func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, password string) error {
+	keymap := platform.Keymap()
 	for _, r := range password {
 		if _, ok := keymap[string(r)]; !ok {
 			return fmt.Errorf("the keyboard layout cannot type a character of the password")
 		}
 	}
-	t := target{app: macos.App{PID: d.PID, Name: d.Owner}, win: macos.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
+	t := target{app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
 	var covered error
 	err := e.inForeground(t, points, func() {
 		// The dialog's own window, not only its app's: a dialog closed meanwhile leaves the
 		// app's main window there, and a password must never be typed into it.
 		for _, p := range points {
-			if !macos.WindowTakesPoint(d.Window, p[0], p[1]) {
+			if !platform.WindowTakesPoint(d.Window, p[0], p[1]) {
 				covered = fmt.Errorf("point (%.0f,%.0f) is not on the dialog's window; nothing was sent", p[0], p[1])
 				return
 			}
 		}
 		for i, p := range points {
-			macos.HIDClick(p[0], p[1], 0, 1)
+			platform.HIDClick(p[0], p[1], 0, 1)
 			time.Sleep(150 * time.Millisecond)
 			if i == 0 && password != "" {
 				if a, ok := keymap["a"]; ok { // over what an earlier try left there
-					macos.HIDCombo(a.Code, flagCommand)
+					platform.HIDCombo(a.Code, flagCommand)
 					time.Sleep(60 * time.Millisecond)
 				}
 				for _, r := range password {
 					ks := keymap[string(r)]
-					macos.HIDCombo(ks.Code, ks.Flags)
+					platform.HIDCombo(ks.Code, ks.Flags)
 					time.Sleep(8 * time.Millisecond)
 				}
 				time.Sleep(100 * time.Millisecond)
@@ -121,8 +121,8 @@ const foregroundMethod = "real input with the app briefly in front (your app and
 // would compose the keys. The user's clipboard is restored after the paste. Every key is
 // looked up before the first is sent, so a character the layout lacks types nothing.
 func typeForeground(t target, text string) error {
-	keymap := macos.Keymap()
-	if !macos.InputMethodEnabled() {
+	keymap := platform.Keymap()
+	if !platform.InputMethodEnabled() {
 		for _, r := range text {
 			if _, ok := keymap[string(r)]; !ok && r != '\n' {
 				return fmt.Errorf("the keyboard layout cannot type %q in the foreground; leave out foreground", string(r))
@@ -130,23 +130,23 @@ func typeForeground(t target, text string) error {
 		}
 		for _, r := range text {
 			if r == '\n' {
-				macos.HIDCombo(36, 0)
+				platform.HIDCombo(36, 0)
 				continue
 			}
 			ks := keymap[string(r)]
-			macos.HIDCombo(ks.Code, ks.Flags)
+			platform.HIDCombo(ks.Code, ks.Flags)
 			time.Sleep(8 * time.Millisecond)
 		}
 		return nil
 	}
 	v, ok := keymap["v"]
-	if !ok || !macos.ClipboardPut(text) {
+	if !ok || !platform.ClipboardPut(text) {
 		return fmt.Errorf("could not paste the text")
 	}
 	before := focusedValue(t)
-	macos.HIDCombo(v.Code, flagCommand)
+	platform.HIDCombo(v.Code, flagCommand)
 	awaitPaste(t, before)
-	macos.ClipboardRestore()
+	platform.ClipboardRestore()
 	return nil
 }
 
@@ -167,7 +167,7 @@ func awaitPaste(t target, before string) {
 // focusedValue is the value of the element with keyboard focus in the target window, "" when
 // there is none to read.
 func focusedValue(t target) string {
-	if n := macos.AXFocused(t.app.PID, t.win.ID); n != nil && n.Value != nil {
+	if n := platform.AXFocused(t.app.PID, t.win.ID); n != nil && n.Value != nil {
 		return fmt.Sprint(n.Value)
 	}
 	return ""

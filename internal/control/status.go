@@ -10,12 +10,12 @@ import (
 
 	"ucu/internal/agents"
 	"ucu/internal/l10n"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 	"ucu/internal/version"
 )
 
 // status is what the menu bar item, its panel and the window show. The native side reads
-// it in one place (internal/macos/ui_state.m), by these JSON names.
+// it in one place (internal/platform/ui_state.m), by these JSON names.
 type status struct {
 	Paused               bool           `json:"paused"`
 	Shortcut             string         `json:"shortcut"`
@@ -81,10 +81,10 @@ func (c *Controller) push() {
 		}
 		return cmp.Or(strings.Compare(a.Domain, b.Domain), cmp.Compare(whole(a), whole(b)), strings.Compare(a.Label, b.Label))
 	})
-	macos.StatusUpdate(status{
+	platform.StatusUpdate(status{
 		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
 		Approvals: approvals, AllSites: slices.Contains(cfg.Allow, AllSites), Activity: activities, Rules: rules,
-		NeedsInputMonitoring: !macos.InputMonitoringGranted(), Integrations: agents.List(false), Version: version.Version,
+		NeedsInputMonitoring: !platform.InputMonitoringGranted(), Integrations: agents.List(false), Version: version.Version,
 		Update: update,
 	})
 }
@@ -106,7 +106,7 @@ func label(id string, names map[string]string) string {
 	case names[id] != "":
 		return names[id]
 	}
-	return macos.AppNameForBundle(id)
+	return platform.AppNameForBundle(id)
 }
 
 // statusAction applies a choice from the menu bar item.

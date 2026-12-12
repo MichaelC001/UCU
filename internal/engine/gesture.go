@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 	"strings"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // The path a press takes: pressed at its first point at time 0, moved through the others
@@ -31,7 +31,7 @@ const (
 
 // press is a gesture as the event senders take it.
 type press struct {
-	pts []macos.PathPoint
+	pts []platform.PathPoint
 	up  float64 // seconds after the press that the button is let go
 }
 
@@ -86,13 +86,13 @@ func holdFor(o pathOpts, r *rand.Rand) float64 {
 // one point, or a tremor around it.
 func makePress(x1, y1, x2, y2 float64, o pathOpts, b bounds, r *rand.Rand) press {
 	hold := holdFor(o, r)
-	pts := []macos.PathPoint{{X: x1, Y: y1}}
+	pts := []platform.PathPoint{{X: x1, Y: y1}}
 	tremor := newTremor(o.jitter, r)
 	// While holding, a trembling hand moves by a fraction of a point.
 	if o.jitter && hold > 2*tremorSample {
 		for at := tremorSample; at < hold-tremorSample/2; at += tremorSample * (0.7 + 0.6*r.Float64()) {
 			dx, dy := tremor.hold(at)
-			pts = append(pts, macos.PathPoint{X: x1 + dx, Y: y1 + dy, At: at})
+			pts = append(pts, platform.PathPoint{X: x1 + dx, Y: y1 + dy, At: at})
 		}
 	}
 	moving := math.Hypot(x2-x1, y2-y1) >= 0.5
@@ -107,7 +107,7 @@ func makePress(x1, y1, x2, y2 float64, o pathOpts, b bounds, r *rand.Rand) press
 				dx, dy := tremor.move(float64(i)*straightStep, s)
 				x, y = x+dx, y+dy
 			}
-			pts = append(pts, macos.PathPoint{X: x, Y: y, At: hold + float64(i)*straightStep})
+			pts = append(pts, platform.PathPoint{X: x, Y: y, At: hold + float64(i)*straightStep})
 		}
 		return finish(pts, hold+straightSteps*straightStep, b)
 	}
@@ -115,7 +115,7 @@ func makePress(x1, y1, x2, y2 float64, o pathOpts, b bounds, r *rand.Rand) press
 	return finish(pts, end+0.02+0.04*r.Float64(), b)
 }
 
-func finish(pts []macos.PathPoint, up float64, b bounds) press {
+func finish(pts []platform.PathPoint, up float64, b bounds) press {
 	for i := range pts {
 		pts[i].X, pts[i].Y = b.clamp(pts[i].X, pts[i].Y)
 	}
@@ -125,7 +125,7 @@ func finish(pts []macos.PathPoint, up float64, b bounds) press {
 // humanPath appends a hand's move: a gentle arc to one side, fast in the middle and slow at
 // both ends (minimum jerk), often a little past the target and back. It returns the time of
 // the last point.
-func humanPath(pts *[]macos.PathPoint, x1, y1, x2, y2, start float64, tremor tremor, r *rand.Rand) float64 {
+func humanPath(pts *[]platform.PathPoint, x1, y1, x2, y2, start float64, tremor tremor, r *rand.Rand) float64 {
 	dist := math.Hypot(x2-x1, y2-y1)
 	ux, uy := (x2-x1)/dist, (y2-y1)/dist
 	// Past the target by a few points, along the way, about two times in three.
@@ -149,10 +149,10 @@ func humanPath(pts *[]macos.PathPoint, x1, y1, x2, y2, start float64, tremor tre
 		y := (1-s)*(1-s)*y1 + 2*(1-s)*s*cy + s*s*oy
 		dx, dy := tremor.move(at, at/dur)
 		t = start + at
-		*pts = append(*pts, macos.PathPoint{X: x + dx, Y: y + dy, At: t})
+		*pts = append(*pts, platform.PathPoint{X: x + dx, Y: y + dy, At: t})
 	}
 	t = start + dur
-	*pts = append(*pts, macos.PathPoint{X: ox, Y: oy, At: t})
+	*pts = append(*pts, platform.PathPoint{X: ox, Y: oy, At: t})
 	if ox == x2 && oy == y2 {
 		return t
 	}
@@ -160,10 +160,10 @@ func humanPath(pts *[]macos.PathPoint, x1, y1, x2, y2, start float64, tremor tre
 	back := 0.1 + 0.08*r.Float64()
 	for at := humanSample; at < back; at += humanSample {
 		s := minJerk(at / back)
-		*pts = append(*pts, macos.PathPoint{X: ox + (x2-ox)*s, Y: oy + (y2-oy)*s, At: t + at})
+		*pts = append(*pts, platform.PathPoint{X: ox + (x2-ox)*s, Y: oy + (y2-oy)*s, At: t + at})
 	}
 	t += back
-	*pts = append(*pts, macos.PathPoint{X: x2, Y: y2, At: t})
+	*pts = append(*pts, platform.PathPoint{X: x2, Y: y2, At: t})
 	return t
 }
 

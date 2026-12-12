@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"ucu/internal/browser"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // Browser tools: Chrome tabs through the UCU extension (integrations/chrome).
@@ -243,7 +243,7 @@ func browserWindow(pid int, b browser.Rect) uint32 {
 	if pid == 0 {
 		return 0
 	}
-	wins, err := macos.Windows(pid)
+	wins, err := platform.Windows(pid)
 	if err != nil {
 		return 0
 	}

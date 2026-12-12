@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 type pointArgs struct {
@@ -21,7 +21,7 @@ type pointArgs struct {
 
 // resolvePoint turns an element id or screenshot pixels into a global point, plus the
 // accessibility element there when one is known.
-func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *macos.Node, error) {
+func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *platform.Node, error) {
 	switch {
 	case p.Element == 0 && strings.TrimSpace(p.Target) != "":
 		n, err := locateText(t, p.Target, p.Role)
@@ -30,7 +30,7 @@ func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *maco
 		}
 		return n.X + n.W/2, n.Y + n.H/2, n, nil
 	case p.Element != 0:
-		n, err := macos.AXInfo(t.app.PID, t.win.ID, int(p.Element))
+		n, err := platform.AXInfo(t.app.PID, t.win.ID, int(p.Element))
 		if err != nil {
 			return 0, 0, nil, err
 		}
@@ -44,7 +44,7 @@ func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *maco
 			return 0, 0, nil, fmt.Errorf("(%g,%g) is outside the %dx%d screenshot of this window", *p.X, *p.Y, w, h)
 		}
 		gx, gy := t.view.ToGlobal(*p.X, *p.Y)
-		n, _ := macos.AXHit(t.app.PID, t.win.ID, gx, gy)
+		n, _ := platform.AXHit(t.app.PID, t.win.ID, gx, gy)
 		return gx, gy, n, nil
 	case required:
 		return 0, 0, nil, errors.New("pass element (an id from get_app_state) or x and y")
@@ -52,7 +52,7 @@ func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *maco
 	return t.win.X + t.win.W/2, t.win.Y + t.win.H/2, nil, nil
 }
 
-func describe(n *macos.Node, t target, gx, gy float64) string {
+func describe(n *platform.Node, t target, gx, gy float64) string {
 	if n == nil {
 		px, py := t.view.ToPixel(gx, gy)
 		return fmt.Sprintf("(%d,%d)", px, py)
@@ -119,10 +119,10 @@ func (e *Engine) scroll(session string, a scrollArgs) Result {
 	opt.blind = true // what a scroll does shows in the picture; the elements often stay the same
 	e.begin(t, gx, gy, true, &opt)
 	e.moveCursor(session, gx, gy, t.win.ID)
-	scroll := func() error { return macos.Scroll(t.input(), gx, gy, dx, dy) }
+	scroll := func() error { return platform.Scroll(t.input(), gx, gy, dx, dy) }
 	if a.Foreground {
 		scroll = func() error {
-			return e.inForeground(t, [][2]float64{{gx, gy}}, func() { macos.HIDScroll(gx, gy, dx, dy) })
+			return e.inForeground(t, [][2]float64{{gx, gy}}, func() { platform.HIDScroll(gx, gy, dx, dy) })
 		}
 	}
 	if err := scroll(); err != nil {
@@ -166,7 +166,7 @@ func (e *Engine) hover(session string, a hoverArgs) Result {
 	}
 	var r Result
 	err = e.inForeground(t, [][2]float64{{gx, gy}}, func() {
-		macos.HIDMove(gx, gy)
+		platform.HIDMove(gx, gy)
 		time.Sleep(time.Duration(dwell * float64(time.Second)))
 		r = e.state(t, fmt.Sprintf("Hovering over %s with the real pointer; this is the window while it rests there. "+
 			"The user's app and pointer were put back afterwards.", describe(node, t, gx, gy)), opt)
@@ -224,12 +224,12 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 		x2, y2 := p.end()
 		err := e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() {
 			e.cursorPress(session, p)
-			macos.HIDPress(p.pts, p.up, button, flags)
+			platform.HIDPress(p.pts, p.up, button, flags)
 		})
 		return foregroundMethod, err
 	}
 	e.cursorPress(session, p)
-	return "background pointer events", macos.Press(t.input(), p.pts, p.up, button, flags, !macos.Quiet(t.app.PID))
+	return "background pointer events", platform.Press(t.input(), p.pts, p.up, button, flags, !platform.Quiet(t.app.PID))
 }
 
 // windowBounds is the frame a native press stays in.

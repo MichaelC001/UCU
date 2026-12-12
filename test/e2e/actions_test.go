@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // callMaybe runs a tool and returns its output and whether it succeeded.
@@ -99,7 +99,7 @@ func TestForeground(t *testing.T) {
 	}
 	// Shortcuts pressed in the foreground must not leave a modifier held: the user's next
 	// keys would carry it (Esc turned into ⌘Esc).
-	if held := macos.ModifiersHeld(); held != 0 {
+	if held := platform.ModifiersHeld(); held != 0 {
 		t.Errorf("modifiers left held after foreground input: %#x", held)
 	}
 	// An app that brings itself forward after a background action is sent back.
@@ -153,7 +153,7 @@ func TestReopen(t *testing.T) {
 	since := time.Now()
 	call(t, "manage_window", map[string]any{"app": spec, "action": "close", "screenshot": false})
 	eventually(t, "the window closed", func() bool {
-		ws, _ := macos.Windows(pid)
+		ws, _ := platform.Windows(pid)
 		for _, w := range ws {
 			if w.Onscreen && w.W >= 40 {
 				return false

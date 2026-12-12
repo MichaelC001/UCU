@@ -9,7 +9,7 @@ import (
 
 	"ucu/internal/control"
 	"ucu/internal/l10n"
-	"ucu/internal/macos"
+	"ucu/internal/platform"
 )
 
 // subjectOf resolves which app (or the screen, or all window titles) a call will see or operate, and pins
@@ -28,7 +28,7 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 	case how == byScreen || isDesktop(spec):
 		return control.Desktop, "", true, nil
 	case spec == "" && how == byAppOrBrowser:
-		if info, found := macos.URLHandler(withScheme(a.URL)); found {
+		if info, found := platform.URLHandler(withScheme(a.URL)); found {
 			return control.Subject{ID: info.BundleID, Name: info.Name, Icon: info.Path}, "", true, nil
 		}
 		return control.Subject{ID: "browser", Name: l10n.T("Default Browser"), Icon: "globe"}, "", true, nil
@@ -45,7 +45,7 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 		}
 		return control.Subject{ID: appKey(app), Name: app.Name, Icon: app.Path}, pin, true, nil
 	}
-	if info, found := macos.FindApp(spec); found { // before it runs: open_app, wait_for
+	if info, found := platform.FindApp(spec); found { // before it runs: open_app, wait_for
 		pin = info.BundleID
 		if pin == "" {
 			pin = info.Path
@@ -142,11 +142,11 @@ func (e *Engine) confirmRisky(session string, t target, verb, label string) erro
 }
 
 // confirmPayment asks before acting inside a web page that looks like checkout or payment.
-func (e *Engine) confirmPayment(session string, t target, n *macos.Node) error {
+func (e *Engine) confirmPayment(session string, t target, n *platform.Node) error {
 	if e.ctl == nil || n == nil || !n.Web {
 		return nil
 	}
-	addr := macos.AXWebURL(t.app.PID, t.win.ID, n.ID)
+	addr := platform.AXWebURL(t.app.PID, t.win.ID, n.ID)
 	if !control.PaymentPage(addr) {
 		return nil
 	}
