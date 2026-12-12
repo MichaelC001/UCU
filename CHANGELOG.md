@@ -18,7 +18,6 @@ Each release's notes, newest first. `scripts/release.sh --publish` uses the sect
 - Fixed a step handed to you being lost when it took longer than the agent waits: the panel stays, and the agent gets your answer when it asks again.
 - Fixed approvals for apps with the same name: UCU finds out which one is meant before it asks, and the banner shows its folder. If opening an app starts a different program, you are asked about that one too.
 - Fixed save dialogs whose fields and buttons an agent could not read.
-- Fixed line breaks in messages for WeChat, which sent the message halfway: they now only break the line. Finding text in WeChat works too.
 - Fixed waits with nothing to wait for: web tools without the browser extension, and pages that had already loaded.
 - Improved what agents are told after each action: dragging, opening an address and typing are no longer reported as done when that could not be seen, so agents check or try again.
 - Improved installing the browser extension: its folder is selected for you in Finder, and an agent can do the steps if you ask it to.
@@ -37,7 +36,6 @@ Each release's notes, newest first. `scripts/release.sh --publish` uses the sect
 - 修复了交给你做的步骤超过智能体的等待时间后丢失的问题：面板会留着，智能体再问时就能得到你的回答。
 - 修复了同名应用的授权问题：先弄清是哪一个再问你，横幅上会写出它所在的文件夹。打开应用时实际启动的是另一个程序，也会再问你一次。
 - 修复了智能体读不到“存储”面板里的输入框和按钮的问题。
-- 修复了给微信打的字里有换行时消息被提前发出的问题：现在只换行，不发送。在微信里查找文字也能用了。
 - 修复了没有必要的等待：没有安装浏览器扩展时的网页工具，以及已经加载完的网页。
 - 提升了每次操作后告诉智能体的结果：拖动、打开网址和打字在看不出是否成功时，不再报告为已完成，智能体会检查或重试。
 - 提升了浏览器扩展的安装：会在访达里替你选中扩展的文件夹，你也可以让智能体代做这些步骤。
