@@ -113,7 +113,8 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `manage_window` | 在后台最小化、恢复、移动、调整大小、关闭，或在应用内部提前窗口，执行后读回验证 |
 | `open_url` | 在浏览器当前标签页后台打开网址；`new_tab` 新开标签页 |
 | `open_app` | 在后台启动应用 |
-| `list_apps` / `list_windows` | 列出应用和窗口 |
+| `list_apps` | 列出运行中的应用和各自开着几个窗口，不用你同意 |
+| `list_windows` | 不指定应用时，列出所有应用的窗口标题，只需同意一次；指定应用时，列出它的窗口 |
 | `ask_user` | 把一步交给你（输入密码、两步验证、付款），等你点“完成” |
 | `browser_tabs` | 通过浏览器扩展列出 Chrome 标签页，只列出已授权网站的标签页；`site` 或 `active` 用来请求访问某个网站或你正在看的标签页 |
 | `browser_open` / `browser_navigate` / `browser_close` | 在后台新开标签页（放进智能体的标签组）、让标签页跳转、关闭标签页 |
@@ -142,7 +143,7 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 }
 ```
 
-`pause_shortcut` 可选 `esc3`、`esc2`、`ctrl+opt+cmd+p`、`off`；`allow` 和 `deny` 对所有智能体生效，`allow` 里的 `*` 表示全部放行（所有应用、整个屏幕和所有网站），`deny` 优先。文件格式有错时不会被采用：UCU 继续使用上次读到的设置，在修好之前也不会写回这个文件。
+`pause_shortcut` 可选 `esc3`、`esc2`、`ctrl+opt+cmd+p`、`off`；`allow` 和 `deny` 对所有智能体生效，`window_titles` 表示所有窗口的标题，也只管标题：读取或操作某个应用仍要那个应用自己的同意，`deny` 里的应用只列出名字和窗口数目，不给标题。`allow` 里的 `*` 表示全部放行（所有应用、整个屏幕、所有窗口的标题和所有网站），`deny` 优先。文件格式有错时不会被采用：UCU 继续使用上次读到的设置，在修好之前也不会写回这个文件。
 
 环境变量：`UCU_CURSOR=0` 关闭虚拟光标；`UCU_SESSION` 设置命令行调用使用的光标身份；`UCU_CLIENT` 设置命令行调用在授权面板上显示的名称（默认取调用它的程序名；从 Claude Code 调用时显示 Claude Code）；`UCU_HOME` 使用独立的守护进程和设置（测试用）；`UCU_DEBUG=1` 在守护进程日志里记录每一步的耗时。
 

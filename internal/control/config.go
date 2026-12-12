@@ -23,10 +23,10 @@ import (
 type Config struct {
 	PauseShortcut string `json:"pause_shortcut"`          // esc3, esc2, ctrl+opt+cmd+p, off
 	ConfirmRisky  *bool  `json:"confirm_risky,omitempty"` // default true
-	// Apps (bundle ids), sites ("site:<origin>") and "desktop", decided for every agent:
+	// Apps (bundle ids), sites ("site:<origin>"), "desktop" and "window_titles", decided for every agent:
 	// keeping agents apart is no protection, since one can ask another to do it.
 	// A site's decision can cover its whole domain (sites.go).
-	Allow []string `json:"allow,omitempty"` // "*" allows everything: every app, the entire screen and every site
+	Allow []string `json:"allow,omitempty"` // "*" allows everything: every app, the entire screen, all window titles and every site
 	Deny  []string `json:"deny,omitempty"`  // wins over every allowance
 }
 

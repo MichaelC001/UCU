@@ -113,6 +113,58 @@ func TestApproval(t *testing.T) {
 	assertUndisturbed(t, since, []int{pid}, nil)
 }
 
+// Asked which windows are open, an agent has the user asked once for all titles, and not at
+// all for their number. The consent covers titles only, and none of an app the user denied.
+func TestWindowTitles(t *testing.T) {
+	_, notes, _ := launchNotes(t)
+	_, calc, _ := launchCalc(t, originX+480, originY)
+	since := time.Now()
+	cfgPath := filepath.Join(home, "config.json")
+	_ = os.WriteFile(cfgPath, []byte(`{"deny":["local.ucu.e2e.evalcalc"]}`), 0o600)
+	t.Cleanup(func() { _ = os.WriteFile(cfgPath, []byte(allowAll), 0o600) })
+	// The lists hold the user's own windows too, so a failure shows only the fixtures' lines.
+	ours := func(list string) string {
+		var out []string
+		for _, l := range strings.Split(list, "\n") {
+			if strings.Contains(l, "Eval") {
+				out = append(out, l)
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+	notesLine := fmt.Sprintf("EvalNotes (local.ucu.e2e.evalnotes, pid %d): 1 window", notes)
+	calcLine := fmt.Sprintf("EvalCalc (local.ucu.e2e.evalcalc, pid %d): 1 window", calc)
+
+	start := time.Now()
+	out, ok := callAs("titles", "t1", "list_apps", nil)
+	if !ok || time.Since(start) > 5*time.Second {
+		t.Fatalf("list_apps prompted or failed after %v", time.Since(start))
+	}
+	if got := ours(out); got != calcLine+"\n"+notesLine {
+		t.Errorf("list_apps:\n%s", got)
+	}
+
+	res := async(func() (string, bool) { return callAs("titles", "t1", "list_windows", nil) })
+	if text := answer(t, "Allow for This Session"); !hasText(text, "If you allow it, it can see which windows each app has open, but not what is in them.") {
+		t.Errorf("prompt text:\n%s", text)
+	}
+	r := <-res
+	got := strings.Split(ours(r.out), "\n")
+	if !r.ok || len(got) != 3 || got[0] != calcLine+", titles withheld: the user does not let agents use this app" ||
+		got[1] != notesLine || !strings.HasSuffix(got[2], `"EvalNotes" visible`) {
+		t.Errorf("list_windows: %v\n%s", r.ok, strings.Join(got, "\n"))
+	}
+
+	res = async(func() (string, bool) {
+		return callAs("titles", "t1", "get_app_state", map[string]any{"app": strconv.Itoa(notes), "screenshot": false})
+	})
+	answer(t, "Don’t Allow")
+	if r := <-res; r.ok || !strings.Contains(r.out, "declined") {
+		t.Errorf("reading an app after consent to the titles: %v", r.ok)
+	}
+	assertUndisturbed(t, since, []int{notes, calc}, nil)
+}
+
 // A connected program sees who asks, and its answer counts; the Mac's panel closes with it.
 func TestRelayAnswer(t *testing.T) {
 	os.Setenv("UCU_CALL_WAIT", "5s") // how long a call nobody answers waits, 45 s by default

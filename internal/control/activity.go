@@ -20,7 +20,7 @@ type activity struct {
 // verbs says in a few words what a tool does to an app.
 var verbs = map[string]string{
 	"get_app_state": l10n.T("viewing the window"), "get_desktop_state": l10n.T("viewing the screen"), "find": l10n.T("looking for something"),
-	"list_menus": l10n.T("viewing the menus"), "click": l10n.T("clicking"), "perform_action": l10n.T("clicking"), "invoke_menu": l10n.T("using a menu"),
+	"list_windows": l10n.T("viewing the list of windows"), "list_menus": l10n.T("viewing the menus"), "click": l10n.T("clicking"), "perform_action": l10n.T("clicking"), "invoke_menu": l10n.T("using a menu"),
 	"type_text": l10n.T("typing"), "set_value": l10n.T("typing"), "press_key": l10n.T("pressing keys"), "scroll": l10n.T("scrolling"),
 	"drag": l10n.T("dragging"), "hover": l10n.T("moving the pointer"), "open_app": l10n.T("opening an app"), "open_url": l10n.T("opening a link"),
 	"manage_window": l10n.T("arranging windows"), "wait_for": l10n.T("waiting"), "ask_user": l10n.T("waiting for you"),

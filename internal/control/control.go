@@ -15,15 +15,20 @@ import (
 	"ucu/internal/macos"
 )
 
-// Subject is what an agent wants to operate: an app by bundle id, or the whole screen.
+// Subject is what an agent wants to see or operate: an app by bundle id, the whole screen,
+// the titles of all windows, or a web site.
 type Subject struct {
-	ID   string // bundle id, or "desktop"
+	ID   string // bundle id, "desktop", "window_titles" or a site's
 	Name string
 	Icon string // app bundle path, or an SF Symbol name
 }
 
 // Desktop is the whole screen (get_desktop_state, menu bar and Dock items).
 var Desktop = Subject{ID: "desktop", Name: l10n.T("Entire Screen"), Icon: "display"}
+
+// WindowTitles is the titles of every app's windows (list_windows without an app), and
+// nothing more of them: seeing or operating an app still takes that app's own approval.
+var WindowTitles = Subject{ID: "window_titles", Name: l10n.T("Titles of All Windows"), Icon: "macwindow.on.rectangle"}
 
 // SitePrefix starts the id of a web site reached through the browser extension:
 // "site:https://github.com". Sites are approved like apps: for a session, or for good
@@ -169,13 +174,13 @@ func (c *Controller) Approve(ctx context.Context, session, client string, s Subj
 		switch {
 		case c.cfg.denied(s.ID):
 			c.mu.Unlock()
-			return fmt.Errorf("the user does not let agents use %s; do not ask again, work without it", s.Name)
+			return fmt.Errorf("the user does not let agents use %s; %s", s.Name, withoutIt(s))
 		case c.cfg.allowed(s.ID) || c.session[key]:
 			c.mu.Unlock()
 			return nil
 		case time.Since(c.declined[key]) < 10*time.Minute:
 			c.mu.Unlock()
-			return fmt.Errorf("the user declined access to %s for this session; do not ask again, work without it", s.Name)
+			return fmt.Errorf("the user declined access to %s for this session; %s", s.Name, withoutIt(s))
 		}
 		var r *pending
 		r, rejoined = c.ask(s.ID, func() *pending { return c.openApproval(session, client, s, key) })
@@ -191,6 +196,14 @@ func (c *Controller) Approve(ctx context.Context, session, client string, s Subj
 		}
 		rejoined = false // the answer may not cover this session: look again
 	}
+}
+
+// withoutIt tells an agent how to go on after a refusal.
+func withoutIt(s Subject) string {
+	if s.ID == WindowTitles.ID { // refused once, or it asks for every app in turn
+		return "do not ask again or go through the apps one by one; list_apps gives how many windows each has open"
+	}
+	return "do not ask again, work without it"
 }
 
 // ask opens the question about key, or joins the one already open: one question per thing
@@ -221,6 +234,9 @@ func (c *Controller) openApproval(session, client string, s Subject, key string)
 	case s.ID == Desktop.ID:
 		title = l10n.F("%s wants to use the entire screen", who)
 		message = l10n.T("If you allow it, it can view the entire screen and click the menu bar and Dock.")
+	case s.ID == WindowTitles.ID:
+		title = l10n.F("%s wants to view the titles of all windows", who)
+		message = l10n.T("If you allow it, it can see which windows each app has open, but not what is in them.")
 	case strings.HasPrefix(s.ID, SitePrefix):
 		title = l10n.F("%[1]s wants to access %[2]s", who, s.Name)
 		message = l10n.T("If you allow it, it can read this site’s tabs through the browser extension and click and type in them.")
@@ -299,6 +315,14 @@ func (c *Controller) Allowed(session, id string) bool {
 	defer c.mu.Unlock()
 	c.reload()
 	return c.cfg.allowed(id) || (c.session[session+"|"+id] && !c.cfg.denied(id))
+}
+
+// Denied reports whether the user lets no agent use an app, whatever else they allowed.
+func (c *Controller) Denied(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reload()
+	return c.cfg.denied(id)
 }
 
 // Aside lets other calls have the app while a call waits for the user. The function it

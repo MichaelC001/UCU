@@ -22,6 +22,7 @@ void ucu_ax_set_timeout(void);
 char *ucu_apps_json(void);
 char *ucu_app_json(int pid);
 char *ucu_windows_json(int pid);
+char *ucu_open_windows_json(void);
 char *ucu_screens_json(void);
 char *ucu_windows_at(double x, double y);
 int ucu_frontmost_pid(void);

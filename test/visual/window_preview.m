@@ -35,7 +35,8 @@ static void makeState(void) {
         @"approvals": @[
             @{@"label": calc, @"key": @"com.apple.calculator", @"allow": @YES},
             @{@"label": edit, @"key": @"com.apple.TextEdit", @"allow": @YES},
-            @{@"label": messages, @"key": @"com.apple.MobileSMS", @"allow": @NO}],
+            @{@"label": messages, @"key": @"com.apple.MobileSMS", @"allow": @NO},
+            @{@"label": T(@"Titles of All Windows"), @"key": @"window_titles", @"allow": @YES}],
         @"rules": @[@{@"label": @"installer", @"key": @"r1"}],
         @"integrations": @[
             @{@"id": @"claude", @"name": @"Claude Code", @"connected": @YES, @"available": @YES},

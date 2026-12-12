@@ -86,6 +86,23 @@ func Windows(pid int) ([]Window, error) {
 	return out, err
 }
 
+// OpenWindows lists the windows every app has open, by pid: on any desktop, minimized or
+// hidden with their app too, but none an app keeps unshown, which Windows also lists.
+func OpenWindows() (map[int][]Window, error) {
+	var all []struct {
+		Window
+		PID int `json:"pid"`
+	}
+	if err := decode(C.ucu_open_windows_json(), &all); err != nil {
+		return nil, err
+	}
+	out := map[int][]Window{}
+	for _, w := range all {
+		out[w.PID] = append(out[w.PID], w.Window)
+	}
+	return out, nil
+}
+
 // Screens lists the displays.
 func Screens() ([]Screen, error) {
 	var out []Screen

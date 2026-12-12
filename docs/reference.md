@@ -113,7 +113,8 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `manage_window` | Minimizes, restores, moves, resizes, closes or raises a window within its app, in the background, reading it back afterwards |
 | `open_url` | Opens a URL in the browser's current tab in the background; `new_tab` opens a new tab |
 | `open_app` | Launches an app in the background |
-| `list_apps` / `list_windows` | Lists apps and windows |
+| `list_apps` | Lists the running apps and how many windows each has open, without asking you |
+| `list_windows` | Without an app, lists the titles of every app's windows, after one approval for all of them; with an app, that app's windows |
 | `ask_user` | Hands a step to you (a password, two-factor code, payment) and waits for you to click Done |
 | `browser_tabs` | Lists Chrome tabs through the browser extension, only those on approved sites; `site` or `active` asks for access to a site or to the tab you are looking at |
 | `browser_open` / `browser_navigate` / `browser_close` | Opens a tab in the background (in the agent's tab group), navigates a tab, closes a tab |
@@ -142,7 +143,7 @@ Settings are in `config.json` in the data folder; changes from the menu bar are 
 }
 ```
 
-`pause_shortcut` is one of `esc3`, `esc2`, `ctrl+opt+cmd+p`, `off`. `allow` and `deny` apply to every agent; `*` in `allow` allows everything (every app, the entire screen and every site), and `deny` wins. A file that does not parse is not used: UCU keeps the settings it last read and does not save over it until it is fixed.
+`pause_shortcut` is one of `esc3`, `esc2`, `ctrl+opt+cmd+p`, `off`. `allow` and `deny` apply to every agent; `window_titles` is the titles of all windows and nothing else of them: an app still needs its own approval, and an app in `deny` is listed without its titles. `*` in `allow` allows everything (every app, the entire screen, all window titles and every site), and `deny` wins. A file that does not parse is not used: UCU keeps the settings it last read and does not save over it until it is fixed.
 
 Environment variables: `UCU_CURSOR=0` turns the virtual cursor off; `UCU_SESSION` sets the cursor identity of command line calls; `UCU_CLIENT` sets the name command line calls show on the approval panel (by default the calling program's name; Claude Code when called from Claude Code); `UCU_HOME` uses a separate daemon and settings (for tests); `UCU_DEBUG=1` logs each step's timing in the daemon log.
 

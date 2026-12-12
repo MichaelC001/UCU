@@ -31,7 +31,7 @@ type status struct {
 	Update               string         `json:"update"` // a newer version ready to install
 }
 
-// approval is an app, site or whole domain agents may always or never operate.
+// approval is an app, site, whole domain, the screen or window titles, always or never allowed.
 type approval struct {
 	Label  string `json:"label"`
 	Key    string `json:"key"`
@@ -97,6 +97,8 @@ func label(id string, names map[string]string) string {
 		return l10n.T("All Apps")
 	case id == Desktop.ID:
 		return Desktop.Name
+	case id == WindowTitles.ID:
+		return WindowTitles.Name
 	case wholeDomain(id) != "":
 		return wholeDomain(id)
 	case strings.HasPrefix(id, SitePrefix):

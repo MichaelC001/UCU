@@ -12,28 +12,113 @@ import (
 	"ucu/internal/macos"
 )
 
-func (e *Engine) listApps() Result {
+// appsAndWindows are the running apps by name, and the windows each has open.
+func appsAndWindows() ([]macos.App, map[int][]macos.Window, error) {
 	apps, err := macos.Apps()
+	if err != nil {
+		return nil, nil, err
+	}
+	sort.Slice(apps, func(i, j int) bool { return strings.ToLower(apps[i].Name) < strings.ToLower(apps[j].Name) })
+	wins, err := macos.OpenWindows()
+	if err != nil {
+		return nil, nil, err
+	}
+	for pid, all := range wins {
+		wins[pid] = countedWindows(all)
+	}
+	return apps, wins, nil
+}
+
+// countedWindows are those of an app's open windows a user would count: the ones with a
+// title, or all when none has one. An app's toolbar in full screen and the list under an
+// address field are windows of their own, without titles.
+func countedWindows(open []macos.Window) []macos.Window {
+	var titled, usable []macos.Window
+	for _, w := range open {
+		if !usableWindow(w) {
+			continue
+		}
+		usable = append(usable, w)
+		if w.Title != "" {
+			titled = append(titled, w)
+		}
+	}
+	if len(titled) > 0 {
+		return titled
+	}
+	return usable
+}
+
+// appLine names an app in a list, with how many windows it has open.
+func appLine(a macos.App, windows, front int) string {
+	s := fmt.Sprintf("%s (%s, pid %d): %d windows", a.Name, a.BundleID, a.PID, windows)
+	if windows == 1 {
+		s = strings.TrimSuffix(s, "s")
+	}
+	if a.PID == front {
+		s += " [user's frontmost app]"
+	}
+	if a.Hidden {
+		s += " [hidden]"
+	}
+	return s
+}
+
+func (e *Engine) listApps() Result {
+	apps, wins, err := appsAndWindows()
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	sort.Slice(apps, func(i, j int) bool { return strings.ToLower(apps[i].Name) < strings.ToLower(apps[j].Name) })
 	front := macos.FrontmostPID()
 	var b strings.Builder
 	for _, a := range apps {
-		fmt.Fprintf(&b, "%s (%s, pid %d)", a.Name, a.BundleID, a.PID)
-		if a.PID == front {
-			b.WriteString(" [user's frontmost app]")
-		}
-		if a.Hidden {
-			b.WriteString(" [hidden]")
-		}
-		b.WriteByte('\n')
+		b.WriteString(appLine(a, len(wins[a.PID]), front) + "\n")
 	}
 	return Result{Text: b.String()}
 }
 
+// listTitles gives the titles of every app's windows and nothing else of them, which is
+// all the user is asked about (control.WindowTitles). An app the user lets no agent use
+// keeps its titles to itself.
+func (e *Engine) listTitles() Result {
+	apps, wins, err := appsAndWindows()
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	front := macos.FrontmostPID()
+	var b strings.Builder
+	for _, a := range apps {
+		if len(wins[a.PID]) == 0 {
+			continue
+		}
+		b.WriteString(appLine(a, len(wins[a.PID]), front))
+		if e.ctl != nil && e.ctl.Denied(appKey(a)) {
+			b.WriteString(", titles withheld: the user does not let agents use this app\n")
+			continue
+		}
+		b.WriteByte('\n')
+		for _, w := range wins[a.PID] {
+			fmt.Fprintf(&b, "  %d %q %s\n", w.ID, w.Title, visibility(w))
+		}
+	}
+	if b.Len() == 0 {
+		return Result{Text: "No app has a window open."}
+	}
+	return Result{Text: b.String()}
+}
+
+func visibility(w macos.Window) string {
+	if w.Onscreen {
+		return "visible"
+	}
+	return "not on screen"
+}
+
+// listWindows lists an app's windows, or with no app named the titles of every app's.
 func (e *Engine) listWindows(a appArgs) Result {
+	if strings.TrimSpace(a.App) == "" {
+		return e.listTitles()
+	}
 	app, err := resolveApp(a.App)
 	if err != nil {
 		return errorResult("%v", err)
@@ -49,11 +134,7 @@ func (e *Engine) listWindows(a appArgs) Result {
 		if !usableWindow(w) {
 			continue
 		}
-		state := "visible"
-		if !w.Onscreen {
-			state = "not on screen"
-		}
-		fmt.Fprintf(&b, "%d %q %dx%d pt at %d,%d %s\n", w.ID, w.Title, int(w.W), int(w.H), int(w.X), int(w.Y), state)
+		fmt.Fprintf(&b, "%d %q %dx%d pt at %d,%d %s\n", w.ID, w.Title, int(w.W), int(w.H), int(w.X), int(w.Y), visibility(w))
 	}
 	return Result{Text: b.String()}
 }

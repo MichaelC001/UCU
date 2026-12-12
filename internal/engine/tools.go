@@ -31,6 +31,7 @@ const (
 	byApp          admission = iota // the app the arguments name ("desktop": the screen); none named, pausing and the locked screen only
 	byScreen                        // the whole screen
 	byAppOrBrowser                  // the app named, else the browser that opens the address
+	byAppOrTitles                   // the app named, else the titles of every app's windows
 	bySelf                          // the tool applies them itself: a batch to each step, a browser tool to each site
 )
 
@@ -435,17 +436,19 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "list_apps",
-		Description: "Running apps with bundle ids and pids; marks the app the user is working in.",
+		Description: "Running apps with bundle ids, pids and how many windows each has open; marks the app the user is working in. Asks the user for nothing: enough to tell which apps are open and count their windows.",
 		InputSchema: schema(nil, map[string]any{}),
 		Annotations: readOnly,
 		run:         bind(func(e *Engine, _ string, _ struct{}) Result { return e.listApps() }),
 	},
 	{
-		Name:        "list_windows",
-		Description: "Windows of an app with ids, titles and sizes, front to back.",
-		InputSchema: schema([]string{"app"}, map[string]any{"app": pApp}),
+		Name: "list_windows",
+		Description: "Window ids and titles. To learn which windows are open, leave app out: one call gives the titles for every app, and the user is asked at most once. " +
+			"Do not go through the apps one by one, which asks the user for each. With app: that app's windows, with sizes too, front to back.",
+		InputSchema: schema(nil, map[string]any{"app": prop("string", "App name, bundle id or pid; leave out for every app.")}),
 		Annotations: readOnly,
 		run:         bind(func(e *Engine, _ string, a appArgs) Result { return e.listWindows(a) }),
+		admitBy:     byAppOrTitles,
 	},
 }
 

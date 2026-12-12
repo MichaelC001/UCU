@@ -16,10 +16,11 @@ static const CGFloat kCircle = 28; // the check circle's column, its gap to the 
 static const NSInteger kWholeDomainTag = 1;
 static const CGFloat kFieldRadius = 6; // a rounded text field's corners on macOS 26
 
-// The icon of an approved app, or a symbol for a site or the whole screen.
+// The icon of an approved app, or a symbol for a site, the whole screen or window titles.
 static NSView *ucu_approval_icon(NSString *key) {
     if ([key hasPrefix:@"site:"]) return ucu_mono(@"globe");
     if ([key isEqual:@"desktop"]) return ucu_mono(@"display");
+    if ([key isEqual:@"window_titles"]) return ucu_mono(@"macwindow.on.rectangle");
     if ([key isEqual:@"browser"]) return ucu_mono(@"safari");
     NSURL *url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:key];
     return url ? ucu_icon_view([NSWorkspace.sharedWorkspace iconForFile:url.path], 22) : ucu_mono(@"app.dashed");

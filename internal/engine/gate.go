@@ -12,7 +12,7 @@ import (
 	"ucu/internal/macos"
 )
 
-// subjectOf resolves which app (or the whole screen) a call will see or operate, and pins
+// subjectOf resolves which app (or the screen, or all window titles) a call will see or operate, and pins
 // the app the call then operates: by bundle id, or by pid when that is what the agent
 // passed or the app has none. The tool resolves only that, so a looser match at run time
 // (a prefix, another app that started meanwhile) cannot land on an app nobody approved.
@@ -32,6 +32,8 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 			return control.Subject{ID: info.BundleID, Name: info.Name, Icon: info.Path}, "", true, nil
 		}
 		return control.Subject{ID: "browser", Name: l10n.T("Default Browser"), Icon: "globe"}, "", true, nil
+	case spec == "" && how == byAppOrTitles:
+		return control.WindowTitles, "", true, nil
 	case spec == "": // pausing and the locked screen still apply; a tool that needs an app says so
 		return s, "", false, nil
 	}

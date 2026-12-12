@@ -94,16 +94,16 @@ char *ucu_app_json(int pid) {
     return ucu_json(ucu_running_app_dict(app));
 }
 
-char *ucu_windows_json(int pid) {
-    UCU_POOL;
+// The normal windows and modal panels of one app (pid), or of every app (0).
+static NSArray<NSDictionary *> *ucu_window_dicts(int pid) {
     NSMutableArray *out = [NSMutableArray array];
     CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
-    if (!list) return ucu_json(out);
+    if (!list) return out;
     NSArray *windows = CFBridgingRelease(list);
     int order = 0;
     for (NSDictionary *w in windows) {
         order++;
-        if ([w[(id)kCGWindowOwnerPID] intValue] != pid) continue;
+        if (pid && [w[(id)kCGWindowOwnerPID] intValue] != pid) continue;
         // Normal windows, and modal panels: an open panel an app runs on its own sits at the
         // modal panel level while the app is active (System Settings' "+" in Privacy).
         int layer = [w[(id)kCGWindowLayer] intValue];
@@ -112,6 +112,7 @@ char *ucu_windows_json(int pid) {
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
         [out addObject:@{
             @"id": w[(id)kCGWindowNumber],
+            @"pid": w[(id)kCGWindowOwnerPID],
             @"title": w[(id)kCGWindowName] ?: @"",
             @"x": @(r.origin.x), @"y": @(r.origin.y),
             @"w": @(r.size.width), @"h": @(r.size.height),
@@ -120,7 +121,55 @@ char *ucu_windows_json(int pid) {
             @"order": @(order),
         }];
     }
-    return ucu_json(out);
+    return out;
+}
+
+char *ucu_windows_json(int pid) {
+    UCU_POOL;
+    return ucu_json(ucu_window_dicts(pid));
+}
+
+// Which of these windows are open: shown on some desktop, minimized, or hidden with their
+// app. The system lists the others too, made by an app and kept unshown: one it closed, or
+// WeChat's login window. nil when SkyLight's calls are missing. The call and the minimized
+// tag are yabai's (MIT); the other two bits measured on macOS 27.2, 2026-12-12.
+static NSSet<NSNumber *> *ucu_open_window_ids(NSArray<NSNumber *> *wids) {
+    static int (*connection)(void);
+    static CFTypeRef (*query)(int cid, CFArrayRef wids, int options);
+    static CFTypeRef (*copyWindows)(CFTypeRef query);
+    static bool (*advance)(CFTypeRef iterator);
+    static uint32_t (*windowID)(CFTypeRef iterator);
+    static uint64_t (*tags)(CFTypeRef iterator), (*attributes)(CFTypeRef iterator);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        connection = ucu_resolve(kUCUSkyLight, "SLSMainConnectionID");
+        query = ucu_resolve(kUCUSkyLight, "SLSWindowQueryWindows");
+        copyWindows = ucu_resolve(kUCUSkyLight, "SLSWindowQueryResultCopyWindows");
+        advance = ucu_resolve(kUCUSkyLight, "SLSWindowIteratorAdvance");
+        windowID = ucu_resolve(kUCUSkyLight, "SLSWindowIteratorGetWindowID");
+        tags = ucu_resolve(kUCUSkyLight, "SLSWindowIteratorGetTags");
+        attributes = ucu_resolve(kUCUSkyLight, "SLSWindowIteratorGetAttributes");
+    });
+    if (!connection || !query || !copyWindows || !advance || !windowID || !tags || !attributes) return nil;
+    const uint64_t kShown = 1 << 1, kMinimized = 1ULL << 60, kAppHidden = 1ULL << 39;
+    id found = CFBridgingRelease(query(connection(), (__bridge CFArrayRef)wids, (int)wids.count));
+    id iterator = found ? CFBridgingRelease(copyWindows((__bridge CFTypeRef)found)) : nil;
+    if (!iterator) return nil;
+    NSMutableSet *open = [NSMutableSet set];
+    CFTypeRef it = (__bridge CFTypeRef)iterator;
+    while (advance(it))
+        if ((attributes(it) & kShown) || (tags(it) & (kMinimized | kAppHidden))) [open addObject:@(windowID(it))];
+    return open;
+}
+
+// The windows every app has open, front to back.
+char *ucu_open_windows_json(void) {
+    UCU_POOL;
+    NSArray<NSDictionary *> *all = ucu_window_dicts(0);
+    NSSet<NSNumber *> *open = ucu_open_window_ids([all valueForKey:@"id"]);
+    return ucu_json([all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *w, id _) {
+        return open ? [open containsObject:w[@"id"]] : [w[@"onscreen"] boolValue] || [w[@"title"] length];
+    }]]);
 }
 
 char *ucu_screens_json(void) {

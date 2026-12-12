@@ -60,7 +60,7 @@ internal/
     webconfirm.go            网页上的点击和填写：危险操作和支付页面的确认，与桌面工具同一套判断
     website.go               网站：授权的单位，请求和查询授权
     text.go                  type_text、press_key、set_value，兼顾输入法的文字输入
-    system.go                list_apps、list_windows、open_app、perform_action、invoke_menu、get_app_state 参数、manage_window
+    system.go                list_apps（带窗口数目）、list_windows（不指定应用时只给所有窗口的标题）、open_app、perform_action、invoke_menu、get_app_state 参数、manage_window
     verify.go                动作前后对比：元素树、截图局部像素、打开或关闭的窗口
     focus.go                 会打开菜单的操作：授权检查、等待用户停手、20 秒自动关闭；后台动作后的焦点保护，前台操作开始时作废
     forget.go                窗口关掉或应用退出后，清掉它的元素登记表和各会话的比较记录（最多每 30 秒查一次）

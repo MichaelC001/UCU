@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"ucu/internal/control"
 	"ucu/internal/macos"
 )
 
@@ -33,5 +34,19 @@ func TestSubjectPinsTheApp(t *testing.T) {
 	}
 	if _, _, ok, err := subjectOf(byApp, json.RawMessage(`{"app":"no such app 2026"}`)); ok || err == nil {
 		t.Errorf("an app nobody can tell was let through")
+	}
+}
+
+// Every app's window titles at once need the user's consent too: without an app named, the
+// call must not pass as one that touches no app's content.
+func TestAllWindowTitlesAreAsked(t *testing.T) {
+	how := toolsByName["list_windows"].admitBy
+	for _, args := range []string{`{}`, `{"app":" "}`} {
+		if s, _, ok, err := subjectOf(how, json.RawMessage(args)); !ok || err != nil || s.ID != control.WindowTitles.ID {
+			t.Errorf("%s: %+v %v %v", args, s, ok, err)
+		}
+	}
+	if s, _, _, _ := subjectOf(how, json.RawMessage(`{"app":"com.apple.finder"}`)); s.ID == control.WindowTitles.ID {
+		t.Errorf("an app's windows asked for as every app's titles")
 	}
 }
