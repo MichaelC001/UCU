@@ -84,18 +84,42 @@ func (c *Controller) pressed(d platform.SysDialog, title string) bool {
 		now, st := c.rereadHosted(d)
 		return st == hostedShown && c.pressHosted(now, title)
 	}
-	if platform.PressSystemDialog(d, title) == nil {
-		return true
-	}
-	time.Sleep(300 * time.Millisecond)
-	_, there := findDialog(d)
-	return !there
+	done, gone := carryOut(d, func() error { return platform.PressSystemDialog(d, title) })
+	return done || gone
 }
 
-// findDialog is a dialog as the system lists it now, found by its window.
+// carryOut does something to a dialog, again while the dialog is too busy to be read: it did
+// not reach it then.
+func carryOut(d platform.SysDialog, do func() error) (done, gone bool) {
+	again := true
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		if do() == nil {
+			return true, false
+		}
+		time.Sleep(300 * time.Millisecond)
+		now, there := findDialog(d)
+		if !there {
+			return false, true
+		}
+		if !now.Unread {
+			if !again {
+				return false, false
+			}
+			again = false
+		}
+	}
+	return false, false
+}
+
+// findDialog is a dialog as the system lists it now, found by its window; one too busy to be
+// read is as it was, and Unread.
 func findDialog(d platform.SysDialog) (platform.SysDialog, bool) {
 	for _, now := range platform.SystemDialogs([]string{d.Owner}) {
 		if now.Window == d.Window {
+			if now.Unread {
+				d.Unread = true
+				return d, true
+			}
 			return now, true
 		}
 	}
@@ -123,6 +147,7 @@ func (c *Controller) currentDialog(d platform.SysDialog) platform.SysDialog {
 		return d
 	}
 	now, _ := findDialog(d)
+	now.Unread = false
 	return now
 }
 
@@ -156,21 +181,24 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password string) in
 	for _, b := range d.Buttons {
 		grey[b.Title] = !b.Enabled
 	}
-	if platform.FillSystemDialog(d, password) != nil || !c.pressed(d, press) {
+	if filled, _ := carryOut(d, func() error { return platform.FillSystemDialog(d, password) }); !filled || !c.pressed(d, press) {
 		return fillFailed
 	}
 	// Its buttons grey out while the system checks the password: gone means accepted, and
-	// back as it was means refused.
-	deadline := time.Now().Add(15 * time.Second)
+	// back as it was means refused. One that cannot be read says nothing yet.
+	deadline, since := time.Now().Add(15*time.Second), time.Now()
 	for sawBusy := false; time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		now, there := findDialog(d)
 		if !there {
 			return fillGone
 		}
 		busy := slices.ContainsFunc(now.Buttons, func(b platform.SysButton) bool { return !b.Enabled && !grey[b.Title] })
-		if busy {
+		switch {
+		case now.Unread:
+			since = time.Now()
+		case busy:
 			sawBusy = true
-		} else if sawBusy || time.Until(deadline) < 13*time.Second {
+		case sawBusy || time.Since(since) > 2*time.Second:
 			return fillRejected
 		}
 	}

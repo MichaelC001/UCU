@@ -20,7 +20,7 @@ func sysOwners() []string {
 	if o := os.Getenv("UCU_SYSTEM_DIALOG_OWNERS"); o != "" {
 		return strings.Split(o, ",")
 	}
-	return []string{"SecurityAgent", "coreautha", "UserNotificationCenter", "系统设置", "System Settings"}
+	return platform.SystemDialogOwners
 }
 
 // UserNotificationCenter also shows notices ("X quit unexpectedly", with Ignore and Report).
@@ -121,12 +121,19 @@ func (c *Controller) forgetDialogs() {
 }
 
 // scanDialogs finds the dialogs on screen and notices the ones that went away; what takes
-// time for one dialog is done by its own follow.
+// time for one dialog is done by its own follow. One too busy to be read is still there, as
+// it was last read: taken for gone, it was found as a new one later and its rule filled the
+// refused password again.
 func (c *Controller) scanDialogs() {
 	found := map[uint32]platform.SysDialog{}
+	unread := map[uint32]bool{}
 	listed := map[uint32]bool{}
 	for _, d := range platform.SystemDialogs(sysOwners()) {
 		listed[d.Window] = true
+		if d.Unread {
+			unread[d.Window] = true
+			continue
+		}
 		if d.Hosted {
 			var ok bool
 			if d, ok = c.readHosted(d); !ok {
@@ -146,7 +153,7 @@ func (c *Controller) scanDialogs() {
 		}
 	}
 	for id, s := range c.dialogs {
-		if _, on := found[id]; on {
+		if _, on := found[id]; on || unread[id] {
 			continue
 		}
 		delete(c.dialogs, id)
@@ -198,6 +205,9 @@ func (c *Controller) follow(s *sysSeen) {
 		var expired *pending
 		r := s.req
 		switch {
+		case r == nil && s.answering():
+			// Its rule has just filled it, and the scan has yet to see it go: offered now, the
+			// user was asked about a dialog that was no longer there.
 		case r == nil:
 			if !s.tried && s.path != "" && c.ruleFor(s) != nil {
 				s.tried, auto = true, true

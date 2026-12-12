@@ -1,3 +1,5 @@
+//go:build darwin
+
 package platform
 
 /*
@@ -11,52 +13,6 @@ import (
 	"errors"
 	"unsafe"
 )
-
-// Node is one accessibility element in a snapshot. Frames are global Quartz points.
-type Node struct {
-	ID        int      `json:"id"`
-	Role      string   `json:"role"`
-	Sub       string   `json:"sub"`
-	Label     string   `json:"label"`
-	Value     any      `json:"value"`
-	X         float64  `json:"x"`
-	Y         float64  `json:"y"`
-	W         float64  `json:"w"`
-	H         float64  `json:"h"`
-	Actions   []string `json:"actions"`
-	Depth     int      `json:"depth"`
-	Web       bool     `json:"web"`
-	TextInput bool     `json:"text_input"`
-	Focused   bool     `json:"focused"`
-	Selected  bool     `json:"selected"`
-	Disabled  bool     `json:"disabled"`
-	Menu      bool     `json:"menu"` // item of an open context or pop-up menu
-	Rich      bool     `json:"rich"` // web rich-text editor (contenteditable), or a page that is one
-	More      int      `json:"more"` // descendants left out by an overview
-	Window    uint32   `json:"window"`
-}
-
-// HasAction reports whether the element supports an action ("Press" or "AXPress").
-func (n Node) HasAction(name string) bool {
-	for _, a := range n.Actions {
-		if a == name || "AX"+a == name || a == "AX"+name {
-			return true
-		}
-	}
-	return false
-}
-
-// Snapshot is a pruned accessibility view of one window.
-type Snapshot struct {
-	Title     string  `json:"title"`
-	Nodes     []Node  `json:"nodes"`
-	Truncated bool    `json:"truncated"`
-	Elided    bool    `json:"-"` // element list deliberately left out (unchanged since last time)
-	X         float64 `json:"x"`
-	Y         float64 `json:"y"`
-	W         float64 `json:"w"`
-	H         float64 `json:"h"`
-}
 
 // AXSnapshot walks a window's accessibility tree, plus any open context or pop-up menu.
 // Element ids stay the same across snapshots for elements that still exist. A scope
@@ -128,13 +84,16 @@ func AXKeysTo(pid int, wid uint32, change bool) uint32 {
 }
 
 // AXHits reports what a hit test at a screen point says about an element: 1 when it
-// gives the element, a part of it or its container; 0 when something else lies there;
-// -1 when the app gives no answer.
-func AXHits(pid int, wid uint32, id int, x, y float64) int {
+// gives the element, a part of it or its container; 0 when something else lies there; 2 when
+// another window of the app does; -1 when the app gives no answer.
+func AXHits(pid int, wid uint32, id int, x, y float64) int { return axHits(pid, wid, id, x, y, 2) }
+
+// axHits takes what lies up to above levels over the element for it.
+func axHits(pid int, wid uint32, id int, x, y float64, above int) int {
 	if Quiet(pid) {
 		return -1
 	}
-	return int(C.ucu_ax_hits(C.int(pid), C.uint32_t(wid), C.int(id), C.double(x), C.double(y)))
+	return int(C.ucu_ax_hits(C.int(pid), C.uint32_t(wid), C.int(id), C.double(x), C.double(y), C.int(above)))
 }
 
 // AXHit returns the element at a screen point, promoted to its pressable ancestor,
@@ -255,9 +214,6 @@ func AXMenu(pid int, path []string) error {
 	return nil
 }
 
-// ErrMenuDisabled: the item exists but the app reports it disabled.
-var ErrMenuDisabled = errors.New("menu item is disabled")
-
 // AXForget drops the element registry of a window.
 func AXForget(pid int, wid uint32) { C.ucu_ax_forget(C.int(pid), C.uint32_t(wid)) }
 
@@ -322,15 +278,9 @@ func AXCloseMenus(pid int) int {
 	return int(C.ucu_ax_close_menus(C.int(pid)))
 }
 
-// MenuItem is an entry of an app's menu bar.
-type MenuItem struct {
-	Title     string     `json:"title"`
-	Shortcut  string     `json:"shortcut"`
-	Disabled  bool       `json:"disabled"`
-	Separator bool       `json:"separator"`
-	Count     int        `json:"count"` // items in its submenu
-	Items     []MenuItem `json:"items"`
-}
+// AwaitPopup is for Windows; a menu opened on macOS is there when the call that opened it
+// returns.
+func AwaitPopup(wid uint32) (wait func()) { return func() {} }
 
 // AXMenus lists the top-level menus, or the items under a path, without opening menus.
 func AXMenus(pid int, path []string) ([]MenuItem, error) {
@@ -348,4 +298,10 @@ func AXMenus(pid int, path []string) ([]MenuItem, error) {
 	var out []MenuItem
 	err := decode(res, &out)
 	return out, err
+}
+
+// AXToggleSelected is for where lists have an action that adds an item to what is selected;
+// here a click with Command does it.
+func AXToggleSelected(pid int, wid uint32, id int) error {
+	return errors.New("macOS has no action for that")
 }

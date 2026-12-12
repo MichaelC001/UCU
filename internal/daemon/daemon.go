@@ -155,7 +155,7 @@ func Serve(app bool) error {
 	}
 
 	_ = os.Remove(quitPath())
-	platform.InitApp()
+	platform.InitApp(Dir())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {

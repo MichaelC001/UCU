@@ -30,10 +30,11 @@ int ucu_chromium(int pid);
 int ucu_screen_locked(void);
 int ucu_display_asleep(void);
 double ucu_user_idle_seconds(void);
-double ucu_seconds_since_click(void);
+int ucu_switch_input(void);
 char *ucu_client_name(int pid);
 char *ucu_process_chain(int pid);
 char *ucu_app_info(const char *target);
+char *ucu_app_names(const char *path);
 char *ucu_url_handler(const char *url);
 int ucu_app_self_activates(const char *target);
 int ucu_launch_app(const char *target, char **err);
@@ -52,7 +53,8 @@ unsigned char *ucu_capture_window(uint32_t wid, int width, int height, int *out_
 char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_depth, char **err);
 char *ucu_ax_info(int pid, uint32_t wid, int ident, char **err);
 char *ucu_ax_hit(int pid, uint32_t wid, double x, double y, char **err);
-int ucu_ax_hits(int pid, uint32_t wid, int ident, double x, double y);
+int ucu_ax_hits(int pid, uint32_t wid, int ident, double x, double y, int above);
+int ucu_ax_in_view(int pid, uint32_t wid, int ident);
 char *ucu_ax_web_url(int pid, uint32_t wid, int ident);
 char *ucu_ax_focused(int pid, uint32_t wid);
 int ucu_ax_foreign(int pid, uint32_t wid, int ident);
@@ -90,11 +92,11 @@ unsigned char *ucu_annotate_png(const unsigned char *png, int len, const char *b
 // input.m: events routed to one process; never posted to the global HID tap.
 int ucu_skylight_available(void);
 int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double wy,
-                    int button, int count, int primer, char **err);
+                    int button, int count, int primer, int key, char **err);
 int ucu_scroll(int pid, uint32_t wid, double x, double y, double wx, double wy,
                int dx, int dy, char **err);
 int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, const double *ts, int n,
-                   double up, double win_x, double win_y, int button, uint64_t flags, int key, char **err);
+                   double up, double win_x, double win_y, int button, uint64_t flags, int primer, int key, char **err);
 void ucu_sleep_until(uint64_t t0, double at);
 void ucu_key_event(int pid, int keycode, uint64_t flags, int down);
 void ucu_unicode_event(int pid, const uint16_t *chars, int len);
@@ -107,6 +109,10 @@ int ucu_activate(int pid, uint32_t wid, char **err);
 int ucu_keyboard_pid(void);
 int ucu_same_app(int pid, int other);
 int ucu_has_keyboard(int pid);
+int ucu_keys_go_to(int pid);
+void ucu_keys_only_to(int pid);
+void ucu_keys_to_any(void);
+int ucu_keys_kept(void);
 void ucu_key_forget(int pid);
 void ucu_mouse_location(double *x, double *y);
 void ucu_mouse_warp(double x, double y);
@@ -153,6 +159,5 @@ void ucu_hotkey_set(const char *spec);
 void ucu_main_window_show(int auto_request);
 int ucu_prompt(const char *spec_json, double timeout);
 void ucu_prompt_dismiss(const char *token);
-void ucu_prompt_dismiss_all(void);
 
 #endif

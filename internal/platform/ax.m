@@ -124,8 +124,9 @@ static BOOL ucu_ax_within(AXUIElementRef a, AXUIElementRef b, int levels) {
 
 // What a hit test at a screen point says about an element: 1 when it gives the element,
 // a part of it, or its container (a text in a button gives the button); 0 when something
-// else lies there; -1 when the app gives no answer, as for a window on another Space.
-int ucu_ax_hits(int pid, uint32_t wid, int ident, double x, double y) {
+// else lies there; 2 when another window of the app does, which events for this one pass by;
+// -1 when the app gives no answer, as for a window on another Space.
+int ucu_ax_hits(int pid, uint32_t wid, int ident, double x, double y, int above) {
     UCU_POOL;
     @synchronized(ucu_ax_lock(pid)) {
         AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
@@ -136,9 +137,33 @@ int ucu_ax_hits(int pid, uint32_t wid, int ident, double x, double y) {
         AXError e = AXUIElementCopyElementAtPosition(app, (float)x, (float)y, &hit);
         CFRelease(app);
         if (e != kAXErrorSuccess || !hit) return -1;
-        BOOL related = ucu_ax_within(hit, el, 60) || ucu_ax_within(el, hit, 2);
+        BOOL related = ucu_ax_within(hit, el, 60) || ucu_ax_within(el, hit, above);
+        uint32_t of = related ? 0 : ucu_window_id_of(hit);
         CFRelease(hit);
-        return related ? 1 : 0;
+        return related ? 1 : of && of != wid ? 2 : 0;
+    }
+}
+
+// Whether the middle of an element of a page lies within all the elements it is a part of. A
+// list tells of rows it does not show, and gives them a frame one point thick on its edge, or
+// the one they would have outside it (Chrome 154, 2026-12-12).
+int ucu_ax_in_view(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        if (!el) return 0;
+        CGRect f = ucu_frame(el);
+        if (CGRectIsNull(f) || f.size.width <= 1 || f.size.height <= 1) return 0;
+        CGPoint middle = CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f));
+        id cur = ucu_attr(el, kAXParentAttribute);
+        for (int i = 0; cur && i < 60; i++) {
+            AXUIElementRef c = (__bridge AXUIElementRef)cur;
+            if ([ucu_attr(c, kAXRoleAttribute) isEqual:(__bridge id)kAXWindowRole]) break;
+            CGRect out = ucu_frame(c);
+            if (!CGRectIsNull(out) && out.size.width > 1 && out.size.height > 1 && !CGRectContainsPoint(out, middle)) return 0;
+            cur = ucu_attr(c, kAXParentAttribute);
+        }
+        return 1;
     }
 }
 

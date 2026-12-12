@@ -8,10 +8,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,6 +26,8 @@ type Agent struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
 	Available bool   `json:"available"`
+	// Connecting: the user clicked, and it is not done yet.
+	Connecting bool `json:"connecting"`
 }
 
 var (
@@ -34,36 +35,6 @@ var (
 	integrationsAt   time.Time
 	integrationsLast []Agent
 )
-
-// ucuCommand is how agents should start ucu: the CLI link when it points at this app,
-// else this binary.
-func ucuCommand() string {
-	exe, _ := fileutil.Executable() // a link that does not resolve keeps its path, never ""
-	home, _ := os.UserHomeDir()
-	link := filepath.Join(home, ".local", "bin", identity.Command)
-	if target, err := filepath.EvalSymlinks(link); err == nil && target == exe {
-		return link
-	}
-	return exe
-}
-
-// searchPath: apps started by LaunchServices get a minimal PATH; agents' CLIs live in
-// the usual install places.
-func searchPath() string {
-	home, _ := os.UserHomeDir()
-	return strings.Join([]string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".claude", "local"),
-		"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"}, ":")
-}
-
-func findClaude() string {
-	for _, dir := range strings.Split(searchPath(), ":") {
-		p := filepath.Join(dir, "claude")
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p
-		}
-	}
-	return ""
-}
 
 // jsonServers reads a JSON config that lists MCP servers (Claude Code's, pi's, Antigravity's)
 // and its servers. Antigravity's may hold comments and trailing commas.
@@ -83,54 +54,56 @@ func jsonServers(b []byte) (cfg hujson.Value, servers map[string]json.RawMessage
 	return cfg, list.MCPServers, err
 }
 
-// mcpServer is ucu's entry in a JSON config, if it has one.
-func mcpServer(path string) (json.RawMessage, bool) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
+// connectedBy reports whether an agent's settings list ucu. Antigravity can also switch a
+// server off and keep it in its file.
+func connectedBy(id string, settings []byte) bool {
+	if id == "codex" {
+		return codexTable.Match(settings)
 	}
-	_, servers, _ := jsonServers(b)
+	_, servers, _ := jsonServers(settings)
 	raw, ok := servers[identity.Command]
-	return raw, ok
-}
-
-func hasMCPServer(path string) bool { _, ok := mcpServer(path); return ok }
-
-// hasAntigravityServer: Antigravity can also switch a server off and keep it in its file.
-func hasAntigravityServer(path string) bool {
-	raw, ok := mcpServer(path)
 	var entry struct{ Disabled bool }
 	_ = json.Unmarshal(raw, &entry)
-	return ok && !entry.Disabled
+	return ok && !(id == "antigravity" && entry.Disabled)
+}
+
+func connected(id, path string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && connectedBy(id, b)
 }
 
 // codexTable is ucu's table in Codex's settings; one commented out is not there.
 var codexTable = regexp.MustCompile(`(?m)^[ \t]*\[mcp_servers\.` + identity.Command + `\]`)
 
-func hasCodexTable(path string) bool {
-	b, err := os.ReadFile(path)
-	return err == nil && codexTable.Match(b)
+// codexEntry is ucu's table in Codex's settings.
+func codexEntry(command string) string {
+	return fmt.Sprintf("\n[mcp_servers.%s]\ncommand = %q\nargs = [\"mcp\"]\n", identity.Command, command)
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
-// addServer lists ucu in a JSON config, starting it as given plus extra; what else the file
-// holds stays, comments included. An entry already there keeps its own fields and is on again.
-func addServer(path string, extra map[string]any) error {
-	b, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	cfg, servers, err := jsonServers(b)
+// serverOptions are what an agent that keeps its servers as JSON is told besides how to
+// start ucu. The timeouts, in seconds, outlast a step handed to the user, 10 minutes at
+// most: a call gets 3 minutes in Antigravity and 1 in pi otherwise. Pi's tools load when
+// needed.
+var serverOptions = map[string]map[string]any{
+	"antigravity": {"timeoutSeconds": 660},
+	"pi":          {"exposure": "deferred", "timeout": 660},
+}
+
+// withServer lists ucu in a JSON config, starting it by command; what else the config holds
+// stays, comments included. An entry already there keeps its own fields and is on again.
+func withServer(settings []byte, id, command string) ([]byte, error) {
+	cfg, servers, err := jsonServers(settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	entry := map[string]any{"command": ucuCommand(), "args": []string{"mcp"}}
-	maps.Copy(entry, extra)
+	entry := map[string]any{"command": command, "args": []string{"mcp"}}
+	maps.Copy(entry, serverOptions[id])
 	if raw, ok := servers[identity.Command]; ok {
 		var own map[string]any
 		if err := json.Unmarshal(raw, &own); err != nil {
-			return err
+			return nil, err
 		}
 		maps.Copy(entry, own)
 		delete(entry, "disabled")
@@ -146,23 +119,35 @@ func addServer(path string, extra map[string]any) error {
 	}
 	patch, err := json.Marshal(append(ops, op{"add", "/mcpServers/" + identity.Command, entry}))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := cfg.Patch(patch); err != nil {
-		return err
+		return nil, err
 	}
 	out := cfg.Pack()
 	if cfg.IsStandard() { // no comments: laid out as the agents write it
 		var laid bytes.Buffer
 		if err := json.Indent(&laid, out, "", "  "); err != nil {
-			return err
+			return nil, err
 		}
 		out = laid.Bytes()
+	}
+	return append(bytes.TrimSpace(out), '\n'), nil
+}
+
+// addServer is withServer for a file, made if it is not there.
+func addServer(path, id string) error {
+	b, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if b, err = withServer(b, id, ucuCommand()); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return fileutil.WriteWhole(path, append(bytes.TrimSpace(out), '\n'))
+	return fileutil.WriteWhole(path, b)
 }
 
 // Where each agent keeps its servers. Antigravity's app, editor and command line share one file.
@@ -171,33 +156,41 @@ func antigravityConfig(home string) string {
 	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 }
 
-// List reports each agent's state, re-read at most every few seconds unless fresh.
-func List(fresh bool) []Agent {
+// List reports each agent's state, re-read at most every few seconds.
+func List() []Agent {
 	integrationsMu.Lock()
 	defer integrationsMu.Unlock()
-	if !fresh && time.Since(integrationsAt) < 5*time.Second {
-		return integrationsLast
+	if time.Since(integrationsAt) >= 5*time.Second {
+		integrationsLast = listHere()
+		integrationsAt = time.Now()
 	}
-	home, _ := os.UserHomeDir()
-	integrationsLast = []Agent{
-		{ID: "claude", Name: "Claude Code",
-			Connected: hasMCPServer(filepath.Join(home, ".claude.json")), Available: findClaude() != ""},
-		{ID: "codex", Name: "Codex",
-			Connected: hasCodexTable(filepath.Join(home, ".codex", "config.toml")),
-			Available: exists(filepath.Join(home, ".codex"))},
-		{ID: "antigravity", Name: "Antigravity", // its folder: Gemini CLI uses .gemini too
-			Connected: hasAntigravityServer(antigravityConfig(home)),
-			Available: exists(filepath.Dir(antigravityConfig(home)))},
-		{ID: "pi", Name: "Pi",
-			Connected: hasMCPServer(piConfig(home)),
-			Available: exists(filepath.Join(home, ".pi"))},
+	out := slices.Clone(integrationsLast)
+	for i := range out {
+		out[i].Connecting = connecting[out[i].ID]
 	}
-	integrationsAt = time.Now()
-	return integrationsLast
+	return out
 }
 
-// Connect adds ucu to an agent.
-func Connect(id string) error {
+// listHere reports the agents as they are now.
+func listHere() []Agent {
+	home, _ := os.UserHomeDir()
+	return []Agent{
+		{ID: "claude", Name: "Claude Code",
+			Connected: connected("claude", filepath.Join(home, ".claude.json")), Available: findClaude() != ""},
+		{ID: "codex", Name: "Codex",
+			Connected: connected("codex", filepath.Join(home, ".codex", "config.toml")),
+			Available: findCodex()},
+		{ID: "antigravity", Name: "Antigravity", // its folder: Gemini CLI uses .gemini too
+			Connected: connected("antigravity", antigravityConfig(home)),
+			Available: exists(filepath.Dir(antigravityConfig(home)))},
+		{ID: "pi", Name: "Pi",
+			Connected: connected("pi", piConfig(home)),
+			Available: exists(filepath.Join(home, ".pi"))},
+	}
+}
+
+// connectHere adds ucu to an agent.
+func connectHere(id string) error {
 	home, _ := os.UserHomeDir()
 	switch id {
 	case "claude":
@@ -205,29 +198,29 @@ func Connect(id string) error {
 		if claude == "" {
 			return fmt.Errorf("claude not found")
 		}
-		cmd := exec.Command(claude, "mcp", "add", "-s", "user", identity.Command, "--", ucuCommand(), "mcp")
-		cmd.Env = append(os.Environ(), "PATH="+searchPath())
+		cmd := runClaude(claude, "mcp", "add", "-s", "user", identity.Command, "--", ucuCommand(), "mcp")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("claude mcp add: %v %s", err, out)
 		}
 	case "codex":
 		path := filepath.Join(home, ".codex", "config.toml")
-		if hasCodexTable(path) {
+		if connected(id, path) {
 			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // installed, never opened
+			return err
 		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		_, err = fmt.Fprintf(f, "\n[mcp_servers.%s]\ncommand = %q\nargs = [\"mcp\"]\n", identity.Command, ucuCommand())
+		_, err = f.WriteString(codexEntry(ucuCommand()))
 		return err
-	// The timeouts, in seconds, outlast a step handed to the user, 10 minutes at most: a call
-	// gets 3 minutes in Antigravity and 1 in pi otherwise.
 	case "antigravity":
-		return addServer(antigravityConfig(home), map[string]any{"timeoutSeconds": 660})
-	case "pi": // its tools load when needed
-		return addServer(piConfig(home), map[string]any{"exposure": "deferred", "timeout": 660})
+		return addServer(antigravityConfig(home), id)
+	case "pi":
+		return addServer(piConfig(home), id)
 	}
 	return nil
 }

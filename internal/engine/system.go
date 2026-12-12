@@ -156,7 +156,7 @@ func (e *Engine) openApp(session string, a openArgs) Result {
 		}
 	}
 	prev := platform.KeyboardPID()
-	pid, err := platform.LaunchApp(a.App)
+	pid, _, err := platform.LaunchApp(a.App)
 	if err != nil {
 		return errorResult("%v", err)
 	}

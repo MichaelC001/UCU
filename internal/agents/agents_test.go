@@ -13,13 +13,13 @@ func TestAddServerKeepsTheRest(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"autoEnableCodemode":false,"mcpServers":{"rea":{"command":"rea"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if hasMCPServer(path) {
+	if connected("pi", path) {
 		t.Fatal("ucu is not there yet")
 	}
-	if err := addServer(path, nil); err != nil {
+	if err := addServer(path, "pi"); err != nil {
 		t.Fatal(err)
 	}
-	if !hasMCPServer(path) {
+	if !connected("pi", path) {
 		t.Fatal("ucu was not added")
 	}
 	b, _ := os.ReadFile(path)
@@ -42,7 +42,7 @@ func TestAddServerToNull(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := addServer(path, nil); err != nil || !hasMCPServer(path) {
+		if err := addServer(path, "pi"); err != nil || !connected("pi", path) {
 			t.Errorf("%s: %v", content, err)
 		}
 	}
@@ -61,13 +61,13 @@ func TestAddServerToAntigravity(t *testing.T) {
 	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if hasAntigravityServer(path) {
+	if connected("antigravity", path) {
 		t.Fatal("a server that is off counts as connected")
 	}
-	if err := addServer(path, map[string]any{"timeoutSeconds": 660}); err != nil {
+	if err := addServer(path, "antigravity"); err != nil {
 		t.Fatal(err)
 	}
-	if !hasAntigravityServer(path) {
+	if !connected("antigravity", path) {
 		t.Fatal("ucu was not switched on")
 	}
 	b, _ := os.ReadFile(path)

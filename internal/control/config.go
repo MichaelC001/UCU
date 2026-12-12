@@ -17,37 +17,38 @@ import (
 	"ucu/internal/fileutil"
 	"ucu/internal/identity"
 	"ucu/internal/l10n"
+	"ucu/internal/platform"
 )
 
 // Config is the settings file.
 type Config struct {
 	PauseShortcut string `json:"pause_shortcut"`          // esc3, esc2, ctrl+opt+cmd+p, off
 	ConfirmRisky  *bool  `json:"confirm_risky,omitempty"` // default true
-	// Apps (bundle ids), sites ("site:<origin>"), "desktop" and "window_titles", decided for every agent:
+	// Apps (platform.Identity), sites ("site:<origin>"), "desktop" and "window_titles", decided for every agent:
 	// keeping agents apart is no protection, since one can ask another to do it.
 	// A site's decision can cover its whole domain (sites.go).
 	Allow []string `json:"allow,omitempty"` // "*" allows everything: every app, the entire screen, all window titles and every site
 	Deny  []string `json:"deny,omitempty"`  // wins over every allowance
 }
 
-// shortcuts are the pause shortcut choices shown in the menu bar.
+// shortcuts are the pause shortcut choices shown in the menu bar. Windows has Win in
+// place of Command.
 var shortcuts = [][2]string{
 	{"esc3", l10n.T("Esc Three Times")},
 	{"esc2", l10n.T("Esc Twice")},
-	{"ctrl+opt+cmd+p", "⌃⌥⌘P"},
+	{"ctrl+opt+cmd+p", platform.PauseKeys},
 	{"off", l10n.T("Off")},
 }
 
-// Home is UCU_HOME when set (tests use their own), else UCU's folder in Application Support.
+// Home is UCU_HOME when set (tests use their own), else UCU's folder (platform.DataDir).
 func Home() string {
 	if h := os.Getenv("UCU_HOME"); h != "" {
 		return h
 	}
-	base, err := os.UserConfigDir()
-	if err != nil {
-		base = os.TempDir()
+	if dir, err := platform.DataDir(); err == nil {
+		return dir
 	}
-	return filepath.Join(base, identity.BundleID)
+	return filepath.Join(os.TempDir(), identity.BundleID)
 }
 
 func configPath() string { return filepath.Join(Home(), "config.json") }

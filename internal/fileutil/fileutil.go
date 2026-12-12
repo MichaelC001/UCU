@@ -4,7 +4,6 @@ package fileutil
 import (
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // WriteWhole writes a file whole or not at all: a write cut short leaves what was there.
@@ -27,12 +26,4 @@ func Executable() (string, error) {
 		exe = resolved
 	}
 	return exe, nil
-}
-
-// AppBundle returns the .app an executable sits in (X.app/Contents/MacOS/x).
-func AppBundle(exe string) (string, bool) {
-	macOS := filepath.Dir(exe)
-	contents := filepath.Dir(macOS)
-	bundle := filepath.Dir(contents)
-	return bundle, filepath.Base(macOS) == "MacOS" && filepath.Base(contents) == "Contents" && strings.HasSuffix(bundle, ".app")
 }

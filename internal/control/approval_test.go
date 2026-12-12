@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -12,18 +13,19 @@ import (
 	"ucu/internal/platform"
 )
 
-// banners stands in for the Mac's: each stays until it is taken back.
-type banners struct {
+// fakes stands in for the banners on the screen: each stays until it is taken back.
+type fakes struct {
 	mu     sync.Mutex
 	open   map[string]chan struct{}
 	hidden map[string]bool
 	shown  chan string
 }
 
-func fakeBanners(t *testing.T) *banners {
+func fakeBanners(t *testing.T) *fakes {
 	t.Setenv("UCU_HOME", t.TempDir())
-	b := &banners{open: map[string]chan struct{}{}, hidden: map[string]bool{}, shown: make(chan string, 16)}
-	show, hide := showPrompt, hidePrompt
+	b := &fakes{open: map[string]chan struct{}{}, hidden: map[string]bool{}, shown: make(chan string, 16)}
+	show, hide, room := showPrompt, hidePrompt, bannerRoom
+	bannerRoom = func() float64 { return 1e6 }
 	showPrompt = func(spec platform.PromptSpec, _ float64) int {
 		b.mu.Lock()
 		closed := make(chan struct{})
@@ -47,7 +49,7 @@ func fakeBanners(t *testing.T) *banners {
 		}
 	}
 	t.Cleanup(func() {
-		showPrompt, hidePrompt = show, hide
+		showPrompt, hidePrompt, bannerRoom = show, hide, room
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		for _, closed := range b.open {
@@ -58,7 +60,7 @@ func fakeBanners(t *testing.T) *banners {
 }
 
 // next is the banner shown next.
-func (b *banners) next(t *testing.T) string {
+func (b *fakes) next(t *testing.T) string {
 	t.Helper()
 	select {
 	case token := <-b.shown:
@@ -69,7 +71,7 @@ func (b *banners) next(t *testing.T) string {
 	}
 }
 
-func (b *banners) isHidden(token string) bool {
+func (b *fakes) isHidden(token string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.hidden[token]
@@ -205,5 +207,123 @@ func TestHandEditAnswersWaitingApproval(t *testing.T) {
 	}
 	if !b.isHidden(banner) {
 		t.Fatal("the banner stays")
+	}
+}
+
+// A step handed to the user outlasts the agent's limit on one call (Codex: five minutes,
+// after which the panel went and Done was lost): the call returns, the panel stays, and the
+// same request made again waits on or finds what the user pressed meanwhile. The panel goes
+// with the agent.
+func TestHandOffOutlastsTheCall(t *testing.T) {
+	b := fakeBanners(t)
+	wait := handOffWait
+	handOffWait = 50 * time.Millisecond
+	t.Cleanup(func() { handOffWait = wait })
+	c := New()
+	hand := func(message string) (bool, error) {
+		return c.HandOff(context.Background(), "s1", "test", "Mail", "", message)
+	}
+	press := func(token string, choice int) {
+		t.Helper()
+		c.mu.Lock()
+		r := c.waiting[token]
+		c.mu.Unlock()
+		if r == nil || !c.finish(r, choice, "answered_on_mac") {
+			t.Fatal("the panel takes no answer")
+		}
+	}
+	for _, done := range []bool{true, false} {
+		if _, err := hand("Sign in"); err == nil {
+			t.Fatal("the call did not return before the agent's limit")
+		}
+		token := b.next(t)
+		if b.isHidden(token) {
+			t.Fatal("the panel closed with the call")
+		}
+		if _, err := hand("Sign in"); err == nil || len(b.shown) != 0 {
+			t.Fatalf("the second call did not join the open panel (%v)", err)
+		}
+		press(token, map[bool]int{true: 1, false: 0}[done])
+		if got, err := hand("Sign in"); err != nil || got != done {
+			t.Fatalf("pressed between two calls: got %v, %v", got, err)
+		}
+	}
+
+	if _, err := hand("Type the code"); err == nil {
+		t.Fatal("an answer to another request counted")
+	}
+	token := b.next(t)
+	c.EndSession("s1")
+	if !b.isHidden(token) {
+		t.Fatal("the panel stays after its agent has gone")
+	}
+}
+
+// Nine approvals at once (Codex asked which windows are open, 2026-12-12) stacked past the
+// edge of the screen, and the two nobody could see ran out while Codex waited for them.
+// Those without room wait for their turn with their time not running; a countdown does not
+// wait behind them; answered from the phone or taken back by a pause, they never show.
+func TestBannersWaitForRoom(t *testing.T) {
+	b := fakeBanners(t)
+	bannerRoom = func() float64 { return 3*130 + 150 }
+	c := New()
+	var calls []<-chan error
+	for i := range 9 {
+		calls = append(calls, approving(context.Background(), c, "s", fmt.Sprintf("app%d", i)))
+	}
+	none := func(what string) {
+		t.Helper()
+		select {
+		case <-b.shown:
+			t.Fatalf("%s: a banner showed without room", what)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	shown := []string{b.next(t), b.next(t), b.next(t)}
+	none("three banners fill the screen")
+
+	sub := c.Subscribe(nil)
+	defer c.Unsubscribe(sub)
+	waiting := *(<-sub.C).Requests
+	if len(waiting) != 9 {
+		t.Fatalf("subscribers see %d of 9 requests", len(waiting))
+	}
+	var queued []string
+	for _, w := range waiting {
+		c.mu.Lock()
+		running := !c.waiting[w.ID].alone.IsZero()
+		c.mu.Unlock()
+		if slices.Contains(shown, w.ID) != running {
+			t.Fatalf("shown %v, but its time runs: %v", !running, running)
+		}
+		if !running {
+			queued = append(queued, w.ID)
+		}
+	}
+
+	answer := func(token string) {
+		t.Helper()
+		if err := c.Respond(Answer{ID: token, Action: "allow_session"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer(queued[0])
+	none("one that waits was answered")
+	answer(shown[0])
+	if token := b.next(t); token == queued[0] {
+		t.Fatal("a banner answered before its turn showed")
+	}
+	none("one banner took the place of another")
+
+	countdown := make(chan int, 1)
+	go func() { countdown <- c.countdown(platform.PromptSpec{Title: "Quit", Countdown: 2}) }()
+	b.next(t)
+
+	c.SetPaused(true)
+	for _, call := range calls {
+		returned(t, call, "paused")
+	}
+	if len(b.shown) != 0 || <-countdown != -1 {
+		t.Fatal("pausing left a banner")
 	}
 }

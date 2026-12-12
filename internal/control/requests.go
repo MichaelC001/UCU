@@ -22,13 +22,8 @@ const (
 	awayAfter        = 2 * time.Minute // no input for this long: the user is not at the Mac
 )
 
-// The Mac's banners; tests show none.
-var (
-	showPrompt = platform.Prompt
-	hidePrompt = platform.DismissPrompt
-)
-
-// callWait: a call returns before the agent's own limit on a tool call (Codex: one minute).
+// callWait: a call returns before the agent's own limit on a tool call, which was one
+// minute for Codex and is five since (0.177.0, 2026-12-12).
 // UCU_CALL_WAIT (a duration) shortens it in tests.
 var callWait = func() time.Duration {
 	if d, err := time.ParseDuration(os.Getenv("UCU_CALL_WAIT")); err == nil && d > 0 {
@@ -197,14 +192,21 @@ func (c *Controller) open(p prompt) *pending {
 	if p.outlives {
 		lifetime = connectedTimeout
 	}
-	now := time.Now().UTC().Truncate(time.Second)
 	id := randomText(12)
+	spec := promptSpec(p.title, p.message, p.icon, p.badge, p.tint, p.buttons, p.def, 0)
+	spec.Token = id
+	b, shows := c.banners.add(spec)
+	now := time.Now().UTC().Truncate(time.Second)
+	expires := now.Add(lifetime)
+	if !shows { // its time runs from when it shows
+		expires = now.Add(connectedTimeout)
+	}
 	r := &pending{buttons: p.buttons, token: id, apply: p.apply, waiters: 1, done: make(chan struct{}), choice: -1, subject: p.subject}
 	body := p.remoteBody
 	if body == "" {
 		body = p.message
 	}
-	r.req = Waiting{ID: id, CreatedAt: now, ExpiresAt: now.Add(lifetime), Source: "ucu", Kind: p.kind, Title: p.title, Body: body}
+	r.req = Waiting{ID: id, CreatedAt: now, ExpiresAt: expires, Source: "ucu", Kind: p.kind, Title: p.title, Body: body}
 	for _, b := range p.buttons {
 		if !b.local {
 			r.req.Actions = append(r.req.Actions, Action{ID: b.id, Label: b.label, Style: b.style})
@@ -221,9 +223,7 @@ func (c *Controller) open(p prompt) *pending {
 		return Event{Type: "request.opened", Request: &req}
 	})
 	go func() {
-		spec := promptSpec(p.title, p.message, p.icon, p.badge, p.tint, p.buttons, p.def, 0)
-		spec.Token = id
-		choice := showPrompt(spec, lifetime.Seconds())
+		choice := c.banners.show(b, lifetime.Seconds(), func() { c.showing(r, p, lifetime, !shows) })
 		reason := "answered_on_mac"
 		if choice < 0 {
 			reason = "dismissed" // paused; when it ran out or was answered from outside, this is ignored or says so
@@ -233,15 +233,32 @@ func (c *Controller) open(p prompt) *pending {
 		}
 		c.finish(r, choice, reason)
 	}()
+	return r
+}
+
+// showing starts the time of a request whose banner now shows; waited says others filled
+// the screen before.
+func (c *Controller) showing(r *pending, p prompt, lifetime time.Duration, waited bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r.ended {
+		return
+	}
+	if waited {
+		r.req.ExpiresAt = time.Now().UTC().Truncate(time.Second).Add(lifetime)
+		c.publish(func(s *Subscription) Event {
+			req := r.req.forSub(r.env, s.env)
+			return Event{Type: "request.updated", Request: &req}
+		})
+	}
 	if p.outlives { // with nobody looking after it, it ends when the Mac's prompt always did
-		r.alone = now.Add(p.timeout)
+		r.alone = time.Now().Add(p.timeout)
 		time.AfterFunc(p.timeout, func() {
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			c.expireUnwatched()
 		})
 	}
-	return r
 }
 
 // expireUnwatched ends the requests kept past their own time only because a subscriber
@@ -251,7 +268,7 @@ func (c *Controller) expireUnwatched() {
 		if !r.alone.IsZero() && time.Now().After(r.alone) && !c.covered(r.env) {
 			go func() {
 				if c.finish(r, -1, "expired") {
-					hidePrompt(r.token)
+					c.banners.dismiss(r.token)
 				}
 			}()
 		}
@@ -330,7 +347,7 @@ func (c *Controller) leave(r *pending) {
 	defer c.mu.Unlock()
 	r.waiters--
 	if r.waiters == 0 && c.end(r, -1, "withdrawn") {
-		hidePrompt(r.token)
+		c.banners.dismiss(r.token)
 	}
 }
 
@@ -378,7 +395,7 @@ func (c *Controller) Respond(a Answer) error {
 	if !c.finish(r, choice, "answered") {
 		return ErrExpired // answered by someone else first
 	}
-	hidePrompt(r.token)
+	c.banners.dismiss(r.token)
 	return nil
 }
 

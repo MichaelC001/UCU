@@ -1,3 +1,5 @@
+//go:build darwin
+
 package platform
 
 /*
@@ -7,20 +9,6 @@ package platform
 import "C"
 
 import "unsafe"
-
-// DesktopItem is a status item, Dock item or front-app menu title, addressable by id
-// with pid 0 and window 0.
-type DesktopItem struct {
-	ID    int     `json:"id"`
-	Kind  string  `json:"kind"` // "status", "dock" or "menu"
-	App   string  `json:"app"`
-	Role  string  `json:"role"`
-	Label string  `json:"label"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
-	W     float64 `json:"w"`
-	H     float64 `json:"h"`
-}
 
 // DesktopSnapshot lists the desktop's menu bar status items, Dock items and the
 // front app's menu titles.

@@ -99,9 +99,9 @@ uint32_t ucu_hosted_window_in(NSArray *list, int pid, uint32_t host, CGPoint *of
     return 0;
 }
 
-// The element of a hosted window: its own, or, for a sheet (a save prompt), the sheet
-// inside its document's window.
-static AXUIElementRef ucu_hosted_element(AXUIElementRef app, uint32_t inner) {
+// The element of a window: its own, or, for a sheet (a save panel), the sheet inside its
+// document's window, as the app does not list a sheet among its windows.
+static AXUIElementRef ucu_listed_element(AXUIElementRef app, uint32_t inner) {
     AXUIElementRef win = ucu_window_element_own(app, inner);
     if (win) return win;
     for (id w in ucu_attr(app, kAXWindowsAttribute)) {
@@ -116,13 +116,13 @@ static AXUIElementRef ucu_hosted_element(AXUIElementRef app, uint32_t inner) {
 }
 
 AXUIElementRef ucu_window_element(AXUIElementRef app, uint32_t wid) {
-    AXUIElementRef win = ucu_window_element_own(app, wid);
+    AXUIElementRef win = ucu_listed_element(app, wid);
     if (win) return win;
     pid_t pid = 0;
     AXUIElementGetPid(app, &pid);
     if (!pid) return NULL;
     uint32_t inner = ucu_hosted_window(pid, wid, NULL);
-    if (inner && (win = ucu_hosted_element(app, inner))) return win;
+    if (inner && (win = ucu_listed_element(app, inner))) return win;
     return ucu_window_by_token(pid, wid); // other windows off the current Space
 }
 
@@ -135,7 +135,7 @@ uint32_t ucu_input_window(int pid, uint32_t wid, CGPoint *local) {
     AXUIElementRef own = ucu_window_element_own(app, wid);
     CGPoint offset;
     uint32_t inner = own ? 0 : ucu_hosted_window(pid, wid, &offset);
-    AXUIElementRef hosted = inner ? ucu_hosted_element(app, inner) : NULL;
+    AXUIElementRef hosted = inner ? ucu_listed_element(app, inner) : NULL;
     CFRelease(app);
     if (own) CFRelease(own);
     if (!hosted) return wid;

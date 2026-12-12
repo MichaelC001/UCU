@@ -1,3 +1,5 @@
+//go:build darwin
+
 package platform
 
 /*
@@ -6,27 +8,7 @@ package platform
 */
 import "C"
 
-import (
-	"encoding/json"
-	"sync"
-)
-
-// PromptSpec describes a prompt panel, a banner at the top right of the screen the pointer
-// is on. Token names it for DismissPrompt.
-type PromptSpec struct {
-	Token     string   `json:"token,omitempty"`
-	Title     string   `json:"title"`
-	Message   string   `json:"message,omitempty"`
-	Buttons   []string `json:"buttons"`
-	Default   int      `json:"default"`
-	Countdown float64  `json:"countdown,omitempty"` // seconds until Default is chosen
-	Icon      string   `json:"icon,omitempty"`      // an app bundle path, or an SF Symbol name
-	Badge     string   `json:"badge,omitempty"`     // the small icon on its corner: an app bundle path, or "ucu"
-	Tint      string   `json:"tint,omitempty"`      // "yellow" for a symbol that warns; otherwise grey
-	Row       []int    `json:"row"`                 // the buttons shown, in order
-	More      []int    `json:"more,omitempty"`      // the buttons behind "more"
-	Danger    []int    `json:"danger,omitempty"`    // buttons drawn as destructive
-}
+import "encoding/json"
 
 // Prompt shows a panel that never takes keyboard focus and waits for a button; it
 // returns the button index, or -1 when timeout seconds pass first or it is dismissed.
@@ -44,8 +26,18 @@ func DismissPrompt(token string) {
 	C.ucu_prompt_dismiss(c)
 }
 
-// DismissPrompts closes all open prompts as unanswered.
-func DismissPrompts() { C.ucu_prompt_dismiss_all() }
+// BannerRoom is the height banners have on the lowest display, under the menu bar and above
+// a Dock at the bottom.
+func BannerRoom() float64 {
+	screens, _ := Screens()
+	room := 0.0
+	for _, s := range screens {
+		if h := s.H - 120; room == 0 || h < room {
+			room = h
+		}
+	}
+	return room
+}
 
 // StatusUpdate shows or refreshes the menu bar item from a JSON-encodable state.
 func StatusUpdate(state any) {
@@ -65,13 +57,6 @@ func SetPauseShortcut(spec string) {
 // ClientName names the program a command-line call came from, starting at pid and
 // skipping shells; empty when unknown.
 func ClientName(pid int) string { return takeString(C.ucu_client_name(C.int(pid))) }
-
-// ChainProc is a process with its environment.
-type ChainProc struct {
-	PID  int               `json:"pid"`
-	Path string            `json:"path"`
-	Env  map[string]string `json:"env"`
-}
 
 // ProcessChain is pid and its ancestors, nearest first, up to launchd.
 func ProcessChain(pid int) []ChainProc {
@@ -99,31 +84,5 @@ func ScreenLocked() bool { return C.ucu_screen_locked() != 0 }
 // DisplayAsleep reports whether the main display is asleep.
 func DisplayAsleep() bool { return C.ucu_display_asleep() != 0 }
 
-var (
-	handlersMu   sync.Mutex
-	statusAction func(action, arg string)
-	hotkeyFired  func()
-	siteInput    func(text string) (id string, existing bool)
-)
-
-// OnSiteInput sets what reads a website typed in the window: the entry to add, or the one
-// already listed, or "" when it cannot be added. The window waits for it.
-func OnSiteInput(f func(text string) (id string, existing bool)) {
-	handlersMu.Lock()
-	defer handlersMu.Unlock()
-	siteInput = f
-}
-
-// OnStatusAction sets the handler for menu bar choices.
-func OnStatusAction(f func(action, arg string)) {
-	handlersMu.Lock()
-	defer handlersMu.Unlock()
-	statusAction = f
-}
-
-// OnPauseShortcut sets the handler for the pause shortcut.
-func OnPauseShortcut(f func()) {
-	handlersMu.Lock()
-	defer handlersMu.Unlock()
-	hotkeyFired = f
-}
+// PagesOff is Windows', where the rest goes on while the display is off.
+func PagesOff(wid uint32) string { return "" }

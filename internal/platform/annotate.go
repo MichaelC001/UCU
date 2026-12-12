@@ -1,3 +1,5 @@
+//go:build darwin
+
 package platform
 
 /*
@@ -10,15 +12,6 @@ import (
 	"encoding/json"
 	"unsafe"
 )
-
-// Box is a rectangle with an element id, in screenshot pixels.
-type Box struct {
-	ID int `json:"id"`
-	X  int `json:"x"`
-	Y  int `json:"y"`
-	W  int `json:"w"`
-	H  int `json:"h"`
-}
 
 // Annotate draws each box and its id onto a PNG screenshot.
 func Annotate(png []byte, boxes []Box) []byte {

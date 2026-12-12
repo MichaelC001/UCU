@@ -31,7 +31,7 @@ func focusElement(t target, n *platform.Node) error {
 			return nil
 		}
 	}
-	return platform.Click(t.input(), n.X+n.W/2, n.Y+n.H/2, 0, 1, n.Web)
+	return platform.Click(t.input(), n.X+n.W/2, n.Y+n.H/2, 0, 1, n.Web, false)
 }
 
 func (e *Engine) typeText(session string, a typeArgs) Result {

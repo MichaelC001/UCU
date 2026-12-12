@@ -183,7 +183,7 @@ func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count 
 		button = 1
 	}
 	primer := n != nil && n.Web
-	if err := platform.Click(t.input(), gx, gy, button, count, primer); err != nil {
+	if err := platform.Click(t.input(), gx, gy, button, count, primer, false); err != nil {
 		return "", err
 	}
 	if n != nil && !right && count == 1 && n.TextInput && n.Web && !platform.Chromium(pid) && refocus(t, n) {

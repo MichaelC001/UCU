@@ -1,5 +1,5 @@
-// Package platform wraps the Objective-C layer: accessibility, window capture,
-// per-process input, and the agent cursor overlay.
+//go:build darwin
+
 package platform
 
 /*

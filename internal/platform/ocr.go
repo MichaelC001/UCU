@@ -1,3 +1,5 @@
+//go:build darwin
+
 package platform
 
 /*
@@ -9,15 +11,6 @@ import "C"
 import (
 	"unsafe"
 )
-
-// TextBox is recognized text with its box in the screenshot's pixels.
-type TextBox struct {
-	Text string `json:"text"`
-	X    int    `json:"x"`
-	Y    int    `json:"y"`
-	W    int    `json:"w"`
-	H    int    `json:"h"`
-}
 
 // WarmOCR loads the text recognition models ahead of time; it may take a minute.
 func WarmOCR() { C.ucu_ocr_warm() }

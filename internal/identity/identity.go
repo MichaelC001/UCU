@@ -1,5 +1,5 @@
-// Package identity says who UCU is to macOS, Chrome and agents: its bundle identifier (also
-// the name of its data folder and keychain items), browser host and extension, and the name
+// Package identity says who UCU is to the system, Chrome and agents: its bundle identifier (also
+// the name of its keychain items and, on macOS, its data folder), browser host and extension, and the name
 // agents know it by. The values are in identity.env, which the Makefile and scripts read too.
 package identity
 
@@ -42,7 +42,8 @@ var (
 	BundleID = values["UCU_BUNDLE_ID"]
 	// BrowserHost is the native messaging host the extension connects to.
 	BrowserHost = values["UCU_BROWSER_HOST"]
-	// Command is the CLI link's name and the MCP server's name in agents' settings.
+	// Command is the CLI link's name, the MCP server's name in agents' settings and, with a dot
+	// before it, the name of the data folder on Windows.
 	Command = values["UCU_COMMAND"]
 	// TeamID is the Apple developer team whose Developer ID signs every release.
 	TeamID = values["UCU_TEAM_ID"]

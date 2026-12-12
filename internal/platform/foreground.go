@@ -1,3 +1,5 @@
+//go:build darwin
+
 package platform
 
 /*
@@ -5,6 +7,8 @@ package platform
 #include "bridge.h"
 */
 import "C"
+
+import "time"
 
 // Activate brings an app and one of its windows to the front.
 func Activate(pid int, wid uint32) error {
@@ -22,8 +26,36 @@ func SameApp(pid, other int) bool { return C.ucu_same_app(C.int(pid), C.int(othe
 // lands.
 func HasKeyboard(pid int) bool { return C.ucu_has_keyboard(C.int(pid)) != 0 }
 
+// KeyboardIn reports whether keyboard input goes to the app, and where the system goes by
+// windows to that window of it.
+func KeyboardIn(pid int, wid uint32) bool { return HasKeyboard(pid) }
+
+// KeyboardStaysIn is KeyboardIn for an app that had the keyboard a moment ago, asked between
+// keys: quicker, but true a little before an app coming forward takes clicks.
+func KeyboardStaysIn(pid int, wid uint32) bool { return C.ucu_keys_go_to(C.int(pid)) != 0 }
+
+// KeysOnlyTo keeps our real keys from every app but this one until the returned function is
+// called, also when the user switches between KeyboardStaysIn and the key. KeysKept is how
+// many were kept back.
+func KeysOnlyTo(pid int) (end func()) {
+	C.ucu_keys_only_to(C.int(pid))
+	return func() { C.ucu_keys_to_any() }
+}
+
+func KeysKept() int { return int(C.ucu_keys_kept()) }
+
+// PointIn reports whether a real click at a point lands in the app, and where the system
+// goes by windows not in another window of it.
+func PointIn(pid int, wid uint32, x, y float64) bool { return SameApp(pid, WindowOwnerAt(x, y)) }
+
 // KeyboardPID is the app receiving keyboard input right now (accessibility, never stale).
 func KeyboardPID() int { return int(C.ucu_keyboard_pid()) }
+
+// FrontPoll is how often to look whether an app came forward: asking takes 0.2 ms here.
+const FrontPoll = 100 * time.Millisecond
+
+// KeyboardWindow is 0: an app brought forward puts its own key window in front.
+func KeyboardWindow() uint32 { return 0 }
 
 // MouseLocation is the real pointer position in global points.
 func MouseLocation() (float64, float64) {
@@ -61,6 +93,9 @@ func HIDPress(pts []PathPoint, up float64, button int, flags uint64) {
 // HIDCombo types a key with modifiers into whatever app is in front, pressing and
 // releasing each modifier like a keyboard does.
 func HIDCombo(keycode int, flags uint64) { C.ucu_hid_combo(C.int(keycode), C.uint64_t(flags)) }
+
+// HIDText is false: on macOS text goes as layout keys or a paste (see typeForeground).
+func HIDText(string, func(int) error) (bool, error) { return false, nil }
 
 // ModifiersHeld returns the modifier flags the system believes are held.
 func ModifiersHeld() uint64 { return uint64(C.ucu_modifiers_held()) }

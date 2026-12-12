@@ -1,3 +1,5 @@
+//go:build darwin
+
 package platform
 
 /*
@@ -11,39 +13,8 @@ import (
 	"errors"
 )
 
-// SysButton is a button of a system dialog.
-type SysButton struct {
-	Title   string  `json:"title"`
-	Enabled bool    `json:"enabled"`
-	X, Y    float64 // global points, for a hosted dialog
-}
-
-// SysDialog is a dialog macOS itself shows.
-type SysDialog struct {
-	PID     int         `json:"pid"`
-	Owner   string      `json:"owner"`
-	Window  uint32      `json:"window"`
-	Shots   []SysShot   `json:"shots"` // windows that may show it, closest first; empty when none fits
-	Texts   []string    `json:"texts"`
-	Buttons []SysButton `json:"buttons"`
-	Secure  bool        `json:"secure"` // it has a password field
-	X       float64     `json:"x"`
-	Y       float64     `json:"y"`
-	W       float64     `json:"w"`
-	H       float64     `json:"h"`
-
-	// Hosted: it shows no elements, so it is read from its picture and answered with real
-	// input. FieldX, FieldY is its password field, in global points.
-	Hosted         bool `json:"hosted"`
-	FieldX, FieldY float64
-}
-
-// SysShot is a window that may show a dialog: its own, or the larger one that shows it.
-type SysShot struct {
-	Window uint32  `json:"window"`
-	W      float64 `json:"w"`
-	H      float64 `json:"h"`
-}
+// SystemDialogOwners are the system processes whose dialogs ask the user something.
+var SystemDialogOwners = []string{"SecurityAgent", "coreautha", "UserNotificationCenter", "系统设置", "System Settings"}
 
 // SystemDialogs lists the dialogs on screen owned by the named processes.
 func SystemDialogs(owners []string) []SysDialog {

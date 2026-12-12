@@ -15,12 +15,16 @@ import (
 	"ucu/internal/platform"
 )
 
-// Subject is what an agent wants to see or operate: an app by bundle id, the whole screen,
+// Subject is what an agent wants to see or operate: an app, the whole screen,
 // the titles of all windows, or a web site.
 type Subject struct {
-	ID   string // bundle id, "desktop", "window_titles" or a site's
+	ID   string // platform.Identity, "desktop", "window_titles" or a site's
 	Name string
 	Icon string // app bundle path, or an SF Symbol name
+
+	// Folder is where an app is when another one of the same name runs, and "" otherwise.
+	// It looks at the running apps, so only a banner asks for it.
+	Folder func() string
 }
 
 // Desktop is the whole screen (get_desktop_state, menu bar and Dock items).
@@ -36,7 +40,8 @@ var WindowTitles = Subject{ID: "window_titles", Name: l10n.T("Titles of All Wind
 const SitePrefix = "site:"
 
 // ErrPaused is returned for every call while the user has paused agents.
-var ErrPaused = errors.New("paused by the user: agents wait until they resume from the ucu icon in the menu bar. " +
+var ErrPaused = errors.New("paused by the user: agents wait until they resume from the ucu icon in the " +
+	platform.StatusArea + ". " +
 	"Tell the user what you were about to do and call again after they resume")
 
 // Controller applies the user's decisions to tool calls.
@@ -54,7 +59,8 @@ type Controller struct {
 	asking      map[string]*pending  // what is being asked, by what it is about
 	waiting     map[string]*pending  // the same, by request id
 	once        map[string]time.Time // a dangerous action the user allowed from afar
-	names       map[string]string    // bundle id -> app name, for the menu
+	handed      map[string]handed    // hand-offs the user answered between two calls
+	names       map[string]string    // subject's id -> app name, for the menu
 	subs        map[*Subscription]struct{}
 	callers     map[string]int // session -> the process its calls came from
 	watching    bool           // the system dialog watcher runs
@@ -62,6 +68,7 @@ type Controller struct {
 	rules       []Rule
 	rulesLoaded bool
 	hosted      map[uint32]*hostedRead // what hosted dialogs' pictures said
+	banners     bannerQueue            // has its own lock
 
 	activity map[string]activity // session -> what it last did
 	update   string              // a newer version, downloaded and checked
@@ -84,7 +91,7 @@ func New() *Controller {
 	c := &Controller{
 		session: map[string]bool{}, declined: map[string]time.Time{},
 		payments: map[string]time.Time{}, asking: map[string]*pending{}, waiting: map[string]*pending{},
-		once: map[string]time.Time{}, names: map[string]string{}, subs: map[*Subscription]struct{}{}, callers: map[string]int{},
+		once: map[string]time.Time{}, handed: map[string]handed{}, names: map[string]string{}, subs: map[*Subscription]struct{}{}, callers: map[string]int{},
 		dialogs: map[uint32]*sysSeen{}, hosted: map[uint32]*hostedRead{}, activity: map[string]activity{},
 	}
 	c.reload()
@@ -127,7 +134,7 @@ func (c *Controller) Ready() error {
 		return ErrPaused
 	}
 	if platform.ScreenLocked() {
-		return errors.New("the screen is locked; ucu cannot see or operate apps until the user unlocks it")
+		return errors.New(platform.LockedOut())
 	}
 	if platform.DisplayAsleep() {
 		return errors.New("the display is asleep; ucu cannot see or operate apps until it wakes")
@@ -154,7 +161,7 @@ func (c *Controller) SetPaused(p bool) {
 	}
 	log.Printf("agents paused: %v", p)
 	if p {
-		platform.DismissPrompts()
+		c.banners.dismissAll(func(*banner) bool { return true })
 		for _, f := range hooks {
 			f()
 		}
@@ -230,10 +237,18 @@ func (c *Controller) openApproval(session, client string, s Subject, key string)
 	who := Display(client)
 	title := l10n.F("%[1]s wants to use %[2]s", who, s.Name)
 	message := l10n.F("If you allow it, it can view the windows of %s and click and type in the background.", s.Name)
+	if s.Folder != nil {
+		if folder := []rune(s.Folder()); len(folder) > 0 {
+			if n := len(folder) - 60; n > 0 { // its end tells two folders apart
+				folder = append([]rune("…"), folder[n:]...)
+			}
+			message += "\n" + l10n.F("Location: %s", string(folder))
+		}
+	}
 	switch {
 	case s.ID == Desktop.ID:
 		title = l10n.F("%s wants to use the entire screen", who)
-		message = l10n.T("If you allow it, it can view the entire screen and click the menu bar and Dock.")
+		message = platform.ScreenApproval()
 	case s.ID == WindowTitles.ID:
 		title = l10n.F("%s wants to view the titles of all windows", who)
 		message = l10n.T("If you allow it, it can see which windows each app has open, but not what is in them.")
@@ -286,7 +301,7 @@ func (c *Controller) settle() {
 		}
 		i := slices.IndexFunc(r.buttons, func(b button) bool { return b.id == answer })
 		if c.end(r, i, "answered_on_mac") {
-			hidePrompt(r.token)
+			c.banners.dismiss(r.token)
 		}
 	}
 }
@@ -304,6 +319,12 @@ func (c *Controller) EndSession(session string) {
 		maps.DeleteFunc(m, func(k string, _ time.Time) bool { return mine(k) })
 	}
 	maps.DeleteFunc(c.session, func(k string, _ bool) bool { return mine(k) })
+	maps.DeleteFunc(c.handed, func(k string, _ handed) bool { return mine(k) })
+	for k, r := range c.asking { // a hand-off no call waits for at this moment: none will again
+		if strings.HasPrefix(k, handOffKey(session)) && r.waiters == 0 && c.end(r, -1, "withdrawn") {
+			c.banners.dismiss(r.token)
+		}
+	}
 	delete(c.callers, session)
 	delete(c.activity, session)
 }
@@ -413,8 +434,8 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 			}
 			return nil
 		}
-	} else if showPrompt(promptSpec(title, l10n.F("%s started this. It goes ahead unless you cancel.", Display(client)),
-		"exclamationmark.triangle.fill", appPath, "yellow", []button{{label: l10n.T("Cancel")}, {label: l10n.T("Go Ahead Now")}}, 1, 2), 30) == 1 {
+	} else if c.countdown(promptSpec(title, l10n.F("%s started this. It goes ahead unless you cancel.", Display(client)),
+		"exclamationmark.triangle.fill", appPath, "yellow", []button{{label: l10n.T("Cancel")}, {label: l10n.T("Go Ahead Now")}}, 1, 2)) == 1 {
 		if ctx.Err() != nil {
 			return errGone(what)
 		}
@@ -424,6 +445,13 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 		return ErrPaused
 	}
 	return cancelled
+}
+
+// countdown shows a banner that chooses its default button when its countdown ends.
+func (c *Controller) countdown(spec platform.PromptSpec) int {
+	spec.Token = randomText(12)
+	b, _ := c.banners.add(spec)
+	return c.banners.show(b, 30, func() {})
 }
 
 // ConfirmPayment asks before acting on a checkout or payment page. It does not go ahead
@@ -465,11 +493,31 @@ func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, 
 	if c.Paused() {
 		return ErrPaused
 	}
+	if r.choice < 0 {
+		return fmt.Errorf("the user did not answer the request to act on the payment page %s; ask them in the conversation, then call again", page)
+	}
 	return fmt.Errorf("the user did not allow actions on the payment page %s; let them finish it, or ask in the conversation", page)
+}
+
+// handOffWait: a hand-off returns before the agent's own limit on a call, and the next call
+// waits on. Codex (0.177.0, 2026-12-12) gives up on a tool after five minutes, which took
+// the panel away under the user's hands. A variable for tests.
+var handOffWait = 4 * time.Minute
+
+// ReplayClient is the client name of a replayed recording: no agent's limit stands behind
+// it, and it runs the next step once a call returns.
+const ReplayClient = "replay"
+
+// handed is an answer to a hand-off that came while no call waited for it.
+type handed struct {
+	done bool
+	at   time.Time
 }
 
 // HandOff shows the agent's request to the user and waits until they press Done (true)
 // or Cancel (false), for up to 10 minutes. Done is for the Mac: the step happens there.
+// The call may return first, the panel staying: the same request made again waits on, or
+// finds what the user pressed meanwhile.
 func (c *Controller) HandOff(ctx context.Context, session, client, app, appPath, message string) (bool, error) {
 	title, icon := l10n.F("%s needs you to take over", Display(client)), "hand.raised"
 	if app != "" {
@@ -478,19 +526,51 @@ func (c *Controller) HandOff(ctx context.Context, session, client, app, appPath,
 	if appPath != "" {
 		icon = appPath
 	}
+	const lifetime = 10 * time.Minute
+	key := handOffKey(session) + appPath + "|" + message
 	c.mu.Lock()
-	r := c.open(prompt{
-		kind: "ask_user", session: session, icon: icon, badge: "ucu", def: 1, timeout: 10 * time.Minute,
-		title: title, message: message + "\n" + l10n.T("Click Done when you’re finished."),
-		remoteBody: message + "\n" + l10n.T("This step has to be done on the Mac."),
-		buttons:    []button{{id: "cancel", label: l10n.T("Cancel")}, {id: "done", label: l10n.T("Done"), style: "primary", local: true}},
+	if h, ok := c.handed[key]; ok {
+		delete(c.handed, key)
+		if time.Since(h.at) < lifetime {
+			c.mu.Unlock()
+			return h.done, nil
+		}
+	}
+	var r *pending
+	r, _ = c.ask(key, func() *pending {
+		return c.open(prompt{
+			kind: "ask_user", session: session, icon: icon, badge: "ucu", def: 1, timeout: lifetime,
+			title: title, message: message + "\n" + l10n.T("Click Done when you’re finished."),
+			remoteBody: message + "\n" + platform.DoneHere(),
+			buttons:    []button{{id: "cancel", label: l10n.T("Cancel")}, {id: "done", label: l10n.T("Done"), style: "primary", local: true}},
+			apply: func(choice int) {
+				if choice >= 0 && r.waiters == 0 {
+					c.handed[key] = handed{done: choice == 1, at: time.Now()}
+				}
+			},
+		})
 	})
 	c.mu.Unlock()
+	var limit <-chan time.Time
+	if client != ReplayClient {
+		limit = time.After(handOffWait)
+	}
 	select {
 	case <-r.done:
 	case <-ctx.Done():
 		c.leave(r)
 		return false, errGone("the hand-off")
+	case <-limit:
+		c.mu.Lock()
+		open := !r.ended
+		if open {
+			r.waiters--
+		}
+		c.mu.Unlock()
+		if open {
+			return false, errors.New("the user has not finished yet, and their panel stays open. Call ask_user again with the same app and message to go on waiting: " +
+				"it shows no second panel, and returns at once if they finished meanwhile")
+		}
 	}
 	switch r.choice {
 	case 1:
@@ -503,6 +583,9 @@ func (c *Controller) HandOff(ctx context.Context, session, client, app, appPath,
 	}
 	return false, errors.New("the user did not answer in time")
 }
+
+// handOffKey begins the keys of a session's hand-offs.
+func handOffKey(session string) string { return "hand|" + session + "|" }
 
 // Display turns an MCP client name into the product name users know.
 func Display(client string) string {

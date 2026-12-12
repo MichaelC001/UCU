@@ -101,7 +101,7 @@ func reopen(app platform.App) bool {
 		return false
 	}
 	prev := platform.KeyboardPID()
-	if _, err := platform.LaunchApp(app.Path); err != nil {
+	if _, _, err := platform.LaunchApp(app.Path); err != nil {
 		return false
 	}
 	giveBack := func() {

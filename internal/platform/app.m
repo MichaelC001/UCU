@@ -1,5 +1,6 @@
 // Process setup, permissions, running apps, windows, displays, background launch.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
 #import <libproc.h>
@@ -238,11 +239,17 @@ double ucu_user_idle_seconds(void) {
     return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType);
 }
 
-// Seconds since the user last pressed a mouse button: how they switch apps by hand.
-double ucu_seconds_since_click(void) {
-    double s = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGEventLeftMouseDown);
-    s = MIN(s, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGEventRightMouseDown));
-    return MIN(s, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGEventOtherMouseDown));
+// What the user just pressed by which an app comes forward: 1 for a mouse button, or
+// Command with Tab; 2 for Return.
+int ucu_switch_input(void) {
+    const CGEventSourceStateID hid = kCGEventSourceStateHIDSystemState;
+    const CGEventType clicks[] = {kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown};
+    int in = 0;
+    for (int i = 0; i < 3; i++)
+        if (CGEventSourceSecondsSinceLastEventType(hid, clicks[i]) < 0.03) in = 1;
+    if ((CGEventSourceFlagsState(hid) & kCGEventFlagMaskCommand) && CGEventSourceKeyState(hid, kVK_Tab)) in = 1;
+    if (CGEventSourceKeyState(hid, kVK_Return) || CGEventSourceKeyState(hid, kVK_ANSI_KeypadEnter)) in |= 2;
+    return in;
 }
 
 static NSURL *ucu_find_app(NSString *target) {
@@ -460,6 +467,27 @@ char *ucu_app_info(const char *target) {
     NSBundle *b = [NSBundle bundleWithURL:url];
     return ucu_json(@{@"bundle_id": b.bundleIdentifier ?: @"", @"path": url.path ?: @"",
                       @"name": [NSFileManager.defaultManager displayNameAtPath:url.path].stringByDeletingPathExtension ?: @""});
+}
+
+// The names an app's bundle has for it, in every language: WeChat.app is also "微信".
+char *ucu_app_names(const char *path) {
+    UCU_POOL;
+    NSBundle *b = [NSBundle bundleWithPath:@(path)];
+    NSMutableSet *names = [NSMutableSet set];
+    void (^add)(id) = ^(id info) {
+        if (![info isKindOfClass:NSDictionary.class]) return;
+        for (NSString *key in @[@"CFBundleName", @"CFBundleDisplayName"])
+            if ([info[key] isKindOfClass:NSString.class]) [names addObject:info[key]];
+    };
+    add(b.infoDictionary);
+    NSURL *table = [b URLForResource:@"InfoPlist" withExtension:@"loctable"];
+    if (table)
+        for (id strings in [NSDictionary dictionaryWithContentsOfURL:table error:nil].allValues) add(strings);
+    for (NSString *language in b.localizations) {
+        NSURL *strings = [b URLForResource:@"InfoPlist" withExtension:@"strings" subdirectory:nil localization:language];
+        if (strings) add([NSDictionary dictionaryWithContentsOfURL:strings error:nil]);
+    }
+    return ucu_json(names.allObjects);
 }
 
 // The app that opens a URL by default, as ucu_app_info.

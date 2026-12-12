@@ -6,29 +6,42 @@
 #import <Security/Security.h>
 #import "bridge.h"
 #import "ax_internal.h"
+#import "overlay_internal.h"
 #import "util.h"
+
+// An attribute of a dialog's element. unread is set when the dialog did not answer in time:
+// on a busy Mac that says nothing about what it has. One element that fails at once does so
+// for good, and is read as having nothing.
+static id ucu_sd_attr(AXUIElementRef e, CFStringRef name, BOOL *unread) {
+    if (*unread) return nil; // each further question could wait 6 s more
+    CFTypeRef v = NULL;
+    CFTimeInterval asked = CACurrentMediaTime();
+    AXError err = AXUIElementCopyAttributeValue(e, name, &v);
+    if (err == kAXErrorCannotComplete && CACurrentMediaTime() - asked > 1) *unread = YES;
+    return err == kAXErrorSuccess && v ? CFBridgingRelease(v) : nil;
+}
 
 // A button's words: its title, or since macOS 27 its description. A help button is not
 // a choice anyone needs to make from afar.
-static NSString *ucu_sd_button_label(AXUIElementRef e) {
-    NSString *t = ucu_attr(e, kAXTitleAttribute);
-    if (!t.length) t = ucu_attr(e, kAXDescriptionAttribute);
+static NSString *ucu_sd_button_label(AXUIElementRef e, BOOL *unread) {
+    NSString *t = ucu_sd_attr(e, kAXTitleAttribute, unread);
+    if (!t.length) t = ucu_sd_attr(e, kAXDescriptionAttribute, unread);
     return [t isEqual:@"帮助"] || [t isEqual:@"Help"] ? nil : t;
 }
 
-static void ucu_sd_walk(AXUIElementRef e, NSMutableArray *texts, NSMutableArray *buttons, BOOL *secure, int depth) {
+static void ucu_sd_walk(AXUIElementRef e, NSMutableArray *texts, NSMutableArray *buttons, BOOL *secure, BOOL *unread, int depth) {
     if (depth > 8) return;
-    NSString *role = ucu_attr(e, kAXRoleAttribute);
+    NSString *role = ucu_sd_attr(e, kAXRoleAttribute, unread);
     if ([role isEqual:@"AXStaticText"]) {
-        id v = ucu_attr(e, kAXValueAttribute);
+        id v = ucu_sd_attr(e, kAXValueAttribute, unread);
         if ([v isKindOfClass:NSString.class] && [v length]) [texts addObject:v];
     } else if ([role isEqual:@"AXButton"]) {
-        NSString *t = ucu_sd_button_label(e);
-        if (t.length) [buttons addObject:@{@"title": t, @"enabled": ucu_attr(e, kAXEnabledAttribute) ?: @YES}];
-    } else if ([ucu_attr(e, kAXSubroleAttribute) isEqual:@"AXSecureTextField"]) {
+        NSString *t = ucu_sd_button_label(e, unread);
+        if (t.length) [buttons addObject:@{@"title": t, @"enabled": ucu_sd_attr(e, kAXEnabledAttribute, unread) ?: @YES}];
+    } else if ([ucu_sd_attr(e, kAXSubroleAttribute, unread) isEqual:@"AXSecureTextField"]) {
         *secure = YES;
     }
-    for (id c in ucu_attr(e, kAXChildrenAttribute) ?: @[]) ucu_sd_walk((__bridge AXUIElementRef)c, texts, buttons, secure, depth + 1);
+    for (id c in ucu_sd_attr(e, kAXChildrenAttribute, unread) ?: @[]) ucu_sd_walk((__bridge AXUIElementRef)c, texts, buttons, secure, unread, depth + 1);
 }
 
 // Owners whose password dialogs show no elements. UCU_HOSTED_DIALOG_OWNERS adds a stand-in in tests.
@@ -135,17 +148,28 @@ char *ucu_system_dialogs(const char *owners_json) {
         // macOS 27 shows a privacy prompt's hidden window in a frame around it: the hidden one
         // is the dialog, the frame only its picture (ucu_sd_shots), not a second dialog.
         if (ucu_hosted_window_in(list, pid, wid, NULL) || ucu_sd_lookup(pid, wid, -1)) continue;
-        AXUIElementRef app = AXUIElementCreateApplication(pid);
-        AXUIElementRef win = ucu_window_element(app, wid);
-        CFRelease(app);
-        ucu_sd_lookup(pid, wid, win != NULL);
-        if (!win) continue;
         NSMutableArray *texts = [NSMutableArray array], *buttons = [NSMutableArray array];
-        BOOL secure = NO;
-        ucu_sd_walk(win, texts, buttons, &secure, 0);
-        CFRelease(win);
-        if (!buttons.count) continue; // not a dialog (a shadow, a helper window)
         NSArray *shots = ucu_sd_shots(list, w);
+        BOOL secure = NO, unread = NO;
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        ucu_sd_attr(app, kAXWindowsAttribute, &unread);
+        if (!unread) { // else the search below would wait for it thousands of times
+            AXUIElementRef win = ucu_window_element(app, wid);
+            ucu_sd_lookup(pid, wid, win != NULL);
+            if (win) {
+                ucu_sd_walk(win, texts, buttons, &secure, &unread, 0);
+                CFRelease(win);
+            }
+        }
+        CFRelease(app);
+        if (unread) {
+            // It may stay in the window list once closed: it is there while it shows, in a
+            // frame around it or on another desktop too.
+            if ([w[(id)kCGWindowIsOnscreen] boolValue] || shots.count > 1 || ucu_window_spaces(wid).count)
+                [out addObject:@{@"pid": @(pid), @"owner": owner, @"window": @(wid), @"unread": @YES}];
+            continue;
+        }
+        if (!buttons.count) continue; // not a dialog (a shadow, a helper window)
         NSDictionary *size = shots.count ? shots[0] : @{@"w": b[@"Width"] ?: @0, @"h": b[@"Height"] ?: @0};
         [out addObject:@{@"pid": @(pid), @"owner": owner, @"window": @(wid), @"shots": shots, @"texts": texts, @"buttons": buttons, @"secure": @(secure),
                          @"x": b[@"X"] ?: @0, @"y": b[@"Y"] ?: @0, @"w": size[@"w"], @"h": size[@"h"]}];
@@ -156,7 +180,8 @@ char *ucu_system_dialogs(const char *owners_json) {
 static AXUIElementRef ucu_sd_find(AXUIElementRef e, NSString *button, int depth) { // +1 retained
     if (depth > 8) return NULL;
     NSString *role = ucu_attr(e, kAXRoleAttribute);
-    if (button ? ([role isEqual:@"AXButton"] && [ucu_sd_button_label(e) isEqual:button])
+    BOOL unread = NO;
+    if (button ? ([role isEqual:@"AXButton"] && [ucu_sd_button_label(e, &unread) isEqual:button])
                : [ucu_attr(e, kAXSubroleAttribute) isEqual:@"AXSecureTextField"]) return (AXUIElementRef)CFRetain(e);
     for (id c in ucu_attr(e, kAXChildrenAttribute) ?: @[]) {
         AXUIElementRef f = ucu_sd_find((__bridge AXUIElementRef)c, button, depth + 1);
@@ -177,14 +202,14 @@ static AXUIElementRef ucu_sd_element(int pid, uint32_t wid, NSString *button) {
 }
 
 // Presses a dialog's button by its title: 1 when it took the press, 0 when it has no such
-// button or refused.
+// button or refused. One too busy to answer has the press all the same.
 int ucu_system_dialog_press(int pid, uint32_t window, const char *title) {
     UCU_POOL;
     AXUIElementRef el = ucu_sd_element(pid, window, @(title));
     if (!el) return 0;
     AXError err = AXUIElementPerformAction(el, kAXPressAction);
     CFRelease(el);
-    return err == kAXErrorSuccess;
+    return err == kAXErrorSuccess || err == kAXErrorCannotComplete;
 }
 
 // Writes a password into a dialog's password field: 1 when it took it, 0 when it has no

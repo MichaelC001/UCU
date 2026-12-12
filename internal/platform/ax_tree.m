@@ -97,8 +97,12 @@ static void ucu_walk(UCUWalk *w, AXUIElementRef el, int depth, int emitDepth, BO
     BOOL staticText = [role isEqualToString:@"AXStaticText"];
     NSArray *actions = staticText || [role isEqualToString:@"AXImage"] ? @[] : ucu_actions(el);
 
+    // VS Code's editor takes its text in a field without a width while its lines are not
+    // wrapped: left out, it lost its id with every listing, and the text that followed a click
+    // in the editor was refused, as another field seemed to have the keyboard (2026-12-12).
+    BOOL focused = w.focused && CFEqual(el, (__bridge CFTypeRef)w.focused);
     BOOL emit = NO;
-    if (depth > 0 && hasFrame) {
+    if (depth > 0 && (hasFrame || (focused && textInput))) {
         if (ucu_interactive_role(role) || ucu_meaningful_actions(actions)) emit = YES;
         else if (staticText) emit = (valueText.length || label.length) &&
                                      ![(valueText ?: label) isEqualToString:parentLabel ?: @""];
@@ -118,7 +122,7 @@ static void ucu_walk(UCUWalk *w, AXUIElementRef el, int depth, int emitDepth, BO
         NSMutableDictionary *n = ucu_node_json(el, ident, role, subrole, label, value, f, actions, inWeb);
         n[@"depth"] = @(emitDepth);
         if (w.inMenu) n[@"menu"] = @YES;
-        if (w.focused && CFEqual(el, (__bridge CFTypeRef)w.focused)) n[@"focused"] = @YES;
+        if (focused) n[@"focused"] = @YES;
         if ([ucu_clean(v[A_SELECTED]) boolValue]) n[@"selected"] = @YES;
         id enabled = ucu_clean(v[A_ENABLED]);
         if (enabled && ![enabled boolValue]) n[@"disabled"] = @YES;
@@ -164,6 +168,7 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
 
     // A scope narrows the walk to one element's subtree (an id from an earlier snapshot).
     id root = (__bridge id)win;
+    BOOL inWeb = NO;
     if (scope > 0) {
         @synchronized(ucu_ax_lock(pid)) {
             AXUIElementRef el = [ucu_registry(pid, wid) elementForId:scope];
@@ -173,6 +178,7 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
                 return NULL;
             }
             root = (__bridge id)el;
+            inWeb = [ucu_registry(pid, wid).web[@(scope)] boolValue];
         }
     }
 
@@ -192,7 +198,7 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
             w.maxDepth = max_depth;
             w.focused = focused;
             CGRect clip = CGRectIsNull(wf) ? CGRectInfinite : wf;
-            ucu_walk(w, (__bridge AXUIElementRef)root, scope > 0 ? 1 : 0, 0, NO, clip, nil, nil);
+            ucu_walk(w, (__bridge AXUIElementRef)root, scope > 0 ? 1 : 0, 0, inWeb, clip, nil, nil);
             if (scope == 0) {
                 for (id menu in menus) ucu_walk(w, (__bridge AXUIElementRef)menu, 1, 0, NO, CGRectInfinite, nil, nil);
                 [reg endSnapshot];

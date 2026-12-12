@@ -65,15 +65,17 @@ id ucu_value_json(id value, NSString *role, NSString *subrole) {
     return nil;
 }
 
-// A web text area that is not a form control is a rich editor (contenteditable).
-// Chromium gives form controls (input, textarea) an AXInvalid attribute; editors lack it.
+// A web text area that is not a form control is a rich editor (contenteditable). Chromium
+// gives form controls (input, textarea) an AXInvalid attribute, which editors lack; but one
+// with a role of its own has it too, and tells itself only by the parts it has once there is
+// something in it (Chrome 154, 2026-12-12).
 BOOL ucu_is_rich_editor(AXUIElementRef el, NSString *role) {
     if (![role isEqualToString:@"AXTextArea"]) return NO;
     CFArrayRef names = NULL;
     if (AXUIElementCopyAttributeNames(el, &names) != kAXErrorSuccess || !names) return NO;
-    BOOL formControl = [(__bridge NSArray *)names containsObject:@"AXInvalid"];
-    CFRelease(names);
-    return !formControl;
+    NSArray *has = CFBridgingRelease(names);
+    if (![has containsObject:@"AXInvalid"]) return YES;
+    return [has containsObject:@"ChromeAXNodeId"] && [ucu_attr(el, kAXChildrenAttribute) count] > 0;
 }
 
 NSMutableDictionary *ucu_node_json(AXUIElementRef el, int ident, NSString *role, NSString *subrole,
@@ -99,6 +101,22 @@ NSMutableDictionary *ucu_node_json(AXUIElementRef el, int ident, NSString *role,
     if (web && (textInput ? ucu_is_rich_editor(el, role)
                           : [role isEqualToString:@"AXWebArea"] && AXUIElementIsAttributeSettable(el, kAXValueAttribute, &settable) == kAXErrorSuccess && settable))
         n[@"rich"] = @YES;
+    if (web && textInput) {
+        NSArray *classes = ucu_attr(el, CFSTR("AXDOMClassList"));
+        if ([classes isKindOfClass:NSArray.class] && classes.count) n[@"classes"] = [classes componentsJoinedByString:@" "];
+    }
+    if (web && [role isEqualToString:@"AXPopUpButton"]) {
+        // A <select> shows its option, also as a menu item of its own in Chromium; a button
+        // that opens a menu of the page shows neither (Electron 44, macOS 27.2, 2026-12-12).
+        BOOL shows = [value isKindOfClass:NSString.class] && [value length];
+        id first = shows ? nil : [ucu_attr(el, kAXChildrenAttribute) firstObject];
+        if (shows || (first && [ucu_attr((__bridge AXUIElementRef)first, kAXRoleAttribute) isEqual:(__bridge id)kAXMenuItemRole])) n[@"choice"] = @YES;
+    }
+    if (web && [role isEqualToString:@"AXIncrementor"]) {
+        id min = ucu_attr(el, kAXMinValueAttribute), max = ucu_attr(el, kAXMaxValueAttribute);
+        if ([min isKindOfClass:NSNumber.class]) n[@"min"] = min;
+        if ([max isKindOfClass:NSNumber.class]) n[@"max"] = max;
+    }
     return n;
 }
 

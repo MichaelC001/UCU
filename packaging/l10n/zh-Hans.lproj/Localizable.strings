@@ -101,6 +101,7 @@
 "If you allow it, it can view the windows of %s and click and type in the background." = "允许后，它可以查看%s的窗口，并在后台点击和输入。";
 "If you allow it, it can view the entire screen and click the menu bar and Dock." = "允许后，它可以查看整个屏幕，并点击菜单栏和程序坞。";
 "%s wants to view the titles of all windows" = "%s 想查看所有窗口的标题";
+"Location: %s" = "位置：%s";
 "If you allow it, it can see which windows each app has open, but not what is in them." = "允许后，它可以看到每个程序开着哪些窗口，看不到窗口里的内容。";
 "If you allow it, it can read this site’s tabs through the browser extension and click and type in them." = "允许后，它可以通过浏览器扩展读取这个网站的标签页，并在其中点击和输入。";
 "Don’t Allow" = "拒绝";

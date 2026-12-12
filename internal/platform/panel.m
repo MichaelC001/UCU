@@ -344,10 +344,3 @@ void ucu_prompt_dismiss(const char *token) {
         if (!open) [ucu_dismissed_early() addObject:t];
     });
 }
-
-// Closes every open prompt as if it timed out (used when the user pauses all agents).
-void ucu_prompt_dismiss_all(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        for (UCUPrompt *p in [ucu_open_prompts() copy]) [p finish:-1];
-    });
-}

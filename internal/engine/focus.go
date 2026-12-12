@@ -104,7 +104,7 @@ func guardFocusFrom(pid, prev int, span time.Duration) {
 	if prev == 0 || prev == pid {
 		return
 	}
-	start := time.Now()
+	start, switched := time.Now(), platform.WatchSwitching(span)
 	focusGuards.Lock()
 	round := focusGuards.round[pid]
 	focusGuards.Unlock()
@@ -114,7 +114,7 @@ func guardFocusFrom(pid, prev int, span time.Duration) {
 			if !inFront(pid) {
 				continue
 			}
-			if platform.SecondsSinceClick() >= time.Since(start).Seconds() {
+			if !switched() {
 				// Held while switching, so a foreground action cannot take the app in between.
 				focusGuards.Lock()
 				if focusGuards.round[pid] == round {

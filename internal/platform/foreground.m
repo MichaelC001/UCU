@@ -39,6 +39,35 @@ int ucu_keyboard_pid(void) {
     return pid ?: front;
 }
 
+// The app whose keys these are, as the window server has it: a panel that takes the keyboard
+// without coming forward (Spotlight) counts too, as with accessibility. Asked before each
+// character typed in front: it took 1 to 16 ms where accessibility, which may wait for the
+// app that is busy with the last key, took up to 98 (macOS 27.2, 2026-12-13).
+static int ucu_key_focus_pid(void) { // 0 when it does not tell
+    typedef int32_t (*GetFocusFn)(void *psn, uint32_t *more);
+    typedef int32_t (*GetPIDFn)(const void *psn, pid_t *pid);
+    static GetFocusFn getFocus;
+    static GetPIDFn getPID;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        getFocus = (GetFocusFn)ucu_resolve(kUCUSkyLight, "SLPSGetKeyFocusProcess");
+        getPID = (GetPIDFn)ucu_resolve(kUCUAppServices, "GetProcessPID");
+    });
+    uint8_t psn[8] = {0};
+    uint32_t more[4] = {0};
+    pid_t pid = 0;
+    if (getFocus && getPID && getFocus(psn, more) == 0 && getPID(psn, &pid) == 0 && pid > 0) return pid;
+    return 0;
+}
+
+// Whether keys go to the app. While an app comes forward the window server names for a
+// moment the service that draws its window's buttons (ThemeWidgetControlViewService, macOS
+// 27.2, 2026-12-13), so accessibility has the last word when it names another app.
+int ucu_keys_go_to(int pid) {
+    int by = ucu_key_focus_pid();
+    return (by && ucu_same_app(pid, by)) || ucu_has_keyboard(pid);
+}
+
 // Fallback when an app ignores a normal activation request (Chromium sometimes does):
 // make the process front and its window key the way yabai focuses windows (MIT).
 static BOOL ucu_force_front(pid_t pid, uint32_t wid) {
@@ -68,6 +97,7 @@ int ucu_same_app(int pid, int other) {
     if (pid == other) return 1;
     char a[PROC_PIDPATHINFO_MAXSIZE] = {0}, b[PROC_PIDPATHINFO_MAXSIZE] = {0};
     if (proc_pidpath(pid, a, sizeof(a)) <= 0 || proc_pidpath(other, b, sizeof(b)) <= 0) return 0;
+    if (!strcmp(a, b)) return 0; // the app opened a second time: text went on into the user's one
     NSString *path = @(a), *holder = @(b);
     NSRange app = [path rangeOfString:@".app/"];
     if (app.location != NSNotFound && [holder hasPrefix:[path substringToIndex:NSMaxRange(app)]]) return 1;
@@ -252,6 +282,54 @@ void ucu_hid_combo(int keycode, uint64_t flags) {
     }
     ucu_hid_release(held);
 }
+
+// Our real keys go to one app only, for as long as this lasts. Asking who has the keyboard
+// before each key leaves a moment between the answer and the key: when the user switched in
+// it, one or two characters reached their window (3 of 20 times, 2026-12-13). The system
+// marks each event with the process it is about to be given to, and a key of ours marked for
+// another app is kept back there.
+static _Atomic int gKeysFor, gKeysKept;
+static CFMachPortRef gKeyTap;
+
+static CGEventRef ucu_key_tap(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *info) {
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (gKeyTap) CGEventTapEnable(gKeyTap, true);
+        return e;
+    }
+    if (CGEventGetIntegerValueField(e, kCGEventSourceUserData) != kUCUForegroundEventTag) return e;
+    int to = (int)CGEventGetIntegerValueField(e, kCGEventTargetUnixProcessID);
+    if (ucu_same_app(gKeysFor, to)) return e;
+    if (type == kCGEventKeyDown) gKeysKept++;
+    return NULL;
+}
+
+void ucu_keys_only_to(int pid) {
+    gKeysFor = pid;
+    gKeysKept = 0;
+    CFMachPortRef tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+                                         CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp), ucu_key_tap, NULL);
+    if (!tap) return; // the check before each key remains
+    gKeyTap = tap;
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    [NSThread detachNewThreadWithBlock:^{
+        CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+        dispatch_semaphore_signal(ready);
+        CFRunLoopRun(); // until the tap is invalidated, its only source
+        CFRelease(source);
+        CFRelease(tap);
+    }];
+    dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+}
+
+void ucu_keys_to_any(void) {
+    if (!gKeyTap) return;
+    CFMachPortRef tap = gKeyTap;
+    gKeyTap = NULL;
+    CFMachPortInvalidate(tap);
+}
+
+int ucu_keys_kept(void) { return gKeysKept; }
 
 // Modifiers the system believes are held.
 uint64_t ucu_modifiers_held(void) {

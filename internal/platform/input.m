@@ -237,22 +237,47 @@ void ucu_key_release_all(void) {
     [gKeyLock unlock];
 }
 
+// The first press in a Chromium page's window without its app's keys is lost, so one goes
+// outside the window before it. Once the window had that one, it only needs the keys back when
+// another window of the app got them since. WebKit takes the first press as soon as the window
+// is its app's key window: there the press outside, which comes late, had the real one taken
+// for a press that only brings the window forward (9 of 24 new windows lost their first click,
+// macOS 27.2, 2026-12-13). Gives the window the keys; returns whether it needs one.
+static BOOL ucu_wants_primer(int pid, uint32_t wid, uint32_t shown) {
+    BOOL held = ucu_key_hold(pid, wid, YES);
+    BOOL here = ucu_frontmost_pid() != pid && !ucu_ax_keys_to(pid, shown, 1);
+    if (!ucu_chromium(pid)) {
+        for (int i = 0; here && i < 20 && ucu_ax_focused_window(pid) != shown; i++) usleep(15000);
+        return NO;
+    }
+    return !(held && here && ucu_ax_focused_window(pid) == shown);
+}
+
+// Off-window down/up satisfies Chromium's user-activation gate without hitting the page. The
+// system holds it back for half a second and the page gets it then: coming later than the
+// click, it broke up double clicks (macOS 27.2, 2026-12-12). whole waits for that.
+static void ucu_primer(int pid, uint32_t wid, CGEventSourceRef src, int64_t group, BOOL whole) {
+    const CGPoint off = CGPointMake(-1, -1);
+    CGEventRef down = ucu_mouse(src, kCGEventLeftMouseDown, off, kCGMouseButtonLeft);
+    CGEventRef up = ucu_mouse(src, kCGEventLeftMouseUp, off, kCGMouseButtonLeft);
+    ucu_post_stamped(down, pid, wid, off, 1, 1, 0, group);
+    usleep(1000);
+    ucu_post_stamped(up, pid, wid, off, 2, 1, 0, group);
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
+    usleep(whole ? 600000 : 100000);
+}
+
 int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double wy,
-                    int button, int count, int primer, char **err) {
+                    int button, int count, int primer, int key, char **err) {
     UCU_POOL;
     if (!ucu_begin_gesture(err)) return 0;
-    CGPoint screen = CGPointMake(x, y), local = CGPointMake(wx, wy), off = CGPointMake(-1, -1);
+    CGPoint screen = CGPointMake(x, y), local = CGPointMake(wx, wy);
     int n = MAX(1, MIN(count, 3));
     uint32_t shown = wid;
     wid = ucu_input_window(pid, wid, &local);
-    if (primer) {
-        BOOL held = ucu_key_hold(pid, wid, NO);
-        // The first click in a window without its app's keys is lost, so one goes outside
-        // before it (below). Once the window had that one, it only needs the keys back when
-        // another window of the app got them since.
-        if (held && ucu_frontmost_pid() != pid && !ucu_ax_keys_to(pid, shown, 1) && ucu_ax_focused_window(pid) == shown)
-            primer = 0;
-    }
+    if (primer) primer = ucu_wants_primer(pid, wid, shown);
+    else if (key) ucu_key_hold(pid, wid, YES); // see ucu_mouse_path: a table selected nothing either
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     int64_t group = ucu_group_id();
     BOOL right = button == 1;
@@ -266,20 +291,7 @@ int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double
     if (move) CFRelease(move);
     usleep(15000);
 
-    // Off-window down/up satisfies Chromium's user-activation gate without hitting the page.
-    if (primer && !right) {
-        CGEventRef pd = ucu_mouse(src, kCGEventLeftMouseDown, off, kCGMouseButtonLeft);
-        CGEventRef pu = ucu_mouse(src, kCGEventLeftMouseUp, off, kCGMouseButtonLeft);
-        ucu_post_stamped(pd, pid, wid, off, 1, 1, 0, group);
-        usleep(1000);
-        ucu_post_stamped(pu, pid, wid, off, 2, 1, 0, group);
-        if (pd) CFRelease(pd);
-        if (pu) CFRelease(pu);
-        // The system holds it back for half a second and the page gets it then: coming later
-        // than the click, it broke up double clicks, and in WebKit took the focus from the
-        // field just clicked (macOS 27.2, 2026-12-12).
-        usleep(n > 1 || !ucu_chromium(pid) ? 600000 : 100000);
-    }
+    if (primer && !right) ucu_primer(pid, wid, src, group, n > 1);
 
     for (int i = 1; i <= n; i++) {
         CGEventRef d = ucu_mouse(src, down, screen, mb);
@@ -332,14 +344,16 @@ void ucu_sleep_until(uint64_t t0, double at) {
 }
 
 int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, const double *ts, int n,
-                   double up, double win_x, double win_y, int button, uint64_t flags, int key, char **err) {
+                   double up, double win_x, double win_y, int button, uint64_t flags, int primer, int key, char **err) {
     UCU_POOL;
     if (n < 1) { ucu_set_err(err, @"no points"); return 0; }
     if (!ucu_begin_gesture(err)) return 0;
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     int64_t group = ucu_group_id();
     CGPoint shift = CGPointZero;
+    uint32_t shown = wid;
     wid = ucu_input_window(pid, wid, &shift);
+    if (primer) primer = ucu_wants_primer(pid, wid, shown);
     // A view takes a press in a window that is not key only if it accepts the first mouse,
     // which a text view does not: its text was not selected (measured on macOS 27).
     if (key) ucu_key_hold(pid, wid, YES);
@@ -353,6 +367,7 @@ int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, co
     };
     post(kCGEventMouseMoved, xs[0], ys[0], 1);
     usleep(15000);
+    if (primer && !right) ucu_primer(pid, wid, src, group, YES);
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     post(right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, xs[0], ys[0], 1);
     for (int i = 1; i < n; i++) {

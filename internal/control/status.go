@@ -84,7 +84,7 @@ func (c *Controller) push() {
 	platform.StatusUpdate(status{
 		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
 		Approvals: approvals, AllSites: slices.Contains(cfg.Allow, AllSites), Activity: activities, Rules: rules,
-		NeedsInputMonitoring: !platform.InputMonitoringGranted(), Integrations: agents.List(false), Version: version.Version,
+		NeedsInputMonitoring: !platform.InputMonitoringGranted(), Integrations: agents.List(), Version: version.Version,
 		Update: update,
 	})
 }
@@ -106,7 +106,7 @@ func label(id string, names map[string]string) string {
 	case names[id] != "":
 		return names[id]
 	}
-	return platform.AppNameForBundle(id)
+	return platform.AppNameForIdentity(id)
 }
 
 // statusAction applies a choice from the menu bar item.
@@ -132,12 +132,13 @@ func (c *Controller) statusAction(action, arg string) {
 		return
 	case "connect": // may wait seconds on another agent's command line: not ahead of a pause
 		go func() {
-			if err := agents.Connect(arg); err != nil {
+			if err := agents.Connect(arg, c.push); err != nil {
 				log.Printf("connecting %s: %v", arg, err)
 			}
-			agents.List(true)
-			c.push()
 		}()
+		return
+	case "agents_shown": // the window opened
+		go agents.Look(c.push)
 		return
 	case "rule_remove":
 		c.mu.Lock()
@@ -163,7 +164,7 @@ func (c *Controller) statusAction(action, arg string) {
 	case "confirm":
 		on := arg == "on"
 		next.ConfirmRisky = &on
-	case "allow", "deny": // arg is a bundle id or "site:<origin>"
+	case "allow", "deny": // arg is an app's identity or "site:<origin>"
 		next.decide(arg, action == "allow")
 	case "add_site": // an id siteInput gave
 		next.addSite(arg)
