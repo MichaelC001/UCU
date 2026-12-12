@@ -358,8 +358,12 @@ func call(t *testing.T, tool string, args map[string]any) string {
 	b, _ := json.Marshal(args)
 	out, err := exec.Command(ucuBin, "call", tool, string(b)).CombinedOutput()
 	if err != nil {
-		app, _ := json.Marshal(map[string]any{"app": args["app"]})
-		wins, _ := exec.Command(ucuBin, "call", "list_windows", string(app)).CombinedOutput()
+		// Without an app list_windows answers with the titles of everything the user has open.
+		var wins []byte
+		if args["app"] != nil {
+			app, _ := json.Marshal(map[string]any{"app": args["app"]})
+			wins, _ = exec.Command(ucuBin, "call", "list_windows", string(app)).CombinedOutput()
+		}
 		t.Fatalf("ucu call %s %s: %v\n%s\n%s", tool, b, err, out, wins)
 	}
 	return string(out)
