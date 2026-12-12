@@ -119,8 +119,16 @@ func (k pickKeys) choose(n *platform.Node, want string) error {
 		now, chosen = k.shows(n, is(name))
 		return nil
 	}
-	if err := again(want); err != nil || chosen {
-		return err
+	// A third time when the first did nothing: within a second of the last keys to the list,
+	// as when it was set just before, a name goes on from those.
+	for before, try := was, 1; !chosen && (try == 1 || try == 2 && now != before); try++ {
+		before = now
+		if err := again(want); err != nil {
+			return err
+		}
+	}
+	if chosen {
+		return nil
 	}
 	if now != was && was != "" {
 		if err := again(was); err != nil {
