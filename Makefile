@@ -4,7 +4,7 @@
 GOARCH ?= arm64
 GOENV := GOARCH=$(GOARCH) GOFLAGS=-trimpath CGO_ENABLED=1 CC="clang -arch $(GOARCH)" CGO_CFLAGS="-O2 -g -mmacosx-version-min=14.0" CGO_LDFLAGS="-mmacosx-version-min=14.0"
 
-.PHONY: build extension app icon test vet e2e install clean cursor-preview version
+.PHONY: build extension app icon test vet e2e install clean cursor-preview window-preview version
 
 # UCU's identity: bundle identifier, browser host, extension key, command, team.
 include internal/identity/identity.env
@@ -93,3 +93,16 @@ cursor-preview:
 		test/visual/cursor_preview.m internal/macos/cursor_art.m internal/macos/cursor_motion.m internal/macos/cursor.m \
 		-framework AppKit -framework QuartzCore -o bin/cursor-preview
 	bin/cursor-preview bin/cursor-preview.png
+
+# The UCU window with made-up data, in both languages, light and dark, to bin/window-preview.
+# Nothing shows on screen; the terminal needs the Screen Recording permission.
+window-preview:
+	mkdir -p bin/window-preview
+	cp -R packaging/l10n/ bin/window-preview/
+	clang -arch $(GOARCH) -fobjc-arc -mmacosx-version-min=14.0 -Iinternal/macos test/visual/window_preview.m \
+		-framework AppKit -framework QuartzCore -framework CoreImage -framework IOKit -framework UniformTypeIdentifiers \
+		-framework ApplicationServices -o bin/window-preview/draw
+	swiftc -parse-as-library -O test/visual/window_still.swift -o bin/window-preview/still
+	for lang in en zh-Hans; do for look in light dark; do \
+		bin/window-preview/draw bin/window-preview/$$lang-$$look.png bin/window-preview/still $$look -AppleLanguages "($$lang)" || exit 1; \
+	done; done

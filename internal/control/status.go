@@ -128,6 +128,17 @@ func (c *Controller) statusAction(action, arg string) {
 			go c.hooks.UpdateNow()
 		}
 		return
+	case "refresh": // the window came forward: agents' settings may have changed since
+		agents.List(true)
+		c.push()
+		return
+	case "skip_prompts": // "on" or "off"
+		if err := agents.SkipPrompts(arg == "on"); err != nil {
+			log.Printf("changing Codex's settings: %v", err)
+		}
+		agents.List(true)
+		c.push()
+		return
 	case "connect": // may wait seconds on another agent's command line: not ahead of a pause
 		go func() {
 			if err := agents.Connect(arg); err != nil {

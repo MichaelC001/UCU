@@ -28,6 +28,8 @@ command = "ucu"
 args = ["mcp"]
 ```
 
+除了 UCU 的横幅，Codex 自己对每个没用过的工具也会问一次。在 UCU 窗口里勾上 Codex 下面的“不再重复询问”，从下一个新对话起 Codex 就不再问；手动写的话，在上面几行后面加 `default_tools_approval_mode = "approve"`。
+
 **其他 MCP 客户端：** 命令是 `ucu`，参数是 `mcp`，通过 stdio 通信。
 
 **pi**

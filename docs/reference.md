@@ -28,6 +28,8 @@ command = "ucu"
 args = ["mcp"]
 ```
 
+Codex asks before each tool it has not used yet, besides UCU's own banners. **Don’t ask again** under Codex in the UCU window turns Codex's questions off, from its next conversation on; by hand, add `default_tools_approval_mode = "approve"` to the lines above.
+
 **Other MCP clients:** the command is `ucu` with the argument `mcp`, over stdio.
 
 **pi**

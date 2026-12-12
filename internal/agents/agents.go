@@ -22,6 +22,8 @@ type Agent struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
 	Available bool   `json:"available"`
+	// Codex's, once connected: it runs UCU's tools without asking by itself (SkipPrompts).
+	SkipsPrompts *bool `json:"skips_prompts,omitempty"`
 }
 
 var (
@@ -74,11 +76,6 @@ func hasMCPServer(path string) bool {
 	return ok
 }
 
-func fileContains(path, s string) bool {
-	b, err := os.ReadFile(path)
-	return err == nil && strings.Contains(string(b), s)
-}
-
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 // addPiServer adds ucu to pi's mcp.json, keeping what else is there. Its tools load when
@@ -127,12 +124,14 @@ func List(fresh bool) []Agent {
 		return integrationsLast
 	}
 	home, _ := os.UserHomeDir()
+	codex := Agent{ID: "codex", Name: "Codex", Available: exists(filepath.Join(home, ".codex"))}
+	if connected, skips := codexState(codexConfig()); connected {
+		codex.Connected, codex.SkipsPrompts = true, &skips
+	}
 	integrationsLast = []Agent{
 		{ID: "claude", Name: "Claude Code",
 			Connected: hasMCPServer(filepath.Join(home, ".claude.json")), Available: findClaude() != ""},
-		{ID: "codex", Name: "Codex",
-			Connected: fileContains(filepath.Join(home, ".codex", "config.toml"), "[mcp_servers."+identity.Command+"]"),
-			Available: exists(filepath.Join(home, ".codex"))},
+		codex,
 		{ID: "pi", Name: "Pi",
 			Connected: hasMCPServer(filepath.Join(home, ".pi", "agent", "mcp.json")),
 			Available: exists(filepath.Join(home, ".pi"))},
@@ -156,8 +155,8 @@ func Connect(id string) error {
 			return fmt.Errorf("claude mcp add: %v %s", err, out)
 		}
 	case "codex":
-		path := filepath.Join(home, ".codex", "config.toml")
-		if fileContains(path, "[mcp_servers."+identity.Command+"]") {
+		path := codexConfig()
+		if connected, _ := codexState(path); connected {
 			return nil
 		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
