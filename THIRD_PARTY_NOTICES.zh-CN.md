@@ -10,7 +10,7 @@ ucu 的代码是重新编写的，没有复制以下项目的源代码，但参�
 | [Cua Driver](https://github.com/trycua/cua)（Copyright (c) Cua AI, Inc.） | SkyLight 路由字段、Chromium 的 (-1,-1) 预点击、移动事件预热；网页输入框用坐标点击聚焦 |
 | [computer-use-mcp](https://github.com/minghinmatthewlam/computer-use-mcp)（Copyright (c) Matthew Lam） | 共享守护进程、每块显示器一层光标、通过 HID 状态判断用户是否在操作、坐标命中后转辅助功能 |
 
-窗口里“接入智能体”一栏的 Claude Code 星芒和 Codex 标志，用的是 [MonoCode](https://github.com/hardbeat920/monocode)（Copyright (c) 2026 Nick，MIT 许可）`src/assets/providers` 里的矢量路径，见 `internal/macos/harness_icon.m`。首页最上面的横幅（`docs/images/banner.webp`）用了 MonoCode 同一目录里的 Claude Code、Codex、Cursor、Antigravity 四个标志（Copyright (c) 2026 Nick，MIT 许可）；其中 Pi 的标志是给 UCU 窗口画的点阵。这些标志是各自所有者的商标，只用来指明对应的产品。
+窗口里“接入智能体”一栏的 Claude Code 星芒、Codex 和 Antigravity 标志，用的是 [MonoCode](https://github.com/hardbeat920/monocode)（Copyright (c) 2026 Nick，MIT 许可）`src/assets/providers` 里的矢量路径，见 `internal/macos/harness_icon.m`。首页最上面的横幅（`docs/images/banner.webp`）用了 MonoCode 同一目录里的 Claude Code、Codex、Cursor、Antigravity 四个标志（Copyright (c) 2026 Nick，MIT 许可）；其中 Pi 的标志是给 UCU 窗口画的点阵。这些标志是各自所有者的商标，只用来指明对应的产品。
 
 MIT 许可原文：
 

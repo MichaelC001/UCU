@@ -40,6 +40,7 @@ static void makeState(void) {
         @"integrations": @[
             @{@"id": @"claude", @"name": @"Claude Code", @"connected": @YES, @"available": @YES},
             @{@"id": @"codex", @"name": @"Codex", @"connected": @YES, @"available": @YES},
+            @{@"id": @"antigravity", @"name": @"Antigravity", @"connected": @YES, @"available": @YES},
             @{@"id": @"pi", @"name": @"Pi", @"connected": @NO, @"available": @YES}],
     };
     gState = [UCUState stateWithJSON:[NSJSONSerialization dataWithJSONObject:j options:0 error:nil]];

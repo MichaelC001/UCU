@@ -1,6 +1,6 @@
 // The mark of each agent harness, in one color, as OrZen draws them: Claude Code's spark,
-// Codex's own mark (not OpenAI's), Pi's pixel π. The spark and the Codex mark are MonoCode's
-// paths (MIT, see THIRD_PARTY_NOTICES.md); Pi's grid is its logo.
+// Codex's own mark (not OpenAI's), Antigravity's arch, Pi's pixel π. The first three are
+// MonoCode's paths (MIT, see THIRD_PARTY_NOTICES.md); Pi's grid is its logo.
 #import <AppKit/AppKit.h>
 #import "ui_internal.h"
 
@@ -88,6 +88,11 @@ static NSString *const kCodex =
     @"8.8051L11.3663 15.1227C11.4523 14.9776 11.4983 14.8123 11.4996 14.6437C11.5009 14.4751 11.4575 14.3091 11.3738"
     @" 14.1627L9.19276 10.3453Z";
 
+static NSString *const kAntigravity =
+    @"M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9"
+    @"492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59"
+    @".8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z";
+
 // A path scaled to fit rect, centered, keeping its proportions; y runs down.
 static void ucu_fill_fit(CGContextRef ctx, CGPathRef path, CGRect rect) {
     CGRect box = CGPathGetBoundingBox(path);
@@ -119,14 +124,16 @@ NSImage *ucu_harness_icon(NSString *harness, CGFloat size) {
     if (!cache) cache = [NSMutableDictionary dictionary];
     NSString *key = [NSString stringWithFormat:@"%@/%g", harness, size];
     if (cache[key]) return cache[key];
-    static CGPathRef spark, codex;
+    static CGPathRef spark, codex, antigravity;
     if (!spark) spark = ucu_svg_path(kSpark);
     if (!codex) codex = ucu_svg_path(kCodex);
+    if (!antigravity) antigravity = ucu_svg_path(kAntigravity);
     NSImage *image = [NSImage imageWithSize:NSMakeSize(size, size) flipped:YES drawingHandler:^BOOL(NSRect r) {
         CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
         CGContextSetFillColorWithColor(ctx, NSColor.blackColor.CGColor);
         if ([harness isEqual:@"claude"]) ucu_fill_fit(ctx, spark, r);
         else if ([harness isEqual:@"codex"]) ucu_fill_fit(ctx, codex, r);
+        else if ([harness isEqual:@"antigravity"]) ucu_fill_fit(ctx, antigravity, r);
         else if ([harness isEqual:@"pi"]) ucu_pi_grid(ctx, CGRectInset(r, r.size.width * 0.07, r.size.height * 0.07)); // square and solid, it reads larger
         else CGContextFillEllipseInRect(ctx, CGRectInset(r, r.size.width * 0.22, r.size.height * 0.22));
         return YES;

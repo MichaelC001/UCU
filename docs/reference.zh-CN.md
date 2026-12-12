@@ -12,7 +12,7 @@
 
 ## 接入智能体
 
-在 UCU 窗口里点一下“接入”，就能接入 Claude Code、Codex 和 Pi。想手动接入，用下面的写法；它们假定已经按[命令行](#命令行)链接了 `ucu`，否则把 `ucu` 换成完整路径 `/Applications/UCU.app/Contents/MacOS/ucu`。
+在 UCU 窗口里点一下“接入”，就能接入 Claude Code、Codex、Antigravity 和 Pi。想手动接入，用下面的写法；它们假定已经按[命令行](#命令行)链接了 `ucu`，否则把 `ucu` 换成完整路径 `/Applications/UCU.app/Contents/MacOS/ucu`。
 
 **Claude Code**
 
@@ -34,7 +34,19 @@ args = ["mcp"]
 default_tools_approval_mode = "approve"
 ```
 
-**其他 MCP 客户端：** 命令是 `ucu`，参数是 `mcp`，通过 stdio 通信。
+**Antigravity**
+
+在 UCU 窗口里点“接入”，或者写入 `~/.gemini/config/mcp_config.json`，它的应用、编辑器和命令行共用这份设置：
+
+```json
+{
+  "mcpServers": {
+    "ucu": { "command": "ucu", "args": ["mcp"], "timeoutSeconds": 660 }
+  }
+}
+```
+
+`timeoutSeconds` 要长过“交给用户”的 10 分钟，Antigravity 默认只等 3 分钟。
 
 **pi**
 
@@ -49,6 +61,8 @@ default_tools_approval_mode = "approve"
 ```
 
 `deferred` 让工具定义在需要时才加载。`timeout` 要长过“交给用户”的 10 分钟，pi 默认只等 60 秒。
+
+**其他 MCP 客户端：** 命令是 `ucu`，参数是 `mcp`，通过 stdio 通信。
 
 ## 命令行
 

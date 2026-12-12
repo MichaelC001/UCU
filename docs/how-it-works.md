@@ -9,9 +9,9 @@ Everything below happens only in apps and sites you have approved, with the agen
 ## Architecture
 
 ```
-Claude Code / Codex / pi ──stdio MCP──▶  ucu mcp ─┐
-scripts                  ──command───▶  ucu call ─┤ unix socket
-                                                  ▼
+Claude Code / Codex / Antigravity / pi ──stdio MCP──▶  ucu mcp ─┐
+scripts                                ──command───▶  ucu call ─┤ unix socket
+                                                                ▼
                        ucu daemon (one per user, started on demand)
                        ├─ control: app approval, pause, confirming risky actions, handing steps to the user, menu bar settings
                        ├─ engine: tool logic, resolving apps and windows, yielding to the user

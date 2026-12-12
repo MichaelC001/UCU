@@ -100,7 +100,7 @@ UCU 可以把这些框转给你接入的应用，让你在别处回答：
 
 1. **安装。** 下载 [UCU.dmg](https://github.com/aha-duoduoduo/UCU/releases/latest)，把 UCU 拖进“应用程序”文件夹，然后打开。需要 macOS 14 及以上、Apple 芯片的 Mac。发布版已经过 Apple 公证。之后 UCU 自己更新：每天检查一次，在后台下载，等智能体半小时没有操作时安装；菜单栏图标上出现小圆点时，也可以点“立即更新”马上安装。
 2. **授予权限。** UCU 窗口会请求辅助功能（读取和操作应用）、录屏与系统录音（看到窗口）、输入监控（暂停快捷键要用），并显示每项是否已打开。打开录屏权限后，按系统提示选**退出并重新打开**。
-3. **接入智能体。** 在 UCU 窗口里点 Claude Code、Codex 或 Pi 旁边的**接入**。其他 MCP 客户端通过 stdio 运行这条命令：
+3. **接入智能体。** 在 UCU 窗口里点 Claude Code、Codex、Antigravity 或 Pi 旁边的**接入**。其他 MCP 客户端通过 stdio 运行这条命令：
 
    ```bash
    /Applications/UCU.app/Contents/MacOS/ucu mcp

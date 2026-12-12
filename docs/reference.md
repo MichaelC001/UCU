@@ -12,7 +12,7 @@ English | [简体中文](reference.zh-CN.md)
 
 ## Connecting agents
 
-The UCU window connects Claude Code, Codex and Pi in one click. To do it by hand, use the lines below; they assume the `ucu` link from [The command line](#the-command-line), or write the full path `/Applications/UCU.app/Contents/MacOS/ucu` instead of `ucu`.
+The UCU window connects Claude Code, Codex, Antigravity and Pi in one click. To do it by hand, use the lines below; they assume the `ucu` link from [The command line](#the-command-line), or write the full path `/Applications/UCU.app/Contents/MacOS/ucu` instead of `ucu`.
 
 **Claude Code**
 
@@ -34,7 +34,19 @@ Codex itself asks before each tool it has not used yet, besides UCU's own banner
 default_tools_approval_mode = "approve"
 ```
 
-**Other MCP clients:** the command is `ucu` with the argument `mcp`, over stdio.
+**Antigravity**
+
+Click "Connect" in the UCU window, or write to `~/.gemini/config/mcp_config.json`, which its app, editor and command line share:
+
+```json
+{
+  "mcpServers": {
+    "ucu": { "command": "ucu", "args": ["mcp"], "timeoutSeconds": 660 }
+  }
+}
+```
+
+`timeoutSeconds` has to outlast the 10 minutes of a step handed to the user; Antigravity waits only 3 minutes by default.
 
 **pi**
 
@@ -49,6 +61,8 @@ Click "Connect" in the UCU window, or write to `~/.pi/agent/mcp.json`:
 ```
 
 `deferred` loads the tool definitions only when needed. `timeout` has to outlast the 10 minutes of a step handed to the user; pi waits only 60 seconds by default.
+
+**Other MCP clients:** the command is `ucu` with the argument `mcp`, over stdio.
 
 ## The command line
 

@@ -16,7 +16,7 @@ void ucu_main_window_refresh(void);                   // window.m: redraw with t
 void ucu_main_window_show_now(BOOL autoRequest);      // window.m: on the main thread
 void ucu_popover_toggle(NSStatusBarButton *button);   // popover.m: the menu bar item's panel
 void ucu_popover_refresh(void);
-NSImage *ucu_harness_icon(NSString *harness, CGFloat size); // harness_icon.m: "claude", "codex", "pi"; a template image
+NSImage *ucu_harness_icon(NSString *harness, CGFloat size); // harness_icon.m: "claude", "codex", "antigravity", "pi"; a template image
 
 // permissions.m: what the window lists, each a dictionary with key, title, detail, symbol
 // and the System Settings pane.

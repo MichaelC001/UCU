@@ -9,9 +9,9 @@ UCU 只有一个程序 `ucu`，放在 UCU.app 里。智能体启动 `ucu mcp`，
 ## 架构
 
 ```
-Claude Code / Codex / pi ──stdio MCP──▶  ucu mcp ─┐
-脚本                     ──命令行────▶  ucu call ─┤ unix socket
-                                                  ▼
+Claude Code / Codex / Antigravity / pi ──stdio MCP──▶  ucu mcp ─┐
+脚本                                   ──命令行────▶  ucu call ─┤ unix socket
+                                                                ▼
                        ucu daemon（每个用户一个，按需启动）
                        ├─ control：应用授权、暂停、危险操作确认、交给用户、菜单栏设置
                        ├─ engine：工具逻辑、应用和窗口解析、让步于用户

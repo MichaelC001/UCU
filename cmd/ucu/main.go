@@ -32,7 +32,7 @@ func init() { runtime.LockOSThread() }
 const usage = `ucu — background computer use for macOS agents
 
 Usage:
-  ucu mcp                      Serve MCP over stdio (Claude Code, Codex, Cursor, …)
+  ucu mcp                      Serve MCP over stdio (Claude Code, Codex, Antigravity, pi, …)
   ucu call <tool> ['<json>']   Run one tool; screenshots are saved as PNG files
   ucu tools [--json]           List tools
   ucu doctor                   Check Accessibility, Screen Recording and Input Monitoring

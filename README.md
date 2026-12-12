@@ -98,7 +98,7 @@ For pages that need a full browser automation stack, tools such as Playwright MC
 
 1. **Install.** Download [UCU.dmg](https://github.com/aha-duoduoduo/UCU/releases/latest), drag UCU into Applications and open it. Requires macOS 14 or later on Apple silicon. Releases are notarized by Apple. From then on UCU updates itself: it checks once a day, downloads in the background and installs once no agent has worked for half an hour; when a dot appears on the menu bar icon, Update Now installs it at once.
 2. **Grant permissions.** The UCU window asks for Accessibility (to read and operate apps), Screen & System Audio Recording (to see windows) and Input Monitoring (for the pause shortcut), and shows whether each is on. After turning on screen recording, choose **Quit & Reopen** when macOS asks.
-3. **Connect an agent.** Click **Connect** next to Claude Code, Codex or Pi in the UCU window. Other MCP clients run this command over stdio:
+3. **Connect an agent.** Click **Connect** next to Claude Code, Codex, Antigravity or Pi in the UCU window. Other MCP clients run this command over stdio:
 
    ```bash
    /Applications/UCU.app/Contents/MacOS/ucu mcp
