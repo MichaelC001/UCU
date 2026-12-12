@@ -28,14 +28,33 @@ func picture(t *testing.T, changed image.Rectangle) []byte {
 func TestPictureChangedAwayFromThePoint(t *testing.T) {
 	before := picture(t, image.Rectangle{})
 	after := picture(t, image.Rect(250, 250, 350, 350))
-	if near, far := picturesChanged(before, after, 50, 50); near || !far {
-		t.Errorf("a change away from the point: near=%v far=%v", near, far)
+	if c := comparePictures(before, after, 50, 50); c.near || !c.far {
+		t.Errorf("a change away from the point: %+v", c)
 	}
-	if near, _ := picturesChanged(before, after, 300, 300); !near {
+	if !comparePictures(before, after, 300, 300).near {
 		t.Error("a change at the point is near")
 	}
-	if near, far := picturesChanged(before, before, 50, 50); near || far {
+	if c := comparePictures(before, before, 50, 50); c.near || c.far {
 		t.Error("the same picture is no change")
+	}
+}
+
+// In WeChat, which shows no elements, 18 of 39 texts typed were "no visible change", and so
+// was a click that only put the caret into the box: its agent would do each again.
+func TestFewLettersChangeThePicture(t *testing.T) {
+	before := picture(t, image.Rectangle{})
+	letter, caret := picture(t, image.Rect(70, 70, 82, 72)), picture(t, image.Rect(70, 70, 72, 96))
+	if !comparePictures(before, letter, -1, -1).near {
+		t.Error("a typed letter was not noticed")
+	}
+	if c := comparePictures(before, caret, -1, -1); c.near || c.far || !c.caret {
+		t.Errorf("a caret is neither text nor nothing: %+v", c)
+	}
+	if c := comparePictures(before, caret, 300, 80); !c.caret || c.at != image.Pt(71, 83) {
+		t.Errorf("a click that put the caret at the start of the line: %+v", c)
+	}
+	if comparePictures(caret, before, 80, 80).caret {
+		t.Error("a caret that went is not one that came")
 	}
 }
 

@@ -3,36 +3,17 @@ package engine
 import (
 	"fmt"
 	"strings"
-)
 
-// Modifier flag bits of CGEventFlags.
-const (
-	flagShift   uint64 = 0x00020000
-	flagControl uint64 = 0x00040000
-	flagOption  uint64 = 0x00080000
-	flagCommand uint64 = 0x00100000
-	flagFn      uint64 = 0x00800000
+	"ucu/internal/platform"
 )
 
 var modifierNames = map[string]uint64{
-	"cmd": flagCommand, "command": flagCommand, "super": flagCommand, "meta": flagCommand,
-	"shift": flagShift,
-	"ctrl":  flagControl, "control": flagControl,
-	"alt": flagOption, "option": flagOption, "opt": flagOption,
-	"fn": flagFn,
+	"cmd": platform.FlagCommand, "command": platform.FlagCommand, "super": platform.FlagCommand, "meta": platform.FlagCommand,
+	"shift": platform.FlagShift,
+	"ctrl":  platform.FlagControl, "control": platform.FlagControl,
+	"alt": platform.FlagOption, "option": platform.FlagOption, "opt": platform.FlagOption,
+	"fn": platform.FlagFn,
 }
-
-// Virtual key codes of keys that do not type a character (layout independent).
-var namedKeys = map[string]int{
-	"return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
-	"escape": 53, "esc": 53, "forwarddelete": 117, "home": 115, "end": 119,
-	"pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
-	"f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
-	"f9": 101, "f10": 109, "f11": 103, "f12": 111, "keypadenter": 76,
-}
-
-// Arrow keys carry the numeric-pad and function flags on real keyboards.
-var keyImpliedFlags = map[int]uint64{123: 0x00a00000, 124: 0x00a00000, 125: 0x00a00000, 126: 0x00a00000}
 
 // KeyCombo is a resolved key press.
 type KeyCombo struct {
@@ -58,15 +39,15 @@ func ParseKey(spec string, keymap map[string]KeyStroke) (KeyCombo, error) {
 		flags |= f
 	}
 	key := parts[len(parts)-1]
-	if code, ok := namedKeys[strings.ToLower(key)]; ok {
-		return KeyCombo{Code: code, Flags: flags | keyImpliedFlags[code]}, nil
+	if code, ok := platform.NamedKeys[strings.ToLower(key)]; ok {
+		return KeyCombo{Code: code, Flags: flags | platform.KeyImpliedFlags[code]}, nil
 	}
 	if len([]rune(key)) != 1 {
 		return KeyCombo{}, fmt.Errorf("unknown key %q in %q", key, spec)
 	}
 	// Letters in shortcuts mean the key, not the case: "cmd+A" is cmd+a unless shift is given.
 	lookup := key
-	if flags&(flagCommand|flagControl|flagOption) != 0 {
+	if flags&(platform.FlagCommand|platform.FlagControl|platform.FlagOption) != 0 {
 		lookup = strings.ToLower(key)
 	}
 	ks, ok := keymap[lookup]

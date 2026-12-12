@@ -74,6 +74,7 @@ func (e *Engine) listApps() Result {
 	for _, a := range apps {
 		b.WriteString(appLine(a, len(wins[a.PID]), front) + "\n")
 	}
+	b.WriteString("For the windows' titles, of every app at once, call list_windows without app: the user is asked once at most.\n")
 	return Result{Text: b.String()}
 }
 
@@ -155,26 +156,39 @@ func (e *Engine) openApp(session string, a openArgs) Result {
 			return errorResult("%v", err)
 		}
 	}
-	prev := platform.KeyboardPID()
-	pid, _, err := platform.LaunchApp(a.App)
+	prev, switched := frontNow(), platform.WatchSwitching(30*time.Second)
+	pid, window, err := platform.LaunchApp(a.App)
 	if err != nil {
+		// What it showed may have come forward all the same.
+		if frontNow() != prev && !switched() {
+			prev.restore()
+		}
 		return errorResult("%v", err)
 	}
 	note := ""
 	giveBack := func() {
-		if prev != 0 && prev != pid && inFront(pid) {
-			_ = platform.Activate(prev, 0)
+		if prev.pid != 0 && prev.pid != pid && inFront(pid) && !switched() {
+			prev.restore()
 			note = " It brought itself forward; your app was put back in front."
 		}
 	}
+	if platform.Chromium(pid) {
+		e.Browser.Expect()
+	}
 	// Cursor comes forward only once its window has loaded, after this call has returned.
-	defer guardFocusFrom(pid, prev, 10*time.Second)
-	pidSpec := strconv.Itoa(pid)
+	guardFocusFrom(pid, window, prev, 15*time.Second, 5)
+	pidSpec, windowSpec := strconv.Itoa(pid), ""
+	if window != 0 {
+		windowSpec = strconv.Itoa(int(window))
+	}
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
 		giveBack()
-		if t, err := targetNoReopen(pidSpec, ""); err == nil {
+		if t, err := targetNoReopen(pidSpec, windowSpec); err == nil {
 			time.Sleep(300 * time.Millisecond)
 			giveBack()
+			if err := e.admitOpened(session, t.app); err != nil {
+				return errorResult("%s opened, but the program it runs is %s: %v", a.App, t.app.Name, err)
+			}
 			opened := fmt.Sprintf("Opened %s in the background (pid %d).%s", t.app.Name, pid, note)
 			if h := e.hintOnce(session, t.app); h != "" {
 				opened += "\nTip: " + h
@@ -214,7 +228,7 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 			return errorResult("%v", err)
 		}
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	if err := t.yield(n); err != nil {
 		return errorResult("%v", err)
 	}
 	switch act := strings.TrimPrefix(a.Action, "AX"); act {
@@ -233,13 +247,16 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 	opt := a.optsFor(session, true)
 	e.begin(t, n.X+n.W/2, n.Y+n.H/2, true, &opt)
 	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, t.win.ID)
+	if n.Web && !opening {
+		platform.PageTakesKeys(t.win.ID)
+	}
 	if err := platform.AXPerform(t.app.PID, t.win.ID, n.ID, a.Action); err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}
 	e.cursorClick(session)
 	if opening {
-		e.menus.arm(t.app.PID)
+		e.menus.arm(t.app.PID, session)
 	}
 	settleDirect(&opt)
 	return e.state(t, fmt.Sprintf("Performed %s on %s.", a.Action, describe(n, t, 0, 0)), opt)
@@ -262,6 +279,9 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 		return e.invokeMenuWindowless(session, app, a)
 	}
 	path := menuPath(a.Path)
+	if err := t.reached(nil); err != nil {
+		return errorResult("%v", err)
+	}
 	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
 		return errorResult("%v", err)
 	}
@@ -272,19 +292,15 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 	}
 	opt := a.optsFor(session, true)
 	e.begin(t, 0, 0, false, &opt)
-	var err2 error
 	if a.Foreground {
 		// An active app refreshes which items apply to its document and selection.
-		err = e.inForeground(t, nil, func() {
+		err = e.inForeground(t, nil, func() error {
 			for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(100 * time.Millisecond) {
-				if err2 = platform.AXMenu(t.app.PID, path); err2 != platform.ErrMenuDisabled || time.Now().After(deadline) {
-					return
+				if err := platform.AXMenu(t.app.PID, path); err != platform.ErrMenuDisabled || time.Now().After(deadline) {
+					return err
 				}
 			}
 		})
-		if err == nil {
-			err = err2
-		}
 	} else {
 		// A background app applies items that act on a document or selection (Bold, Select
 		// All, Close) to its key window only, and keeps them disabled while it has none.
@@ -327,7 +343,7 @@ func (e *Engine) invokeMenuWindowless(session string, app platform.App, a menuAr
 		}
 	}
 	if !a.AllowFocusChange {
-		guardFocus(app.PID)
+		guardFocus(target{app: app})
 	}
 	if err := platform.AXMenu(app.PID, path); err != nil {
 		return errorResult("%v", err)
@@ -381,8 +397,19 @@ type windowArgs struct {
 	Height float64 `json:"height"`
 }
 
-// manageWindow minimizes, restores, moves, resizes or raises a window in the
-// background; raising only reorders the app's own windows.
+// showUser brings a window to the front for the user to watch, and leaves it there.
+func (e *Engine) showUser(t target) error {
+	e.fg.Lock()
+	defer e.fg.Unlock()
+	if err := waitUserIdle(); err != nil {
+		return err
+	}
+	standDown(t.app.PID) // a watch from an earlier background action would send the app back
+	return platform.Activate(t.app.PID, t.win.ID)
+}
+
+// manageWindow minimizes, restores, moves, resizes, raises or closes a window in the
+// background; raising reorders the app's own windows, unless the focus may change.
 func (e *Engine) manageWindow(session string, a windowArgs) Result {
 	t, err := resolveTarget(a.App, a.Window)
 	if err != nil {
@@ -392,11 +419,26 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 	if a.Action == "resize" && (w <= 0 || h <= 0) {
 		return errorResult("resize needs width and height in points")
 	}
+	if a.Action == "close" {
+		if err := t.reached(nil); err != nil {
+			return errorResult("%v", err)
+		}
+	}
 	if !a.AllowFocusChange {
-		guardFocus(t.app.PID)
+		guardFocus(t)
 	}
 	if err := platform.AXWindow(t.app.PID, t.win.ID, a.Action, x, y, w, h); err != nil {
 		return errorResult("%v", err)
+	}
+	if a.Action == "raise" {
+		note := "Put the window before the app's others; the user's window is still in front (allow_focus_change=true shows this one to the user)."
+		if a.AllowFocusChange {
+			if err := e.showUser(t); err != nil {
+				return errorResult("%v", err)
+			}
+			note = "Brought the window in front of everything, where it stays."
+		}
+		return e.state(t, note, a.optsFor(session, true))
 	}
 	// Apps can accept the request and ignore it (a window that cannot minimize, a
 	// minimum size); read the window back before reporting success.
@@ -444,7 +486,11 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 	case a.Action == "close":
 		return Result{Text: fmt.Sprintf("Closed window %d %q of %s.", t.win.ID, t.win.Title, t.app.Name)}
 	}
-	return e.state(t, fmt.Sprintf("Window %s done.", a.Action), a.optsFor(session, true))
+	note := fmt.Sprintf("Window %s done.", a.Action)
+	if a.Action == "unminimize" && platform.Quiet(t.app.PID) {
+		note += " Click its field before typing: it may not take keys until then."
+	}
+	return e.state(t, note, a.optsFor(session, true))
 }
 
 type menusArgs struct {

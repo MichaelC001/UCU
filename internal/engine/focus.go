@@ -28,34 +28,40 @@ func focusGate(allowed bool, what string) error {
 
 // menuWatch closes menus an agent opened but left open, so focus returns to the user.
 type menuWatch struct {
-	mu     sync.Mutex
-	timers map[int]*time.Timer
+	mu   sync.Mutex
+	open map[int]*openMenu // by app
+}
+
+// openMenu is a menu an agent's session opened, and the timer that closes it.
+type openMenu struct {
+	session string
+	timer   *time.Timer
 }
 
 // arm closes the app's menus in 20 s. Once that is done the timer is gone: a menu open
 // later may be the user's.
-func (w *menuWatch) arm(pid int) {
+func (w *menuWatch) arm(pid int, session string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.timers == nil {
-		w.timers = map[int]*time.Timer{}
+	if w.open == nil {
+		w.open = map[int]*openMenu{}
 	}
-	if old := w.timers[pid]; old != nil {
-		old.Stop()
+	if old := w.open[pid]; old != nil {
+		old.timer.Stop()
 	}
-	var t *time.Timer
-	t = time.AfterFunc(menuAutoClose, func() {
+	m := &openMenu{session: session}
+	m.timer = time.AfterFunc(menuAutoClose, func() {
 		w.mu.Lock()
-		mine := w.timers[pid] == t // not replaced by a newer menu, nor closed already
+		mine := w.open[pid] == m // not replaced by a newer menu, nor closed already
 		if mine {
-			delete(w.timers, pid)
+			delete(w.open, pid)
 		}
 		w.mu.Unlock()
 		if mine {
 			platform.AXCloseMenus(pid)
 		}
 	})
-	w.timers[pid] = t
+	w.open[pid] = m
 }
 
 // touch postpones the auto-close while the agent keeps working in the app, unless it is
@@ -63,21 +69,31 @@ func (w *menuWatch) arm(pid int) {
 func (w *menuWatch) touch(pid int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if t := w.timers[pid]; t != nil && t.Stop() {
-		t.Reset(menuAutoClose)
+	if m := w.open[pid]; m != nil && m.timer.Stop() {
+		m.timer.Reset(menuAutoClose)
 	}
 }
 
-// closeAll closes every menu an agent left open now (the user paused agents). The menus
-// are closed after the table is let go: each closing asks another process.
-func (w *menuWatch) closeAll() {
+// closeAll closes every menu an agent left open now (the user paused agents).
+func (w *menuWatch) closeAll() { w.closeWhere(func(string) bool { return true }) }
+
+// closeOf closes the menus of one session now: its agent has gone, or given up the call.
+func (w *menuWatch) closeOf(session string) {
+	w.closeWhere(func(s string) bool { return s == session })
+}
+
+// closeWhere closes the menus of some sessions, after the table is let go: each closing
+// asks another process.
+func (w *menuWatch) closeWhere(which func(session string) bool) {
 	w.mu.Lock()
 	var pids []int
-	for pid, t := range w.timers {
-		t.Stop()
-		pids = append(pids, pid)
+	for pid, m := range w.open {
+		if which(m.session) {
+			m.timer.Stop()
+			delete(w.open, pid)
+			pids = append(pids, pid)
+		}
 	}
-	w.timers = nil
 	w.mu.Unlock()
 	for _, pid := range pids {
 		platform.AXCloseMenus(pid)
@@ -86,10 +102,12 @@ func (w *menuWatch) closeAll() {
 
 // guardFocus watches the seconds after a background action: apps sometimes bring
 // themselves forward in response (a save sheet, a new Finder window). The keyboard goes
-// straight back to the user's app, unless the user clicked since the action began, in
-// which case the switch may be theirs. Moving the mouse or typing does not switch apps,
-// so it does not count (it did, and a Finder window kept the focus it took).
-func guardFocus(pid int) { guardFocusFrom(pid, platform.KeyboardPID(), 3*time.Second) }
+// straight back to the user's app, unless the user clicked since the action began, or just
+// pressed Return, in which case the switch may be theirs (platform.WatchSwitching). Moving
+// the mouse or typing does not switch apps, so it does not count (it did, and a Finder window kept the focus it took).
+func guardFocus(t target) {
+	guardFocusFrom(t.app.PID, t.win.ID, frontNow(), 3*time.Second, platform.SendBacks)
+}
 
 // focusGuards counts, per app, the foreground actions that brought it forward on purpose:
 // a watch started before the latest of them stands down.
@@ -98,32 +116,46 @@ var focusGuards = struct {
 	round map[int]int
 }{round: map[int]int{}}
 
-// guardFocusFrom gives the keyboard back to prev if the app comes forward within the
-// span, unless the user clicked since, or a foreground action took the app meanwhile.
-func guardFocusFrom(pid, prev int, span time.Duration) {
-	if prev == 0 || prev == pid {
+// guardFocusFrom gives the keyboard back to prev when the app comes forward within the span,
+// at most as often as platform.SendBack allows, unless the user may have brought it there, a
+// foreground action took the app meanwhile, or the window to go back to has closed. When the
+// user is in another window of the same app, where windows are told apart, only the window
+// worked in counts: any other may be one they just opened.
+func guardFocusFrom(pid int, window uint32, prev front, span time.Duration, most int) {
+	same := prev.pid == pid
+	if prev.pid == 0 || same && (prev.window == 0 || window == 0 || platform.SameWindow(prev.window, window)) {
 		return
 	}
-	start, switched := time.Now(), platform.WatchSwitching(span)
+	start, switched := time.Now(), platform.WatchSwitching(span+time.Second)
+	var one uint32 // the window that counts, when it is not the whole app
+	if same {
+		one = window
+	}
+	forward := func() bool {
+		return inFront(pid) && (!same || platform.SameWindow(platform.KeyboardWindow(), window))
+	}
 	focusGuards.Lock()
 	round := focusGuards.round[pid]
 	focusGuards.Unlock()
 	go func() {
 		for time.Since(start) < span {
-			time.Sleep(100 * time.Millisecond)
-			if !inFront(pid) {
-				continue
+			time.Sleep(platform.FrontPoll)
+			if forward() && (switched() || prev.window != 0 && !platform.AXWindowPresent(prev.pid, prev.window)) {
+				return
 			}
-			if !switched() {
-				// Held while switching, so a foreground action cannot take the app in between.
-				focusGuards.Lock()
-				if focusGuards.round[pid] == round {
-					_ = platform.Activate(prev, 0)
-					log.Printf("pid %d brought itself forward after an action; gave the keyboard back to pid %d", pid, prev)
-				}
-				focusGuards.Unlock()
+			// Held while switching, so a foreground action cannot take the app in between, nor
+			// another watch on it look before it has gone.
+			focusGuards.Lock()
+			mine := focusGuards.round[pid] == round
+			if mine && platform.SendBack(pid, one, forward(), most) {
+				prev.restore()
+				platform.NotePutBack(pid)
+				log.Printf("pid %d brought itself forward after an action; gave the keyboard back to pid %d", pid, prev.pid)
 			}
-			return
+			focusGuards.Unlock()
+			if !mine {
+				return
+			}
 		}
 	}()
 }

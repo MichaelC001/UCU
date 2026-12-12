@@ -10,7 +10,7 @@ import (
 )
 
 var usKeymap = map[string]KeyStroke{
-	"a": {Code: 0}, "A": {Code: 0, Flags: flagShift}, "=": {Code: 24}, "+": {Code: 24, Flags: flagShift},
+	"a": {Code: 0}, "A": {Code: 0, Flags: platform.FlagShift}, "=": {Code: 24}, "+": {Code: 24, Flags: platform.FlagShift},
 }
 
 func TestParseKey(t *testing.T) {
@@ -20,12 +20,12 @@ func TestParseKey(t *testing.T) {
 		flags uint64
 	}{
 		{"Return", 36, 0},
-		{"cmd+a", 0, flagCommand},
-		{"cmd+A", 0, flagCommand}, // shortcuts take the key, not the case
-		{"A", 0, flagShift},       // a plain capital types shift+a
-		{"ctrl+shift+tab", 48, flagControl | flagShift},
-		{"cmd++", 24, flagCommand | flagShift}, // "+" is shift+= on US
-		{"cmd+=", 24, flagCommand},
+		{"cmd+a", 0, platform.FlagCommand},
+		{"cmd+A", 0, platform.FlagCommand}, // shortcuts take the key, not the case
+		{"A", 0, platform.FlagShift},       // a plain capital types shift+a
+		{"ctrl+shift+tab", 48, platform.FlagControl | platform.FlagShift},
+		{"cmd++", 24, platform.FlagCommand | platform.FlagShift}, // "+" is shift+= on US
+		{"cmd+=", 24, platform.FlagCommand},
 		{"left", 123, 0x00a00000},
 	}
 	for _, c := range cases {

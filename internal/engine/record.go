@@ -22,7 +22,7 @@ import (
 
 // Mark describes the element an action aimed at, in terms that survive a restart.
 type Mark struct {
-	App    string  `json:"app"`    // bundle id, or path
+	App    string  `json:"app"`    // appKey
 	Name   string  `json:"name"`   // app name
 	PID    int     `json:"pid"`    // the instance recorded, used again while it runs
 	Window string  `json:"window"` // window title

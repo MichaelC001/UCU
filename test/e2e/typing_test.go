@@ -113,6 +113,37 @@ func testLogin(t *testing.T, pid int, host string) {
 	if !strings.Contains(out, "Result: confirmed") {
 		t.Errorf("text in the search box: %s", out)
 	}
+
+	// An editor with a role of its own reads like a text area: text written into it showed,
+	// "confirmed", and the page heard nothing of it (Chrome 154, 2026-12-12).
+	out, _ = typeInto("textarea", "Message", "8\n\n9")
+	holds("message", "8 9")
+	if !strings.Contains(out, "Result: confirmed") {
+		t.Errorf("text in the message: %s", out)
+	}
+
+	// A field without a width was on no list of elements, so it had another id each time it
+	// was asked for, and text that named no field was refused after a click in the editor it
+	// belongs to (VS Code 1.150, 2026-12-12).
+	area := getState(t, app).find(t, "group", "Code area")
+	call(t, "click", map[string]any{"app": app, "x": area.X, "y": area.Y})
+	if out, ok := callMaybe(t, "type_text", map[string]any{"app": app, "text": "6"}); !ok {
+		t.Errorf("text after a click in the code area: %s", out)
+	} else {
+		holds("line", "6")
+	}
+
+	// A list names rows it does not show, where something else is: a click went to that,
+	// "confirmed" (Chrome 154, 2026-12-12).
+	for _, row := range []string{"Row 12", "Row 9"} {
+		if out, ok := callMaybe(t, "click", map[string]any{"app": app, "target": row}); ok {
+			eventually(t, "a click on "+row+": "+out, func() bool {
+				return events.find(host, "row", func(ev map[string]any) bool { return ev["value"] == row })
+			})
+		} else if !strings.Contains(out, "no element matching") { // WebKit names none
+			t.Errorf("%s: %s", row, out)
+		}
+	}
 	assertUndisturbed(t, since, []int{pid}, nil)
 }
 
@@ -194,4 +225,61 @@ func testWindows(t *testing.T, pid int, ids [2]uint32, fields [2]string, value f
 		}
 	}
 	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
+// Real keys go to whatever has the keyboard, so it is asked before each character whether the
+// app still has it: text for the agent's app must stop where the user goes elsewhere, and
+// none of it may reach their window. That check is not to slow typing down either: 300
+// characters went from 17 s to 27 s with it (2026-12-13).
+func TestForegroundTypingStopsAtTheUser(t *testing.T) {
+	needsFocus(t)
+	t.Setenv("UCU_NO_INPUT_METHOD", "1") // keys, not a paste
+	_ = exec.Command(ucuBin, "stop").Run()
+	defer func() { _ = exec.Command(ucuBin, "stop").Run() }()
+	before, beforePath := frontApp()
+	t.Cleanup(func() { // once the windows below are gone: the next test notes who is in front
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+			if now, _ := frontApp(); now == before {
+				return
+			}
+			_ = exec.Command("open", "-a", beforePath).Run()
+		}
+	})
+	statePath, pid, _ := launchNotes(t)
+	userPath, user, userWin := launchNotes(t)
+	if err := platform.Activate(user, userWin.ID); err != nil {
+		t.Fatal(err)
+	}
+	app := strconv.Itoa(pid)
+	text := strings.Repeat("0123456789", 30)
+	body := getState(t, app).find(t, "textarea", "Body")
+	args := map[string]any{"app": app, "element": body.ID, "text": text, "foreground": true, "screenshot": false}
+
+	start := time.Now()
+	callWhenIdle(t, "type_text", args)
+	t.Logf("300 characters in %.1f s", time.Since(start).Seconds())
+	eventually(t, "all of the text arrived", eq(statePath, "text", text))
+
+	went := make(chan error, 1)
+	go func() {
+		for deadline := time.Now().Add(20 * time.Second); platform.KeyboardPID() != pid && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		time.Sleep(3 * time.Second)
+		went <- platform.Activate(user, userWin.ID)
+	}()
+	out, ok := callMaybe(t, "type_text", args)
+	if err := <-went; err != nil {
+		t.Fatal(err)
+	}
+	if ok || !strings.Contains(out, "characters were typed") {
+		t.Errorf("typing went on after the user had gone elsewhere: %s", out)
+	}
+	time.Sleep(time.Second)
+	if now := platform.KeyboardPID(); now != user {
+		t.Errorf("the user is in %d, not in %d where they went", now, user)
+	}
+	if st := readJSON(userPath); fmt.Sprint(st["text"]) != "" || fmt.Sprint(st["field"]) != "" {
+		t.Errorf("text reached the user's window: %v", st)
+	}
 }

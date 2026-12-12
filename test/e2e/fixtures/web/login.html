@@ -1,20 +1,43 @@
 <!doctype html><html><head><meta charset="utf-8"><title>Login Fixture</title>
-<style>body{font:16px -apple-system,"Segoe UI";margin:20px}input{font-size:20px;width:300px;margin:6px 0}</style></head>
+<style>body{font:16px -apple-system,"Segoe UI";margin:20px}input{font-size:20px;width:300px;margin:6px 0}#message{border:1px solid;width:300px;min-height:24px}#code{border:1px solid;width:300px;height:24px}#line{position:absolute;width:0;height:20px;overflow-y:scroll;scrollbar-width:none;white-space:pre-wrap}#rows{width:300px;height:60px;overflow:auto;border:1px solid}</style></head>
 <body><h2>Login Fixture</h2>
 <input id="user" aria-label="User field"><br>
 <input id="pass" type="password" aria-label="Pass field"><br>
 <input id="stubborn" type="password" aria-label="Stubborn pass"><br>
 <input id="search" role="combobox" aria-label="Search box" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions">
 <div id="suggestions" role="listbox" aria-label="Suggestions" hidden><div id="first" role="option" aria-selected="true">First suggestion</div></div>
+<div id="message" contenteditable="true" role="textbox" aria-label="Message"></div>
+<div id="code" role="group" aria-label="Code area">code<div id="line" class="native-edit-context" role="textbox" aria-multiline="true" tabindex="0" aria-label="Code line"></div></div>
+<div id="rows" role="listbox" aria-label="Rows"></div>
 <script>
 // The stubborn field gives the focus to the user name the moment it gets it, as if the click
 // had not worked: keys typed for it would land in the clear. The search box keeps the keys
-// while the page names its first suggestion as the active element. Reports what each holds.
+// while the page names its first suggestion as the active element. The message is an editor
+// that reads like a text area. The code area takes its text in a field without a width, as
+// VS Code does while its lines are not wrapped. Reports what each holds, and the row clicked.
 const host = new URLSearchParams(location.search).get('host') || '?';
 const log = (type, extra) => fetch('/log', {method: 'POST', body: JSON.stringify(Object.assign({host, type}, extra))});
 for (const id of ['user', 'pass', 'stubborn', 'search']) {
   const field = document.getElementById(id);
   field.addEventListener('input', e => log(id, {trusted: e.isTrusted, value: field.value}));
+}
+const message = document.getElementById('message'), rows = document.getElementById('rows');
+message.addEventListener('input', e => log('message', {trusted: e.isTrusted, value: message.innerText.trim().replace(/\s+/g, ' ')}));
+for (let i = 1; i <= 30; i++) {
+  const row = document.createElement('div');
+  row.textContent = 'Row ' + i;
+  row.setAttribute('role', 'option');
+  row.addEventListener('click', e => log('row', {trusted: e.isTrusted, value: row.textContent}));
+  rows.append(row);
+}
+const line = document.getElementById('line');
+document.getElementById('code').addEventListener('mousedown', e => { e.preventDefault(); line.focus(); });
+if (window.EditContext) {
+  const context = line.editContext = new EditContext();
+  context.addEventListener('textupdate', e => log('line', {trusted: e.isTrusted, value: context.text}));
+} else {
+  line.contentEditable = 'true';
+  line.addEventListener('input', e => log('line', {trusted: e.isTrusted, value: line.textContent}));
 }
 document.getElementById('stubborn').addEventListener('focus', () => document.getElementById('user').focus());
 const search = document.getElementById('search');

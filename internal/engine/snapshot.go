@@ -25,6 +25,7 @@ type stateOpts struct {
 	takesFocus bool          // the agent allowed this action to bring the app forward
 	blind      bool          // the action went to bare coordinates: only pixels can confirm it
 	probe      *probe        // the window just before the action, for the verdict
+	putBacks   int           // platform.PutBacks before the action
 	verdict    string        // whether it did anything, when the action found out itself
 	retry      time.Duration // read once more after this long if the elements show no change yet
 	ignored    string        // what the verdict advises when nothing visibly changed; "" for the usual
@@ -75,6 +76,9 @@ func (a appArgs) opts(action bool) stateOpts { return a.optsFor("", action) }
 // a window sends its screenshot; an action sends it only when the elements show no change.
 func (a appArgs) optsFor(session string, action bool) stateOpts {
 	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session}
+	if a.Foreground {
+		o.ignored = "The app may have ignored the input, which came from the real pointer and keyboard: check the screenshot, or try another way."
+	}
 	switch {
 	case a.Screenshot != nil && *a.Screenshot:
 		o.shot = shotAlways
@@ -121,6 +125,9 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 		t.view = NewView(w.X, w.Y, w.W, w.H)
 	}
 	o := observation{t: t}
+	if opt.probe != nil && !opt.takesFocus && platform.PutBacks(t.app.PID) > opt.putBacks {
+		o.notes = append(o.notes, "Note: a window of this app came in front of the user's for a moment, and theirs was put back.")
+	}
 	if opt.action {
 		// A dialog or new window the action opened now fronts the app.
 		if front, err := resolveWindow(t.app, ""); err == nil && front.ID != t.win.ID {
@@ -131,7 +138,16 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 	}
 	o.minimized = platform.AXWindowMinimized(t.app.PID, t.win.ID)
 	if o.minimized {
-		o.notes = append(o.notes, "This window is minimized: it has no picture, but its elements still work. manage_window action=unminimize restores it.")
+		elements := "but its elements still work"
+		if platform.Quiet(t.app.PID) {
+			elements = "and nothing else of it can be read"
+		}
+		o.notes = append(o.notes, "This window is minimized: it has no picture, "+elements+". manage_window action=unminimize restores it.")
+	}
+	if err := platform.Reachable(t.app.PID); err != nil {
+		o.notes = append(o.notes, "Note: "+err.Error()+".")
+	} else if err := platform.InputReaches(t.win.ID); err != nil && !opt.action {
+		o.notes = append(o.notes, "Note: "+err.Error()+".")
 	}
 
 	readTree := func() {
@@ -175,14 +191,35 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 		if o.send || opt.ocr == ocrOn || opt.probe != nil && opt.probe.png != nil {
 			capture()
 		}
+		if opt.probe != nil && opt.probe.png != nil && platform.Quiet(t.app.PID) {
+			// Its picture is all there is to go by, and WeChat behind other windows draws what
+			// it got a moment late (2026-11-29): seen as ignored, a text would be sent again.
+			// Its file dialog took over a second to open (2026-12-12).
+			for looks := 1; looks <= 6 && o.png != nil && !opt.probe.shows(o.png, looks); looks++ {
+				time.Sleep(250 * time.Millisecond)
+				capture()
+			}
+		}
 	}
 
 	if o.png != nil && (opt.ocr == ocrOn || opt.ocr == ocrAuto && o.send && sparse(o.snap)) {
 		start := time.Now()
-		if boxes, err := platform.OCR(o.png); err == nil {
-			o.ocr = boxes
+		var err error
+		if o.ocr, err = recognize(o.png); err != nil {
+			o.notes = append(o.notes, "Note: text on the screenshot was not recognized ("+err.Error()+"), so text it shows is missing below; look at the picture, or read again.")
+		} else if len(o.ocr) == 0 && opt.ocr == ocrOn {
+			o.notes = append(o.notes, "No text was recognized on the screenshot.")
 		}
 		trace("ocr", start)
+	}
+	if o.snap != nil && opt.scope == 0 && !opt.overview && !platform.HasPage(o.snap.Nodes) {
+		off := platform.PagesOff(t.win.ID)
+		if off == "" && platform.Chromium(t.app.PID) {
+			off = "Nothing of a web page is listed below: it may still be loading, or be empty. Read again, or look at the screenshot."
+		}
+		if off != "" {
+			o.notes = append(o.notes, off)
+		}
 	}
 	return o
 }

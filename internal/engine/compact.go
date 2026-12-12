@@ -77,7 +77,7 @@ func nodeText(n platform.Node) string {
 var structuralRoles = map[string]bool{"AXGroup": true, "AXGenericElement": true, "AXSplitGroup": true, "AXLayoutArea": true, "AXWebArea": true, "AXScrollArea": true}
 
 func isWrapper(n platform.Node) bool {
-	if !structuralRoles[n.Role] || n.Label != "" || n.Value != nil || n.Focused || n.Selected {
+	if !structuralRoles[n.Role] || n.Label != "" || n.Value != nil || n.Focused || n.Selected || n.Unlisted > 0 {
 		return false
 	}
 	for _, a := range n.Actions {

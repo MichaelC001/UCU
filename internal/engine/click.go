@@ -11,10 +11,11 @@ import (
 type clickArgs struct {
 	appArgs
 	pointArgs
-	Button string   `json:"button"`
-	Count  int      `json:"count"`
-	Hold   *float64 `json:"hold"`
-	Jitter bool     `json:"jitter"`
+	Button    string   `json:"button"`
+	Count     int      `json:"count"`
+	Hold      *float64 `json:"hold"`
+	Jitter    bool     `json:"jitter"`
+	Modifiers string   `json:"modifiers"`
 }
 
 func (e *Engine) click(session string, a clickArgs) Result {
@@ -30,8 +31,12 @@ func (e *Engine) click(session string, a clickArgs) Result {
 		return errorResult("%v", err)
 	}
 	holding := a.Hold != nil && *a.Hold > 0
-	if holding && a.Count > 1 {
-		return errorResult("hold is for a single press; leave out count")
+	flags, err := parseModifiers(a.Modifiers)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	if (holding || flags != 0) && a.Count > 1 {
+		return errorResult("hold and modifiers are for a single press; leave out count")
 	}
 	opening := !a.Foreground && (a.Button == "right" || (opensMenu(node) && a.Count <= 1))
 	if opening {
@@ -39,7 +44,11 @@ func (e *Engine) click(session string, a clickArgs) Result {
 			return errorResult("%v", err)
 		}
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	named := node
+	if a.X != nil { // a point on the window's picture, which shows no dialog over it
+		named = nil
+	}
+	if err := t.yield(named); err != nil {
 		return errorResult("%v", err)
 	}
 	if node != nil {
@@ -50,36 +59,53 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	if err := e.confirmPayment(session, t, node); err != nil {
 		return errorResult("%v", err)
 	}
-	// A point inside a page's plain container (a code editor's text, measured in Cursor)
-	// means that spot: a press on the container is answered at its centre, or not at all.
-	if node != nil && a.X != nil && node.Web && (node.Role == "AXGroup" || node.Role == "AXWebArea") {
+	spot := node == nil
+	if node != nil && takesPointer(t, node, a, gx, gy) {
 		plain := *node
 		plain.Actions = nil
-		node = &plain
+		node, spot = &plain, true
 	}
-	if node != nil && !a.Foreground && a.X == nil && (holding || needsPointer(node, a.Button == "right", a.Count)) {
+	beside := ""
+	if holding || flags != 0 || a.Button == "right" || a.Count > 1 || spot || !node.Web && !node.HasAction("Press") {
+		need := focusNeed{what: "This click"}
+		if (node == nil || node.Web) && a.Button != "right" && a.Count <= 1 && flags == 0 {
+			need.web = "browser_click"
+		}
+		if beside, err = e.takeFront(t, &a.appArgs, need); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	if node != nil && !a.Foreground && a.X == nil && (holding || flags != 0 || needsPointer(node, a.Button == "right", a.Count)) {
 		gx, gy = uncoveredPoint(t, node, gx, gy)
 	}
 	opt := a.optsFor(session, true)
 	opt.blind = node == nil
+	if !a.Foreground && platform.PressNeedsPointer(t.win.ID) {
+		opt.ignored = "A button of this app takes a press only while the real pointer is over its window, and the keyboard focus may still be where it was: " +
+			"pass foreground=true, which waits for the user to pause and uses the real pointer."
+	}
 	e.begin(t, gx, gy, true, &opt)
-	if holding {
-		return e.holdAt(session, t, gx, gy, node, a, opt)
+	if holding || flags != 0 {
+		return e.holdAt(session, t, gx, gy, node, a, flags, opt, beside)
 	}
 	start := time.Now()
 	e.moveCursor(session, gx, gy, t.win.ID)
 	trace("cursor glide", start)
 	start = time.Now()
 	var method string
+	awaitMenu := func() {}
+	if a.Button == "right" {
+		awaitMenu = platform.AwaitPopup(t.win.ID)
+	}
 	if a.Foreground {
 		button := 0
 		if a.Button == "right" {
 			button = 1
 		}
 		count := max(a.Count, 1)
-		method, err = foregroundMethod, e.inForeground(t, [][2]float64{{gx, gy}}, func() { platform.HIDClick(gx, gy, button, count) })
+		method, err = foregroundMethod, e.inForeground(t, [][2]float64{{gx, gy}}, func() error { platform.HIDClick(gx, gy, button, count); return nil })
 	} else {
-		method, err = deliverClick(t, gx, gy, node, a.Button == "right", a.Count)
+		method, err = deliverClick(t, gx, gy, node, a.Button == "right", a.Count, a.X != nil)
 	}
 	trace("deliver click", start)
 	if err != nil {
@@ -87,8 +113,9 @@ func (e *Engine) click(session string, a clickArgs) Result {
 		return errorResult("click failed: %v", err)
 	}
 	e.cursorClick(session)
+	awaitMenu()
 	if opening {
-		e.menus.arm(t.app.PID)
+		e.menus.arm(t.app.PID, session)
 		method += "; the menu closes by itself after 20 s unless an item is chosen"
 	}
 	if strings.HasPrefix(method, "accessibility") {
@@ -96,18 +123,31 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	} else {
 		settle()
 	}
-	return e.state(t, fmt.Sprintf("Clicked %s via %s.", describe(node, t, gx, gy), method), opt)
+	return e.state(t, fmt.Sprintf("Clicked %s via %s.%s", describe(node, t, gx, gy), method, beside), opt)
 }
 
-// holdAt presses at a point for a.Hold seconds and lets go: a long press. It is always a
-// pointer press, never an accessibility action.
-func (e *Engine) holdAt(session string, t target, gx, gy float64, node *platform.Node, a clickArgs, opt stateOpts) Result {
+// holdAt presses at a point for a.Hold seconds and lets go, a long press, or presses there
+// with modifier keys held. It is a pointer press, but for adding to what is selected in a
+// list where the system has an action for that (platform.AXToggleSelected).
+func (e *Engine) holdAt(session string, t target, gx, gy float64, node *platform.Node, a clickArgs, flags uint64, opt stateOpts, beside string) Result {
 	button := 0
 	if a.Button == "right" {
 		button = 1
 	}
-	p := makePress(gx, gy, gx, gy, pathOpts{hold: *a.Hold, jitter: a.Jitter}, windowBounds(t), newRand())
-	method, err := e.sendPress(session, t, p, button, 0, a.Foreground)
+	if node != nil && a.Hold == nil && button == 0 && flags == platform.ShortcutFlag && !a.Foreground {
+		if err := platform.AXToggleSelected(t.app.PID, t.win.ID, node.ID); err == nil {
+			e.moveCursor(session, gx, gy, t.win.ID)
+			e.cursorClick(session)
+			settleDirect(&opt)
+			return e.state(t, fmt.Sprintf("Clicked %s with %s held, via accessibility selection.", describe(node, t, gx, gy), a.Modifiers), opt)
+		}
+	}
+	hold := 0.06
+	if a.Hold != nil {
+		hold = *a.Hold
+	}
+	p := makePress(gx, gy, gx, gy, pathOpts{hold: hold, jitter: a.Jitter}, windowBounds(t), newRand())
+	method, err := e.sendPress(session, t, p, button, flags, a.Foreground)
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("press failed: %v", err)
@@ -115,7 +155,39 @@ func (e *Engine) holdAt(session string, t target, gx, gy float64, node *platform
 	opt.blind = true
 	opt.ignored = pressIgnored(a.Foreground)
 	settle()
-	return e.state(t, fmt.Sprintf("Held %s down for %.1f s via %s.", describe(node, t, gx, gy), p.up, method), opt)
+	if flags != 0 {
+		return e.state(t, fmt.Sprintf("Clicked %s with %s held, via %s.%s", describe(node, t, gx, gy), a.Modifiers, method, beside), opt)
+	}
+	return e.state(t, fmt.Sprintf("Held %s down for %.1f s via %s.%s", describe(node, t, gx, gy), p.up, method, beside), opt)
+}
+
+// takesPointer reports an element of a page that a click goes to as a pointer event, though
+// it can be pressed. A point in a plain container means that spot: a press is answered at
+// its middle, or not at all (a code editor's text, in Cursor and in VS Code, 2026-12-12). A
+// row or a text gets what a user's click does: pressed, a file in the list of VS Code
+// opened, but the list did not get the focus, and F2 went to the editor. A press does where
+// the page does not show the row, and beside the user, where a click would bring the window
+// forward. Nor does a press take the keyboard from the browser's own bar.
+func takesPointer(t target, n *platform.Node, a clickArgs, x, y float64) bool {
+	if !n.Web {
+		return false
+	}
+	switch n.Role {
+	case "AXGroup", "AXWebArea":
+		return a.X != nil
+	}
+	pid, wid := t.app.PID, t.win.ID
+	if !n.HasAction("Press") || a.Button == "right" || a.Count > 1 || a.Foreground || platform.BesideUser(wid) {
+		return false
+	}
+	switch n.Role {
+	case "AXRow", "AXCell", "AXStaticText":
+	default:
+		if !platform.BarHasKeys(pid, wid) {
+			return false
+		}
+	}
+	return a.X != nil || platform.PageShows(pid, wid, n, x, y)
 }
 
 // needsPointer reports whether a click on the element travels as a pointer event at a
@@ -150,7 +222,7 @@ func uncoveredPoint(t target, n *platform.Node, cx, cy float64) (float64, float6
 
 // deliverClick prefers accessibility (exact, no events), then a pointer event routed
 // to the target window. A text field gets focus instead of a press.
-func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count int) (string, error) {
+func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count int, atPoint bool) (string, error) {
 	if count <= 0 {
 		count = 1
 	}
@@ -166,43 +238,42 @@ func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count 
 			}
 		case !right && n.TextInput && n.Web:
 			// Chromium's web inputs ignore AX focus and presses while their app is
-			// inactive; a routed click focuses them like a real one (WebKit's drop that
-			// focus again at once: see refocus).
+			// inactive; a routed click focuses them like a real one.
+		case !right && n.TextInput && atPoint && platform.PointerPlacesCaret():
+			// A point in a text means the caret goes there: focus alone left Notepad's
+			// caret where it was, and the text typed next went in at the top (2026-12-12).
 		case !right && n.TextInput:
 			if err := platform.AXFocus(pid, wid, n.ID); err == nil {
 				return "accessibility focus", nil
 			}
 		case !right && n.HasAction("Press"):
+			if n.Web {
+				platform.PageTakesKeys(wid)
+			}
 			if err := platform.AXPerform(pid, wid, n.ID, "AXPress"); err == nil {
 				return "accessibility Press", nil
 			}
 		}
 	}
+	if platform.BesideUser(wid) { // only a plain click comes here then: click has settled the rest
+		if n == nil || !n.Web {
+			return "", errBeside
+		}
+		if err := platform.AXClick(wid, n, gx, gy); err != nil {
+			return "", fmt.Errorf("%w; the user is in another window of this browser, so only this way to click was tried: pass foreground=true once they pause", err)
+		}
+		return "accessibility click (the user is in another window of this browser, which stayed in front)", nil
+	}
 	button := 0
 	if right {
 		button = 1
 	}
-	primer := n != nil && n.Web
-	if err := platform.Click(t.input(), gx, gy, button, count, primer, false); err != nil {
+	web := n != nil && n.Web
+	key := !web && !right && !platform.Chromium(pid) && !platform.Quiet(pid)
+	if err := platform.Click(t.input(), gx, gy, button, count, web, key); err != nil {
 		return "", err
 	}
-	if n != nil && !right && count == 1 && n.TextInput && n.Web && !platform.Chromium(pid) && refocus(t, n) {
-		return "a background pointer event, and accessibility focus to keep it (WebKit drops a field's focus while its app is not in front)", nil
-	}
 	return "a background pointer event", nil
-}
-
-// refocus gives a WebKit page's field the focus back when the page drops it right after a
-// click, as it does while its app is not in front: a list that shows while the field has
-// focus would close before anything could be chosen from it. Unlike Chromium, WebKit takes
-// accessibility focus from the background. It reports whether the field needed it.
-func refocus(t target, n *platform.Node) bool {
-	for deadline := time.Now().Add(400 * time.Millisecond); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if info, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && !info.Focused {
-			return platform.AXFocus(t.app.PID, t.win.ID, n.ID) == nil
-		}
-	}
-	return false
 }
 
 // foreignClick clicks in a panel another process draws in the window (System Settings'

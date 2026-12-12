@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"ucu/internal/platform"
@@ -11,8 +14,10 @@ import (
 // the user's front app and pointer back. Only on the agent's explicit request, and only
 // once the user pauses, because for that moment the user's keyboard and mouse are taken.
 // Real clicks land on whatever is on screen, so every point fn will press must lie on
-// the target's own window once it is in front.
-func (e *Engine) inForeground(t target, points [][2]float64, fn func()) error {
+// the target's own window once it is in front. Real keys go to whatever is in front, so fn
+// sends each only while t.keysHere, and returns its error otherwise: the user has gone
+// elsewhere, and stays there.
+func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) error {
 	// Points outside the window frame are refused before anything is brought forward.
 	for _, p := range points {
 		if p[0] < t.win.X || p[1] < t.win.Y || p[0] >= t.win.X+t.win.W || p[1] >= t.win.Y+t.win.H {
@@ -24,8 +29,11 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func()) error {
 	if err := waitUserIdle(); err != nil {
 		return err
 	}
+	if err := platform.AdminHoldsInput(); err != nil {
+		return err
+	}
 	standDown(t.app.PID) // a watch from an earlier background action would send the app back
-	prev := platform.KeyboardPID()
+	prev := frontNow()
 	mx, my := platform.MouseLocation()
 	if err := platform.Activate(t.app.PID, t.win.ID); err != nil {
 		return err
@@ -34,11 +42,11 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func()) error {
 	// A window on another desktop, or a full-screen one, arrives with the system's slide
 	// between desktops, which takes about a second: wait for it rather than give up.
 	arrived := func() (int, bool) {
-		if !platform.HasKeyboard(t.app.PID) {
+		if !platform.KeyboardIn(t.app.PID, t.win.ID) {
 			return -1, false
 		}
 		for i, p := range points {
-			if !platform.SameApp(t.app.PID, platform.WindowOwnerAt(p[0], p[1])) {
+			if !platform.PointIn(t.app.PID, t.win.ID, p[0], p[1]) {
 				return i, false
 			}
 		}
@@ -51,23 +59,66 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func()) error {
 	// Real HID events go to whoever has the keyboard, at whatever is on screen there;
 	// never send them anywhere else.
 	if !ok {
-		e.restoreFront(prev, t.app.PID)
+		prev.restoreAfter(t)
 		if at < 0 {
-			return fmt.Errorf("%s did not take the keyboard; nothing was sent", t.app.Name)
+			return fmt.Errorf("window %d of %s did not take the keyboard; nothing was sent", t.win.ID, t.app.Name)
 		}
-		return fmt.Errorf("point (%.0f,%.0f) is not on a window of %s (scrolled out of view, outside the window, or covered); nothing was sent", points[at][0], points[at][1], t.app.Name)
+		return fmt.Errorf("point (%.0f,%.0f) is not on the window of %s (scrolled out of view, outside the window, or covered); nothing was sent", points[at][0], points[at][1], t.app.Name)
 	}
-	fn()
+	end := platform.KeysOnlyTo(t.app.PID)
+	err := fn()
 	time.Sleep(150 * time.Millisecond)
+	end()
+	if err == nil && platform.KeysKept() > 0 {
+		err = errLeft
+	}
 	platform.ReleaseModifiers() // the user's keys must not inherit a modifier from ours
-	e.restoreFront(prev, t.app.PID)
+	if errors.Is(err, errLeft) {
+		x, y := platform.MouseLocation()
+		if n := len(points); n > 0 && math.Hypot(x-points[n-1][0], y-points[n-1][1]) < 2 { // not moved since
+			platform.WarpMouse(mx, my)
+		}
+		return err
+	}
+	prev.restoreAfter(t)
 	platform.WarpMouse(mx, my)
-	return nil
+	return err
 }
 
-func (e *Engine) restoreFront(prev, target int) {
-	if prev != 0 && prev != target {
-		_ = platform.Activate(prev, 0)
+var errLeft = errors.New("another window came in front meanwhile, perhaps the user's, and is left there")
+
+// keysHere tells why real keys would not go to the target any more. With two windows of one
+// browser the app in front is the right one, and the window may be the user's: asked for the
+// app alone, text for the window behind could go into theirs (2026-12-12).
+func (t target) keysHere() error {
+	if platform.KeysKept() == 0 && platform.KeyboardStaysIn(t.app.PID, t.win.ID) {
+		return nil
+	}
+	return errLeft
+}
+
+// front is where the user's keyboard is: the app, and where the system goes by windows the
+// window of it. Going back to the app alone brought another of the user's terminals forward
+// once the one in use was minimized (Windows, 2026-12-12).
+type front struct {
+	pid    int
+	window uint32
+}
+
+func frontNow() front { return front{platform.KeyboardPID(), platform.KeyboardWindow()} }
+
+// restore gives the user's window the keyboard back, or its app when the window is gone.
+func (f front) restore() {
+	if f.pid == 0 || f.window != 0 && platform.Activate(f.pid, f.window) == nil {
+		return
+	}
+	_ = platform.Activate(f.pid, 0)
+}
+
+// restoreAfter is restore once t was in front, unless the user was in t already.
+func (f front) restoreAfter(t target) {
+	if f.pid != t.app.PID || f.window != 0 && f.window != t.win.ID {
+		f.restore()
 	}
 }
 
@@ -82,14 +133,12 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 		}
 	}
 	t := target{app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
-	var covered error
-	err := e.inForeground(t, points, func() {
+	return e.inForeground(t, points, func() error {
 		// The dialog's own window, not only its app's: a dialog closed meanwhile leaves the
 		// app's main window there, and a password must never be typed into it.
 		for _, p := range points {
 			if !platform.WindowTakesPoint(d.Window, p[0], p[1]) {
-				covered = fmt.Errorf("point (%.0f,%.0f) is not on the dialog's window; nothing was sent", p[0], p[1])
-				return
+				return fmt.Errorf("point (%.0f,%.0f) is not on the dialog's window; nothing was sent", p[0], p[1])
 			}
 		}
 		for i, p := range points {
@@ -97,7 +146,7 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 			time.Sleep(150 * time.Millisecond)
 			if i == 0 && password != "" {
 				if a, ok := keymap["a"]; ok { // over what an earlier try left there
-					platform.HIDCombo(a.Code, flagCommand)
+					platform.HIDCombo(a.Code, platform.ShortcutFlag)
 					time.Sleep(60 * time.Millisecond)
 				}
 				for _, r := range password {
@@ -108,44 +157,61 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 				time.Sleep(100 * time.Millisecond)
 			}
 		}
+		return nil
 	})
-	if err == nil {
-		err = covered
-	}
-	return err
 }
 
 const foregroundMethod = "real input with the app briefly in front (your app and pointer were put back)"
 
-// typeForeground types into the front app: real keys, or a paste when an input method
-// would compose the keys. The user's clipboard is restored after the paste. Every key is
-// looked up before the first is sent, so a character the layout lacks types nothing.
+// typeForeground types into the front app: Unicode key events where the system has them,
+// else real keys, or a paste when an input method would compose the keys. The user's
+// clipboard is restored after the paste. Every key is looked up before the first is sent,
+// so a character the layout lacks types nothing.
 func typeForeground(t target, text string) error {
+	before := func(i int) error {
+		if err := t.keysHere(); err != nil {
+			return fmt.Errorf("%w; %d of the %d characters were typed, the rest was not", err, i-platform.KeysKept(), len([]rune(text)))
+		}
+		return nil
+	}
+	if done, err := platform.HIDText(text, before); done {
+		return err
+	}
 	keymap := platform.Keymap()
-	if !platform.InputMethodEnabled() {
+	lines := strings.Contains(text, lineSeparator) // no key has it, and a paste breaks lines without sending
+	if !platform.InputMethodEnabled() && !lines {
 		for _, r := range text {
 			if _, ok := keymap[string(r)]; !ok && r != '\n' {
 				return fmt.Errorf("the keyboard layout cannot type %q in the foreground; leave out foreground", string(r))
 			}
 		}
-		for _, r := range text {
+		for i, r := range []rune(text) {
+			if err := before(i); err != nil {
+				return err
+			}
 			if r == '\n' {
-				platform.HIDCombo(36, 0)
+				platform.HIDCombo(platform.KeyReturn, 0)
 				continue
 			}
 			ks := keymap[string(r)]
 			platform.HIDCombo(ks.Code, ks.Flags)
 			time.Sleep(8 * time.Millisecond)
 		}
+		if platform.KeysKept() > 0 {
+			return before(len([]rune(text)))
+		}
 		return nil
 	}
+	if err := before(0); err != nil {
+		return err
+	}
 	v, ok := keymap["v"]
-	if !ok || !platform.ClipboardPut(text) {
+	if !ok || !platform.ClipboardPut(strings.ReplaceAll(text, lineSeparator, "\n")) {
 		return fmt.Errorf("could not paste the text")
 	}
-	before := focusedValue(t)
-	platform.HIDCombo(v.Code, flagCommand)
-	awaitPaste(t, before)
+	was := focusedValue(t)
+	platform.HIDCombo(v.Code, platform.ShortcutFlag)
+	awaitPaste(t, was)
 	platform.ClipboardRestore()
 	return nil
 }

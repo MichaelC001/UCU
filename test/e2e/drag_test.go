@@ -5,6 +5,7 @@ package e2e
 import (
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -23,7 +24,7 @@ func launchDrag(t *testing.T) (string, int, platform.Window) {
 	app := fixtureApp("EvalDrag", "drag.swift")
 	statePath := filepath.Join(work, fmt.Sprintf("drag-%d.json", time.Now().UnixNano()))
 	pid, win := launch(t, app, app+"/Contents/MacOS/EvalDrag "+statePath, statePath,
-		ftoa(originX+480), ftoa(originY), "480", "360")
+		ftoa(originX+480), ftoa(originY), "480", "460")
 	return statePath, pid, win
 }
 
@@ -34,7 +35,9 @@ func num(path, key string) float64 {
 
 // Drags and long presses from the background reach an app's own tracking: a slider, a text
 // selection, a view that follows the pointer (with the modifiers held and for as long as
-// asked), and a press-and-hold gesture.
+// asked), and a press-and-hold gesture. Before any of them, a plain click selects in a list
+// in a window that is not key, which it did not do (2026-12-12), and one with Command adds
+// to what is selected.
 func TestDrag(t *testing.T) {
 	statePath, pid, win := launchDrag(t)
 	since := time.Now()
@@ -43,6 +46,15 @@ func TestDrag(t *testing.T) {
 	w, _ := pixelSize(st)
 	scale := float64(w) / win.W
 	px := func(points float64) int { return int(points * scale) }
+
+	rows := func(want string) {
+		t.Helper()
+		eventually(t, "selected "+want, func() bool { return fmt.Sprint(readJSON(statePath)["rows"]) == want })
+	}
+	call(t, "click", map[string]any{"app": app, "element": st.find(t, "row", "Row one").ID, "screenshot": false})
+	rows("[Row one]")
+	call(t, "click", map[string]any{"app": app, "element": st.find(t, "row", "Row three").ID, "modifiers": "cmd", "screenshot": false})
+	rows("[Row one Row three]")
 
 	level := st.find(t, "slider", "Level")
 	call(t, "drag", map[string]any{"app": app, "from_x": px(26), "from_y": level.Y, "to_x": px(win.W - 60), "to_y": level.Y, "screenshot": false})
@@ -80,6 +92,46 @@ func TestDrag(t *testing.T) {
 		t.Errorf("a plain drag lasts about 0.3 s: %v ms", ms)
 	}
 	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
+// What an agent does first in a window that has just opened reaches its page: a click in
+// WebKit (9 of 24 new windows lost it, and the result said confirmed, 2026-12-13) and a drag
+// in Chrome. One that was lost must at least not be called confirmed.
+func TestFirstPressInANewWindow(t *testing.T) {
+	first := func(name, page, role, label, event string, open func(t *testing.T, page string) int, press func(app string, at element) string) {
+		for i := range 3 {
+			t.Run(fmt.Sprint(name, i), func(t *testing.T) {
+				host := fmt.Sprint(name, time.Now().UnixNano())
+				app := strconv.Itoa(open(t, strings.Replace(webURL, "index.html", page, 1)+"?host="+host))
+				eventually(t, "page loaded", func() bool { return events.count(host, "load") > 0 })
+				out := press(app, getState(t, app).find(t, role, label))
+				for end := time.Now().Add(2 * time.Second); events.count(host, event) == 0; time.Sleep(50 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatalf("the page did not get it; UCU said:\n%s", out)
+					}
+				}
+				if n := events.count(host, event); n != 1 {
+					t.Errorf("%d times %s", n, event)
+				}
+			})
+		}
+	}
+	first("webkit", "index.html", "textfield", "Name field", "fieldclick", func(t *testing.T, page string) int {
+		pid, _ := openWebKit(t, page)
+		return pid
+	}, func(app string, at element) string {
+		return call(t, "click", map[string]any{"app": app, "element": at.ID, "screenshot": false})
+	})
+	if os.Getenv("UCU_E2E_FOCUS") != "1" {
+		return // Chrome with a window brings itself forward as it starts
+	}
+	first("chrome", "drag.html", "button", "Handle", "slider", func(t *testing.T, page string) int {
+		pid, _, _ := openChrome(t, fmt.Sprint("first-profile-", time.Now().UnixNano()), fmt.Sprintf("--window-position=%d,%d", int(originX+520), int(originY)), "--window-size=640,640", page)
+		standInForUser(t)
+		return pid
+	}, func(app string, at element) string {
+		return call(t, "drag", map[string]any{"app": app, "from_element": at.ID, "to_x": at.X + 120, "to_y": at.Y, "screenshot": false})
+	})
 }
 
 // A view that starts a system drag and drop, dragged from the background: the item is

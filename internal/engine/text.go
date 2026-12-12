@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -26,15 +27,35 @@ func focusElement(t target, n *platform.Node) error {
 	if n == nil {
 		return errors.New("no element to focus")
 	}
-	if err := platform.AXFocus(t.app.PID, t.win.ID, n.ID); err == nil {
-		if fresh, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && fresh.Focused {
+	err := platform.AXFocus(t.app.PID, t.win.ID, n.ID)
+	if err == nil {
+		fresh, infoErr := platform.AXInfo(t.app.PID, t.win.ID, n.ID)
+		if infoErr == nil && fresh.Focused {
 			return nil
 		}
+		err = infoErr
+		if err == nil {
+			err = errors.New("it reads as unfocused")
+		}
+	}
+	if tracing {
+		log.Printf("focus on element %d did not take (%v); clicking its middle", n.ID, err)
 	}
 	return platform.Click(t.input(), n.X+n.W/2, n.Y+n.H/2, 0, 1, n.Web, false)
 }
 
+// plainLines has text break its lines at \n alone: \r\n reads back from a field as \n, so
+// text with it looked unwritten and was written again, three times (2026-12-12).
+func plainLines(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
+
+// lineSeparator is what a \n is typed as in the chat apps of QuietApps, where Return sends
+// the message: a character, so nothing it needs (Shift held, for one) can go missing and
+// send half a message. WeChat 4.2.1 on Windows breaks the line at it, and the phone that
+// gets the message shows two lines and no odd character (2026-12-12).
+const lineSeparator = "\u2028"
+
 func (e *Engine) typeText(session string, a typeArgs) Result {
+	a.Text = plainLines(a.Text)
 	if a.Text == "" {
 		return errorResult("text is empty")
 	}
@@ -43,6 +64,14 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 	if err != nil {
 		return errorResult("%v", err)
 	}
+	unsent := ""
+	if platform.Quiet(t.app.PID) && strings.Contains(a.Text, "\n") {
+		if a.Text = strings.TrimRight(a.Text, "\n"); a.Text == "" {
+			return errorResult("\\n only breaks a line in %s; press_key Return sends the message", t.app.Name)
+		}
+		a.Text = strings.ReplaceAll(a.Text, "\n", lineSeparator)
+		unsent = " \\n only breaks a line here, and one at the end is left out: the message is not sent until you press_key Return."
+	}
 	named := a.Element != 0 || a.Target != ""
 	var node *platform.Node
 	if named {
@@ -50,9 +79,10 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 			return errorResult("%v", err)
 		}
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	if err := t.yield(node); err != nil {
 		return errorResult("%v", err)
 	}
+	node = platform.IntoView(t.app.PID, t.win.ID, node)
 	if !named {
 		if err := aimKeys(t, a.appArgs); err != nil {
 			return errorResult("%v", err)
@@ -64,15 +94,39 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 	if err := e.confirmPayment(session, t, node); err != nil {
 		return errorResult("%v", err)
 	}
+	if !takesValue(node, a.Text) {
+		need := focusNeed{what: "Typing here"}
+		if node != nil && node.Web {
+			need.web = "browser_type"
+		}
+		beside, err := e.takeFront(t, &a.appArgs, need)
+		if err != nil {
+			return errorResult("%v", err)
+		}
+		unsent += beside
+	}
 	opt := a.optsFor(session, true)
+	relayed := relays(node)
+	opt.blind = relayed || node == nil
 	e.begin(t, 0, 0, false, &opt)
+	platform.KeysFor(t.app.PID, t.windowOf(node))
 	if node != nil && node.W > 0 {
 		e.moveCursor(session, node.X+node.W/2, node.Y+node.H/2, t.win.ID)
+	}
+	if !a.Foreground && (node == nil || relayed) && indented(a.Text) {
+		unsent += " A code editor may have indented these lines itself, on top of the spaces they begin with: check them."
 	}
 	// Text on one line is told by the field it went into: a Return may send the form, and
 	// the field with it.
 	var blank []byte
+	field := axField{t, node}
 	watched := node != nil && node.TextInput && !strings.Contains(a.Text, "\n")
+	held := func() string {
+		if node == nil || !node.TextInput || relayed || secret(node) {
+			return ""
+		}
+		return plainLines(valueOf(t, node))
+	}
 	rest := func() {
 		if watched && secret(node) {
 			blank = restingField(t, node)
@@ -83,49 +137,69 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 		if node != nil && node.W > 0 {
 			points = [][2]float64{{node.X + node.W/2, node.Y + node.H/2}}
 		}
-		var typeErr error
-		err = e.inForeground(t, points, func() {
+		was := held()
+		err = e.inForeground(t, points, func() error {
 			for _, p := range points {
+				if node.Focused && field.holdsKeys() {
+					break
+				}
 				platform.HIDClick(p[0], p[1], 0, 1)
 				time.Sleep(80 * time.Millisecond)
 			}
-			if _, typeErr = (axField{t, node}).focus(); typeErr == nil {
-				rest()
-				typeErr = typeForeground(t, a.Text)
+			if _, err := field.focus(); err != nil {
+				return err
 			}
+			rest()
+			return typeForeground(t, a.Text)
 		})
-		if err == nil {
-			err = typeErr
-		}
 		if err != nil {
 			e.cursorFail(session)
 			return errorResult("typing failed: %v", err)
 		}
 		settle()
-		if watched {
+		if relayed || node == nil {
+			opt.unread()
+		} else if watched {
 			opt.judge(t, node, named, blank)
 		}
-		return e.state(t, fmt.Sprintf("Typed %d characters into %s via %s.", len([]rune(a.Text)), describeTarget(node, t), foregroundMethod), opt)
+		return e.state(t, fmt.Sprintf("Typed %d characters into %s via %s.", len([]rune(a.Text)), describeTarget(node, t), foregroundMethod)+nothingReplaced(was, held(), a.Text)+unsent, opt)
 	}
-	if named {
-		if err := focusElement(t, node); err != nil {
+	if named && !platform.BesideUser(t.win.ID) { // there the text is written without the focus
+		if field.holdsKeys() {
+			platform.PageTakesKeys(t.win.ID)
+		} else if err := focusElement(t, node); err != nil {
 			e.cursorFail(session)
 			return errorResult("could not focus %s: %v", describeTarget(node, t), err)
+		} else {
+			time.Sleep(80 * time.Millisecond)
 		}
-		time.Sleep(80 * time.Millisecond)
 	}
 	rest()
-	method, err := insertText(t, node, a.Text)
+	was := held()
+	lined := node != nil && node.TextInput && !node.Rich && !relayed && !secret(node) && strings.Contains(a.Text, "\n")
+	method, shown, err := insertText(t, node, a.Text)
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("typing failed: %v", err)
 	}
 	settle()
-	if watched {
+	if !shown || node == nil {
+		opt.unread()
+	} else if watched {
 		opt.judge(t, node, named, blank)
+	} else if lined {
+		switch lost, apart := breaksLost(t, node, a.Text, strings.Count(was, "\n")); {
+		case apart:
+			opt.verdict = "Result: not certain: the last line is in the field, but the lines do not stand together as they were typed. Read the field before going on."
+		case lost > 0:
+			opt.verdict = fmt.Sprintf("Result: not confirmed: the field shows the text without %d of its %d line breaks. Read it before going on; if the field takes several lines, put the cursor where a break is missing and press_key Return.", lost, strings.Count(a.Text, "\n"))
+		}
 	}
 
 	note := fmt.Sprintf("Typed %d characters into %s via %s.", len([]rune(a.Text)), describeTarget(node, t), method)
+	if shown {
+		note += nothingReplaced(was, held(), a.Text)
+	}
 	if node != nil && !node.Web && !secret(node) && !strings.Contains(a.Text, "\n") {
 		if fresh, err := platform.AXInfo(t.app.PID, t.win.ID, node.ID); err == nil {
 			if v, ok := fresh.Value.(string); ok && !strings.Contains(v, a.Text) {
@@ -133,7 +207,44 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 			}
 		}
 	}
-	return e.state(t, note, opt)
+	if node == nil && !platform.Quiet(t.app.PID) {
+		note += " The app does not tell which element has the focus, so make sure below that the text went where it should; passing the field as element types into that one."
+	}
+	return e.state(t, note+unsent, opt)
+}
+
+// nothingReplaced says that text went in next to all a field held before, with what it reads now: an
+// agent that had selected a file's name to type another got both in one, "confirmed" (VS
+// Code, 2026-12-12). Text that takes the place of a selection leaves the field shorter.
+func nothingReplaced(was, now, text string) string {
+	switch {
+	case strings.TrimSpace(was) == "" || len(now) != len(was)+len(text):
+		return ""
+	case len(now) > 120 || strings.Contains(now, "\n"):
+		return " Nothing the field held before was replaced."
+	}
+	return fmt.Sprintf(" Nothing the field held before was replaced: it now reads %q.", now)
+}
+
+// breaksLost is how many line breaks of text did not reach a field that shows its lines, and
+// had some breaks before: a Return goes as a key, which an app may drop (Chrome in the
+// background, 2026-12-12). A field emptied by one has sent its form. apart is when no break
+// is missing and the text is still not there in one piece.
+func breaksLost(t target, n *platform.Node, text string, had int) (lost int, apart bool) {
+	last := text[strings.LastIndexByte(strings.TrimRight(text, "\n"), '\n')+1:]
+	if now, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil && now.Rich {
+		return 0, false // an editor, which reads without its empty lines, and tells itself only now
+	}
+	for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(60 * time.Millisecond) {
+		v := plainLines(valueOf(t, n))
+		if strings.Contains(v, text) || !strings.Contains(v, strings.TrimRight(last, "\n")) {
+			return 0, false
+		}
+		if time.Now().After(deadline) {
+			lost = had + strings.Count(text, "\n") - strings.Count(v, "\n")
+			return lost, lost <= 0
+		}
+	}
 }
 
 func describeTarget(n *platform.Node, t target) string {
@@ -151,40 +262,40 @@ func describeTarget(n *platform.Node, t target) string {
 // rich-text editors do, gets the text as whole strings in key events, which is not a
 // key an input method composes; it is read back, since that is not certain. A password
 // field is the exception (writeSecret). "\n" presses Return. Keys, Return among them, go
-// wherever the focus is, so none is sent before the field has it (axField.ready).
-func insertText(t target, n *platform.Node, text string) (string, error) {
+// wherever the focus is, so none is sent before the field has it (axField.ready). shown is
+// false when the field showed nothing of what it was sent, which is no sign that the text
+// did not arrive.
+func insertText(t target, n *platform.Node, text string) (how string, shown bool, err error) {
 	pid, wid := t.app.PID, t.win.ID
 	if n == nil && platform.Quiet(pid) && platform.InputMethodEnabled() {
 		// No accessibility to write through, and key codes would be composed (WeChat in
 		// front with Pinyin on took "UCU名单测试abc" as "UCU'abc"): whole strings get past it.
-		for i, line := range strings.Split(text, "\n") {
-			if i > 0 {
-				pressCombo(pid, KeyCombo{Code: 36})
-				time.Sleep(60 * time.Millisecond)
-			}
-			typeStrings(pid, line)
-		}
-		return "text key events (an input method is enabled)", nil
+		typeStrings(pid, text)
+		return "text key events (an input method is enabled)", true, nil
 	}
 	f := axField{t, n}
-	if !platform.InputMethodEnabled() || n == nil || !n.TextInput {
+	if platform.TextByKeys() || n == nil || !n.TextInput {
 		if err := f.ready(); err != nil {
-			return "", fmt.Errorf("%w; nothing was typed", err)
+			return "", false, fmt.Errorf("%w; nothing was typed", err)
 		}
 		typeRunes(pid, text, platform.Keymap())
 		if platform.InputMethodEnabled() {
-			return "key events (an input method is enabled and may compose them; pass a text field as element)", nil
+			return "key events (an input method is enabled and may compose them; pass a text field as element)", true, nil
 		}
-		return "key events", nil
+		return "key events", true, nil
 	}
 	if secret(n) {
-		return writeSecret(f, n.Web, text)
+		method, err := writeSecret(f, n.Web, text)
+		return method, true, err
 	}
-	method := "accessibility value"
+	if relays(n) {
+		return "text key events", false, typeRelayed(f, text)
+	}
+	method, shown := "accessibility value", true
 	for i, line := range strings.Split(text, "\n") {
 		if i > 0 {
 			if err := f.ready(); err != nil {
-				return "", fmt.Errorf("%w; Return was not pressed after line %d, and nothing after it was typed", err, i)
+				return "", false, fmt.Errorf("%w; Return was not pressed after line %d, and nothing after it was typed", err, i)
 			}
 			f.enter()
 		}
@@ -194,10 +305,17 @@ func insertText(t target, n *platform.Node, text string) (string, error) {
 		// Native fields take an insertion at the caret; web fields (Chromium ignores
 		// that) take a rewrite of the value, which pages receive as an input event.
 		// Each is read back, since an accepted write is not proof the text arrived.
-		rich := n.Web && n.Rich
-		if !rich && !n.Web && f.insert(line) == nil && valueContains(t, n, line) {
-			method = "accessibility text insertion"
-			continue
+		rich := n.Web && (n.Rich || platform.EditorsReadAsFields && n.Role == "AXTextArea" && platform.Chromium(pid))
+		was := valueOf(t, n)
+		if !rich && !n.Web && f.insert(line) == nil {
+			if valueContains(t, n, line) {
+				method = "accessibility text insertion"
+				continue
+			}
+			if v := valueOf(t, n); v != was && v != "" {
+				method = "accessibility text insertion" + rewritten
+				continue
+			}
 		}
 		var before *probe
 		if n.Web && !rich {
@@ -207,8 +325,12 @@ func insertText(t target, n *platform.Node, text string) (string, error) {
 			if valueContains(t, n, line) {
 				continue
 			}
-			// A code editor's hidden input (Monaco, in Cursor) passes the text on to the
-			// editor and empties itself: typing it again would write it twice.
+			if v := valueOf(t, n); v != was && v != "" {
+				method = "accessibility value" + rewritten
+				continue
+			}
+			// A field may pass the text on to its page and empty itself (Monaco in Cursor,
+			// before relays told of it): typing it again would write it twice.
 			if before != nil {
 				if after, err := platform.AXSnapshot(pid, wid, maxNodes, 0, 0); err == nil && before.treeChanged(after) {
 					method = "accessibility value (the field passed it on to the page; the screenshot shows the result)"
@@ -217,16 +339,28 @@ func insertText(t target, n *platform.Node, text string) (string, error) {
 			}
 		}
 		if err := f.ready(); err != nil {
-			return "", fmt.Errorf("%w; the text was not typed", err)
+			return "", false, fmt.Errorf("%w; the text was not typed", err)
 		}
 		f.keys(line)
+		method = "text key events"
 		if valueContains(t, n, line) {
-			method = "text key events"
 			continue
 		}
-		return "", fmt.Errorf("this field did not take the text in the background (an input method is enabled, and it may have composed the key events); retry with foreground=true (it pastes the text)")
+		switch valueOf(t, n) {
+		case "": // a field that shows nothing may hold it all the same
+			shown = false
+		case was:
+			return "", false, fmt.Errorf("this field did not take the text in the background; retry with foreground=true (it pastes the text)")
+		default:
+			method += rewritten
+		}
 	}
-	return method, nil
+	return method, shown, nil
+}
+
+// indented reports whether a line after the first begins with a space or a tab.
+func indented(text string) bool {
+	return strings.Contains(text, "\n ") || strings.Contains(text, "\n\t")
 }
 
 // typeStrings sends text as key events that carry whole strings instead of key codes,
@@ -261,6 +395,19 @@ func elementsNow(t target) *probe {
 	return &probe{nodes: listingOf(snap.Nodes)}
 }
 
+// rewritten: a field that writes what it gets its own way (a phone number with spaces, a
+// length limit) has taken the text; written again, it would be there twice.
+const rewritten = " (the field changed the text; check its value)"
+
+func valueOf(t target, n *platform.Node) string {
+	fresh, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID)
+	if err != nil {
+		return ""
+	}
+	v, _ := fresh.Value.(string)
+	return v
+}
+
 func valueContains(t target, n *platform.Node, s string) bool {
 	// Chromium updates its accessibility tree asynchronously after a write.
 	for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(60 * time.Millisecond) {
@@ -281,9 +428,9 @@ func typeRunes(pid int, text string, keymap map[string]KeyStroke) {
 	for _, r := range text {
 		switch r {
 		case '\n':
-			pressCombo(pid, KeyCombo{Code: 36})
+			pressCombo(pid, KeyCombo{Code: platform.KeyReturn})
 		case '\t':
-			pressCombo(pid, KeyCombo{Code: 48})
+			pressCombo(pid, KeyCombo{Code: platform.KeyTab})
 		default:
 			if ks, ok := keymap[string(r)]; ok {
 				pressCombo(pid, KeyCombo{Code: ks.Code, Flags: ks.Flags})
@@ -323,7 +470,7 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 	if len(combos) == 0 {
 		return errorResult("key is empty")
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	if err := t.yield(nil); err != nil {
 		return errorResult("%v", err)
 	}
 	if err := aimKeys(t, a.appArgs); err != nil {
@@ -333,16 +480,24 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 	if focused != nil {
 		// Return or Space on a focused button presses it.
 		for _, k := range combos {
-			if (k.Code == 36 || k.Code == 76 || k.Code == 49) && strings.Contains(focused.Role, "Button") {
+			if (k.Code == platform.KeyReturn || k.Code == platform.KeyKeypadEnter || k.Code == platform.KeySpace) && strings.Contains(focused.Role, "Button") {
 				if err := e.confirmRisky(session, t, "press", focused.Label); err != nil {
 					return errorResult("%v", err)
 				}
 				break
 			}
 		}
-		if err := e.confirmPayment(session, t, focused); err != nil {
-			return errorResult("%v", err)
-		}
+	}
+	in := focused
+	if in == nil && platform.Chromium(t.app.PID) { // Return may still send the page's form
+		in = pageOf(t)
+	}
+	if err := e.confirmPayment(session, t, in); err != nil {
+		return errorResult("%v", err)
+	}
+	beside, err := e.takeFront(t, &a.appArgs, focusNeed{what: "A key here"})
+	if err != nil {
+		return errorResult("%v", err)
 	}
 	opt := a.optsFor(session, true)
 	e.begin(t, 0, 0, false, &opt)
@@ -350,11 +505,15 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 		e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, t.win.ID)
 	}
 	if a.Foreground {
-		if err := e.inForeground(t, nil, func() {
-			for _, k := range combos {
+		if err := e.inForeground(t, nil, func() error {
+			for i, k := range combos {
+				if err := t.keysHere(); err != nil {
+					return fmt.Errorf("%w; %d of the %d keys were pressed, the rest was not", err, i, len(combos))
+				}
 				platform.HIDCombo(k.Code, k.Flags)
 				time.Sleep(30 * time.Millisecond)
 			}
+			return nil
 		}); err != nil {
 			e.cursorFail(session)
 			return errorResult("%v", err)
@@ -369,25 +528,45 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 	} else {
 		keyForKeys(t)
 		for _, k := range combos {
-			if k.Flags&flagCommand != 0 { // a menu command: carried out in the app's key window only
+			if k.Flags&platform.FlagCommand != 0 { // a menu command: carried out in the app's key window only
 				platform.KeyWindow(t.app.PID, t.win.ID)
 				break
 			}
 		}
-		for _, k := range combos {
+		for i, k := range combos {
+			if i > 0 { // the one before may have closed the window, or opened a dialog over it
+				if err := platform.InputReaches(t.win.ID); err != nil {
+					beside += fmt.Sprintf(" Only the first %d of the %d keys: %v.", i, len(combos), err)
+					break
+				}
+			}
 			pressCombo(t.app.PID, k)
 			time.Sleep(30 * time.Millisecond)
 		}
 	}
 	settle()
-	return e.state(t, fmt.Sprintf("Pressed %s.", a.Key), opt)
+	return e.state(t, fmt.Sprintf("Pressed %s.%s", a.Key, beside), opt)
+}
+
+// pageOf is the web page a window shows, or nil.
+func pageOf(t target) *platform.Node {
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	if err != nil {
+		return nil
+	}
+	for i := range snap.Nodes {
+		if snap.Nodes[i].Role == "AXWebArea" {
+			return &snap.Nodes[i]
+		}
+	}
+	return nil
 }
 
 // foreignCancel is, for Escape alone in a panel another process draws in the window
 // (System Settings' open panel, which takes no keys from the background), the panel's
 // Cancel button; else 0.
 func foreignCancel(t target, combos []KeyCombo) int {
-	if len(combos) != 1 || combos[0].Code != 53 || combos[0].Flags != 0 {
+	if len(combos) != 1 || combos[0].Code != platform.KeyEscape || combos[0].Flags != 0 {
 		return 0
 	}
 	return platform.AXForeignCancel(t.app.PID, t.win.ID)
@@ -415,11 +594,14 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	if err := t.yield(n); err != nil {
 		return errorResult("%v", err)
 	}
 	if err := e.confirmPayment(session, t, n); err != nil {
 		return errorResult("%v", err)
+	}
+	if pick, ok := (pickKeys{t}).pick(n, a.Value); ok {
+		return e.setByKeys(session, t, n, a, pick)
 	}
 	opt := a.optsFor(session, true)
 	e.begin(t, 0, 0, false, &opt)
@@ -430,8 +612,13 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 	}
 	settleDirect(&opt)
 	note := fmt.Sprintf("Set the value of %s.", describe(n, t, 0, 0))
-	if n.Web || n.TextInput {
-		note += " Web pages and SwiftUI views may ignore direct value writes; use type_text if the app does not react."
+	switch {
+	case n.Web && !n.TextInput:
+		if now := shownValue(t, n); now != strings.TrimSpace(a.Value) && now == asShown(n.Value) {
+			note = fmt.Sprintf("%s did not take the written value. %s", describe(n, t, 0, 0), byHand(n))
+		}
+	case n.TextInput:
+		note += " A direct value write may be ignored by " + platform.TypedInto + "; use type_text if the app does not react."
 	}
 	return e.state(t, note, opt)
 }

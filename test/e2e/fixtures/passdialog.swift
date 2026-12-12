@@ -5,9 +5,14 @@ import AppKit
 let args = CommandLine.arguments
 final class Dialog: NSObject {
     let field = NSSecureTextField(frame: NSRect(x: 20, y: 60, width: 260, height: 24))
+    var refusals = 0
     @objc func ok() {
         if field.stringValue == args[1] { end("accepted") }
         field.stringValue = ""
+        refusals += 1
+        try? "refused \(refusals)".write(toFile: args[2], atomically: true, encoding: .utf8)
+        // With UCU_TEST_STUCK=<s> it answers nothing for s seconds after a wrong password.
+        if let s = ProcessInfo.processInfo.environment["UCU_TEST_STUCK"], let secs = Double(s) { Thread.sleep(forTimeInterval: secs) }
     }
     @objc func cancel() { end("cancelled") }
     func end(_ how: String) {

@@ -51,10 +51,18 @@ type webPress struct {
 	verb     string // what the result says was done, e.g. "Dragged element 4 to element 9"
 }
 
-// webUnchanged is the advice when a press made in the page left its text as it was.
-const webUnchanged = "If the page should have reacted (a canvas, a slider, a check that the input is real), " +
-	"retry with mode=window (real events sent to the browser window from the background; the tab is shown for a moment) " +
-	"or mode=foreground (the real pointer: waits for the user to pause and brings the browser forward for the moment)."
+// webUnchanged is the advice when a press left the page's text as it was. A card dragged by
+// events sent to the window was not dropped, two times of two, and a long press there did
+// nothing, with no word of either (Edge on Windows, 2026-12-12).
+var webUnchanged = map[webMode]string{
+	modePage: "If the page should have reacted (a canvas, a slider, a check that the input is real), " +
+		"retry with mode=window (real events sent to the browser window from the background; the tab is shown for a moment) " +
+		"or mode=foreground (the real pointer: waits for the user to pause and brings the browser forward for the moment).",
+	modeWindow: "The page shows no change, so it has probably not taken this. Drag and drop (cards, rows to sort) does not work " +
+		"this way: leave out mode for it. For a long press, hold longer. Otherwise retry with mode=foreground " +
+		"(the real pointer: waits for the user to pause and brings the browser forward for the moment).",
+	modeForeground: "The page shows no change. Look at it before trying again: what it did may show in no text.",
+}
 
 func (e *Engine) webPressIn(session string, tab flexInt, w webPress) Result {
 	at, info, err := e.webTab(session, tab)
@@ -85,14 +93,14 @@ func (e *Engine) webPressIn(session string, tab flexInt, w webPress) Result {
 		note += " The page took it as a drag and drop; no drop target accepted it where it ended."
 	}
 	if hidden && w.opts.hold > 0.1 {
-		note += " The tab is not showing, and Chrome runs a hidden page's timers at most once a second: a long press there may need a second more."
+		note += " The tab is not showing, and the browser runs a hidden page's timers at most once a second: a long press there may need a second more."
 	}
 	page, err := e.webPage(session, at, 0, true)
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	if w.mode == modePage && !pressed.Dropped && page.Mode == "changes" && page.Text == "" && page.Gone == 0 {
-		note += "\n" + webUnchanged
+	if !pressed.Dropped && page.Mode == "changes" && page.Text == "" && page.Gone == 0 {
+		note += "\n" + webUnchanged[w.mode]
 	}
 	return Result{Text: pageText(at.TabID, page, note+newTabsNote(session, pressed.Opened))}
 }
@@ -103,10 +111,11 @@ func (w webPress) path(s browser.Spots) press {
 }
 
 // onScreen is a press in page points moved onto the screen.
-func onScreen(p press, s browser.Spots) press {
+func onScreen(p press, s browser.Spots, v browserView) press {
 	pts := make([]platform.PathPoint, len(p.pts))
 	for i, q := range p.pts {
-		pts[i] = platform.PathPoint{X: s.Origin.X + q.X*s.Zoom, Y: s.Origin.Y + q.Y*s.Zoom, At: q.At}
+		x, y := v.toScreen(s.Origin.X+q.X*s.Zoom, s.Origin.Y+q.Y*s.Zoom)
+		pts[i] = platform.PathPoint{X: x, Y: y, At: q.At}
 	}
 	return press{pts: pts, up: p.up}
 }
@@ -120,10 +129,10 @@ func (e *Engine) webPressPage(session string, at browser.At, w webPress) (presse
 	}
 	p := w.path(spots)
 	// The cursor shows the press where the user can see the page.
-	if wid := browserWindow(e.Browser.PID(), spots.Window); spots.Visible && wid != 0 && e.cursor {
-		shown := onScreen(p, spots)
+	if v := browserWindow(e.Browser.PID(), spots.Window); spots.Visible && v.win.ID != 0 && e.cursor {
+		shown := onScreen(p, spots, v)
 		x, y := shown.start()
-		e.moveCursor(session, x, y, wid)
+		e.moveCursor(session, x, y, v.win.ID)
 		e.cursorPress(session, shown)
 	}
 	path := make([]browser.PagePoint, len(p.pts))
@@ -149,14 +158,23 @@ func (e *Engine) webPressWindow(session string, at browser.At, w webPress) (stri
 	if !spots.Visible {
 		return "", errors.New("the tab could not be shown in its window")
 	}
-	t, err := browserTarget(e.Browser.PID(), spots.Window)
+	v := browserWindow(e.Browser.PID(), spots.Window)
+	t, err := browserTarget(e.Browser.PID(), v)
 	if err != nil {
 		return "", err
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	if err := t.yield(nil); err != nil {
 		return "", err
 	}
-	method, err := e.sendPress(session, t, onScreen(w.path(spots), spots), 0, 0, w.mode == modeForeground)
+	a := appArgs{Foreground: w.mode == modeForeground}
+	beside, err := e.takeFront(t, &a, focusNeed{what: "A press through the window"})
+	if err != nil {
+		return "", err
+	}
+	method, err := e.sendPress(session, t, onScreen(w.path(spots), spots, v), 0, 0, a.Foreground)
+	if beside != "" {
+		method += ";" + strings.TrimSuffix(beside, ".")
+	}
 	if shownBefore != nil {
 		method += "; the tab was shown for the press, then the tab the window showed before"
 	}
@@ -164,9 +182,8 @@ func (e *Engine) webPressWindow(session string, at browser.At, w webPress) (stri
 }
 
 // browserTarget is the browser's window the extension describes, as a target for input.
-func browserTarget(pid int, frame browser.Rect) (target, error) {
-	wid := browserWindow(pid, frame)
-	if wid == 0 {
+func browserTarget(pid int, v browserView) (target, error) {
+	if v.win.ID == 0 {
 		return target{}, errors.New("the browser window was not found on screen")
 	}
 	apps, err := platform.Apps()
@@ -174,17 +191,9 @@ func browserTarget(pid int, frame browser.Rect) (target, error) {
 		return target{}, err
 	}
 	for _, a := range apps {
-		if a.PID != pid {
-			continue
-		}
-		wins, err := platform.Windows(pid)
-		if err != nil {
-			return target{}, err
-		}
-		for _, w := range wins {
-			if w.ID == wid {
-				return target{app: a, win: w, view: NewView(w.X, w.Y, w.W, w.H)}, nil
-			}
+		if a.PID == pid {
+			w := v.win
+			return target{app: a, win: w, view: NewView(w.X, w.Y, w.W, w.H)}, nil
 		}
 	}
 	return target{}, errors.New("the browser window was not found on screen")

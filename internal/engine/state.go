@@ -20,12 +20,13 @@ const (
 type nodeSig struct {
 	role, label, value          string
 	x, y, w, h                  int
+	unlisted                    int
 	focused, selected, disabled bool
 }
 
 func sigOf(n platform.Node) nodeSig {
 	return nodeSig{n.Role, n.Label, fmt.Sprint(n.Value), int(n.X), int(n.Y), int(n.W), int(n.H),
-		n.Focused, n.Selected, n.Disabled}
+		n.Unlisted, n.Focused, n.Selected, n.Disabled}
 }
 
 // listing is what an agent sees of a window's elements, by id: what a session was shown
@@ -148,8 +149,14 @@ func formatNode(n platform.Node, v View) string {
 			b.WriteString(" " + f.name)
 		}
 	}
+	if relays(&n) {
+		b.WriteString(" (shows none of its text; see the screenshot, or ocr:true)")
+	}
 	if n.More > 0 {
 		fmt.Fprintf(&b, " (+%d inside; get_app_state scope=%d expands it)", n.More, n.ID)
+	}
+	if n.Unlisted > 0 {
+		fmt.Fprintf(&b, " (+%d more not listed by the app)", n.Unlisted)
 	}
 	return b.String()
 }

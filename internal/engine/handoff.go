@@ -2,6 +2,8 @@ package engine
 
 import (
 	"strings"
+
+	"ucu/internal/platform"
 )
 
 type askArgs struct {
@@ -27,7 +29,7 @@ func (e *Engine) askUser(session string, a askArgs) Result {
 		if err != nil {
 			return errorResult("%v", err)
 		}
-		name, icon = t.app.Name, t.app.Path
+		name, icon = platform.UserName(t.app.Path, t.app.Name), t.app.Path
 		e.moveCursor(session, t.win.X+t.win.W/2, t.win.Y+t.win.H/2, t.win.ID)
 	}
 	done, err := e.ctl.HandOff(e.ctx, session, e.clientOf(session), name, icon, a.Message)

@@ -184,6 +184,30 @@ func TestSystemDialogStandIn(t *testing.T) {
 	endedAs(t, result, "accepted")
 }
 
+// A dialog that answers nothing for a while after a password it refused, as on a Mac that is
+// very busy, was taken for gone: UCU said it had filled it, and the user was not asked or not
+// told that the password was refused (2026-12-13). The password is tried once only: more
+// wrong ones could lock the account.
+func TestSystemDialogStuck(t *testing.T) {
+	useStandIn(t)
+	result := filepath.Join(work, "stuck-result")
+	p := newRelay(t)
+	p.nextOf(t, "snapshot")
+	passDialog(t, "right", result)
+	req := p.nextOf(t, "request.opened").Request
+	if r := p.answer(t, req.ID, req.action(t, "always"), "right"); !r.OK {
+		t.Fatalf("right password: %+v", r)
+	}
+	endedAs(t, result, "accepted")
+	p.nextOf(t, "request.closed")
+
+	passDialog(t, "changed", result, "UCU_TEST_STUCK=8")
+	if ev := p.nextOf(t, "request.opened"); !ev.Request.PasswordRejected {
+		t.Errorf("the request does not say the password was refused: %+v", ev.Request)
+	}
+	endedAs(t, result, "refused 1")
+}
+
 // A dialog that cannot be pictured does not say it has a picture, and says so once it can.
 func TestSystemDialogPicture(t *testing.T) {
 	useStandIn(t)

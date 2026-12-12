@@ -1,11 +1,9 @@
 package engine
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
-	"image/png"
 	"strings"
 	"time"
 
@@ -24,7 +22,7 @@ func aimKeys(t target, a appArgs) error {
 		return nil
 	}
 	front := inFront(t.app.PID)
-	guardFocus(t.app.PID)
+	guardFocus(t)
 	other := platform.AXKeysTo(t.app.PID, t.win.ID, t.win.Onscreen && !front)
 	switch {
 	case other == 0:
@@ -52,6 +50,9 @@ func focusedElement(t target, foreground bool) (*platform.Node, error) {
 	var at *platform.Node
 	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(40 * time.Millisecond) {
 		at = platform.AXFocused(t.app.PID, t.win.ID)
+		if at != nil && at.Role == "AXWindow" {
+			return nil, nil // it names its window when it has nothing better to name
+		}
 		if foreground || at != nil && (at.Role != "AXWebArea" || at.Rich) {
 			return at, nil
 		}
@@ -104,14 +105,11 @@ func (f axField) splice(line string) error {
 	return platform.AXSpliceValue(f.t.app.PID, f.t.win.ID, f.n.ID, line)
 }
 
-// keys types a password of a Chromium page one character at a time, as a password field has no
-// input method. An event with two or more characters is what an input method commits, to
-// Chromium, which drops that while the window is not the key window of its app
-// (WidgetBase::ImeCommitText): three times of four, more of a password typed after what was
-// there did not arrive (Chrome 154, 2026-12-12).
+// keys types a password of a Chromium page one character at a time, as a password field has
+// no input method (see PagesDropStrings).
 func (f axField) keys(line string) {
 	pid := f.t.app.PID
-	if secret(f.n) && f.n.Web && platform.Chromium(pid) {
+	if platform.PagesDropStrings && secret(f.n) && f.n.Web && platform.Chromium(pid) {
 		typeRunes(pid, line, platform.Keymap())
 		return
 	}
@@ -119,13 +117,19 @@ func (f axField) keys(line string) {
 }
 
 func (f axField) enter() {
-	pressCombo(f.t.app.PID, KeyCombo{Code: 36})
+	pressCombo(f.t.app.PID, KeyCombo{Code: platform.KeyReturn})
 	time.Sleep(60 * time.Millisecond)
 }
 
 // ready looks whether the text field has the focus. An app that tells nothing of its focus
 // gets text all the same, but no password.
 func (f axField) ready() error {
+	if platform.BesideUser(f.t.win.ID) {
+		return errBeside
+	}
+	if err := f.t.reached(f.n); err != nil {
+		return err
+	}
 	keyForKeys(f.t)
 	where, err := f.focus()
 	if where == untold && secret(f.n) {
@@ -140,23 +144,13 @@ func (f axField) focus() (destination, error) {
 	if f.n == nil || !f.n.TextInput {
 		return intoField, nil
 	}
-	pid, wid := f.t.app.PID, f.t.win.ID
 	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(40 * time.Millisecond) {
 		n := *f.n
 		n.Focused = false // as it was when the agent looked
-		if now, err := platform.AXInfo(pid, wid, f.n.ID); err == nil {
+		if now, err := platform.AXInfo(f.t.app.PID, f.t.win.ID, f.n.ID); err == nil {
 			n = *now
 		}
-		at := platform.AXFocused(pid, wid)
-		where := keysGo(&n, at)
-		if where == elsewhere && at.Web && !at.TextInput && at.Role != "AXWebArea" {
-			switch platform.AXSuggestionOf(pid, wid, at.ID, f.n.ID) {
-			case 1:
-				where = intoField
-			case -1:
-				where = untold
-			}
-		}
+		where, at := f.look(&n)
 		switch {
 		case where == intoField:
 			return where, nil
@@ -169,8 +163,58 @@ func (f axField) focus() (destination, error) {
 	}
 }
 
+// look is where keys go this moment, and the element the app names as its focused one. n is
+// the field as it reads now.
+func (f axField) look(n *platform.Node) (destination, *platform.Node) {
+	pid, wid := f.t.app.PID, f.t.win.ID
+	at := platform.AXFocused(pid, wid)
+	where := keysGo(n, at)
+	if where == elsewhere && at.Web && !at.TextInput && at.Role != "AXWebArea" {
+		switch platform.AXSuggestionOf(pid, wid, at.ID, f.n.ID) {
+		case 1:
+			where = intoField
+		case -1:
+			where = untold
+		}
+	}
+	return where, at
+}
+
+// holdsKeys reports whether the field has the keyboard already. It then keeps its caret, and
+// the selection the text is to replace, which the click that gives a field the focus drops:
+// with all of a file's name selected, the new name went in behind the old (VS Code on
+// Windows 11, 2026-12-12).
+func (f axField) holdsKeys() bool {
+	if f.n == nil || !f.n.TextInput {
+		return false
+	}
+	now, err := platform.AXInfo(f.t.app.PID, f.t.win.ID, f.n.ID)
+	if err != nil || !now.Focused {
+		return false
+	}
+	where, _ := f.look(now)
+	return where == intoField
+}
+
 // secret reports a password field.
 func secret(n *platform.Node) bool { return n.Sub == "AXSecureTextField" }
+
+// relays reports a page's field that passes on what is typed and keeps none of it: the
+// hidden field of a code editor (Monaco: an editing context, or a text area before) and of a
+// terminal (xterm.js). Written as a value, text stays in a terminal's field and never
+// reaches the terminal, three times of three; of a code editor nothing can be read back, and
+// text that had arrived was reported as failed (VS Code on Windows 11, 2026-12-12).
+func relays(n *platform.Node) bool {
+	if n == nil || !n.Web || !n.TextInput {
+		return false
+	}
+	for _, c := range strings.Fields(n.Classes) {
+		if c == "native-edit-context" || c == "inputarea" || c == "xterm-helper-textarea" {
+			return true
+		}
+	}
+	return false
+}
 
 // destination is where keys sent to an app go, by what it says of its focus.
 type destination int
@@ -245,6 +289,37 @@ func writeSecret(f textField, web bool, text string) (string, error) {
 	return method, nil
 }
 
+// typeRelayed types into a field that relays what it gets. Nothing can be read back, so each
+// line is sent once, while the field has the focus.
+func typeRelayed(f textField, text string) error {
+	for i, line := range strings.Split(text, "\n") {
+		if err := f.ready(); err != nil {
+			if i == 0 {
+				return fmt.Errorf("%w; nothing was typed", err)
+			}
+			return fmt.Errorf("%w; the lines up to line %d were typed, the rest was not", err, i)
+		}
+		if i > 0 {
+			f.enter()
+		}
+		if line != "" {
+			f.keys(line)
+		}
+	}
+	return nil
+}
+
+// unread has the state say that nothing confirms the text, with the picture to see it in:
+// told that the typing had failed, an agent typed it all again (Codex in VS Code, 2026-12-12).
+func (o *stateOpts) unread() {
+	if o.shot == shotIfUnchanged {
+		o.shot = shotAlways
+	}
+	if o.probe != nil {
+		o.probe.unread = true
+	}
+}
+
 // judge has the state tell whether the text reached the field, by the field itself.
 func (o *stateOpts) judge(t target, n *platform.Node, named bool, blank []byte) {
 	if secret(n) {
@@ -303,22 +378,10 @@ func fieldRect(t target, n *platform.Node) image.Rectangle {
 
 // fieldChanged reports whether more than a blinking caret differs inside r.
 func fieldChanged(before, after []byte, r image.Rectangle) bool {
-	const caretWidth = 4 // pixels, at most
-	a, err1 := png.Decode(bytes.NewReader(before))
-	b, err2 := png.Decode(bytes.NewReader(after))
-	if err1 != nil || err2 != nil || a.Bounds() != b.Bounds() {
+	a, b, ok := decodePair(before, after)
+	if !ok {
 		return false
 	}
-	var box image.Rectangle
-	n := 0
-	r = r.Intersect(a.Bounds())
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			if colorDistance(a.At(x, y), b.At(x, y)) > 40 {
-				n++
-				box = box.Union(image.Rect(x, y, x+1, y+1))
-			}
-		}
-	}
-	return n >= 8 && box.Dx() > caretWidth
+	c := changeIn(a, b, r.Intersect(a.Bounds()))
+	return c.n >= 8 && c.box.Dx() > caretWidth
 }

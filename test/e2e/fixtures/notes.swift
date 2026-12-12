@@ -51,8 +51,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         fixtureItem.submenu = NSMenu(title: "Fixture")
         fixtureItem.submenu?.addItem(withTitle: "Increment", action: #selector(add), keyEquivalent: "i")
         fixtureItem.submenu?.addItem(withTitle: "Come Forward", action: #selector(comeForward), keyEquivalent: "")
+        fixtureItem.submenu?.addItem(withTitle: "Come Forward Twice", action: #selector(comeForwardTwice), keyEquivalent: "")
         fixtureItem.submenu?.addItem(withTitle: "Delete Item", action: #selector(deleteItem), keyEquivalent: "")
         fixtureItem.submenu?.addItem(withTitle: "Open Panel", action: #selector(openPanel), keyEquivalent: "")
+        fixtureItem.submenu?.addItem(withTitle: "Save Sheet", action: #selector(saveSheet), keyEquivalent: "")
         menu.addItem(fixtureItem)
         NSApp.mainMenu = menu
 
@@ -124,6 +126,17 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         dump()
     }
 
+    // The system's save panel as a sheet of the window, in the folder of the state file.
+    @objc func saveSheet() {
+        let save = NSSavePanel()
+        save.directoryURL = URL(fileURLWithPath: statePath).deletingLastPathComponent()
+        save.nameFieldStringValue = "draft.txt"
+        save.prompt = "Keep"
+        save.beginSheetModal(for: window) { [unowned self] answer in
+            if answer == .OK, let url = save.url { try? body.string.write(to: url, atomically: true, encoding: .utf8) }
+        }
+    }
+
     @objc func closePanel() {
         panel?.close()
         panel = nil
@@ -133,6 +146,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
     // Like an app raising a dialog: it brings itself forward a moment after an action.
     @objc func comeForward() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.activate(ignoringOtherApps: true) }
+    }
+
+    @objc func comeForwardTwice() {
+        comeForward()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { NSApp.activate(ignoringOtherApps: true) }
     }
 
     @objc func deleteItem() {

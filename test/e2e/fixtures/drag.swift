@@ -1,6 +1,6 @@
 // AppKit fixture for presses that move or last: a slider, text to select, a pad that records
-// the pointer events it gets, a box that takes a long press, and an item to drag and drop
-// onto a well in the same window. Every change is mirrored to a JSON file.
+// the pointer events it gets, a list to select in, a box that takes a long press, and an item
+// to drag and drop onto a well in the same window. Every change is mirrored to a JSON file.
 // Arguments: <state.json> <x> <y> <w> <h>, a global top-left frame.
 import AppKit
 
@@ -8,7 +8,7 @@ let args = CommandLine.arguments
 let statePath = args[1]
 let frame = (x: Double(args[2])!, y: Double(args[3])!, w: Double(args[4])!, h: Double(args[5])!)
 var state: [String: Any] = ["slider": 0.0, "selection": [0, 0], "downs": 0, "drags": 0, "ups": 0, "flags": 0,
-                            "heldMs": 0, "longPress": 0, "dropped": "", "dragEnded": -1]
+                            "heldMs": 0, "longPress": 0, "rows": [String](), "dropped": "", "dragEnded": -1]
 
 func dump() {
     try? JSONSerialization.data(withJSONObject: state).write(to: URL(fileURLWithPath: statePath))
@@ -109,7 +109,8 @@ final class Well: NSView {
     }
 }
 
-final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    let rows = ["Row one", "Row two", "Row three"]
     var window: NSWindow!
     var slider: NSSlider!
 
@@ -137,9 +138,25 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
         source.setAccessibilityRole(.group)
         source.setAccessibilityLabel("Item")
         let well = Well(frame: NSRect(x: w - 136, y: 16, width: 120, height: 80))
-        [slider, text, pad, hold, source, well].forEach { v.addSubview($0) }
+        let list = NSTableView(frame: NSRect(x: 16, y: 108, width: w - 32, height: 100))
+        list.addTableColumn(NSTableColumn(identifier: .init("name")))
+        list.allowsMultipleSelection = true
+        list.dataSource = self
+        list.delegate = self
+        [slider, text, pad, list, hold, source, well].forEach { v.addSubview($0) }
         window.contentView = v
         window.orderFrontRegardless()
+        dump()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        NSTextField(labelWithString: rows[row])
+    }
+
+    func tableViewSelectionDidChange(_ n: Notification) {
+        state["rows"] = (n.object as! NSTableView).selectedRowIndexes.map { rows[$0] }
         dump()
     }
 

@@ -16,10 +16,11 @@ import (
 
 	"ucu/internal/daemon"
 	"ucu/internal/engine"
+	"ucu/internal/platform"
 	"ucu/internal/version"
 )
 
-const instructions = "Operate macOS apps in the background. To learn what is open, call list_apps (apps and how many windows each has) or " +
+var instructions = "Operate " + platform.SystemName + " apps in the background. To learn what is open, call list_apps (apps and how many windows each has) or " +
 	"list_windows without an app (every window's title), never app by app. To work in an app, start with get_app_state; " +
 	"act with element ids or screenshot-pixel x,y from that state. Actions never activate the app or move " +
 	"the user's pointer, and each returns the new state with a Result line saying whether it visibly worked " +

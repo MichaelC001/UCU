@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -86,7 +87,7 @@ func (e noWindowError) Error() string {
 // they are left to open_app, which waits for the user to pause; an app that takes the
 // keyboard anyway is sent back behind the user's.
 func reopen(app platform.App) bool {
-	if app.Path == "" || platform.SelfActivates(app.Path) {
+	if app.Path == "" || !platform.LaunchAsksRunning || platform.SelfActivates(app.Path) {
 		return false
 	}
 	// An app that gave no window when asked is not asked again for 30 s: each asking
@@ -100,13 +101,13 @@ func reopen(app platform.App) bool {
 	if recent {
 		return false
 	}
-	prev := platform.KeyboardPID()
+	prev := frontNow()
 	if _, _, err := platform.LaunchApp(app.Path); err != nil {
 		return false
 	}
 	giveBack := func() {
-		if prev != 0 && prev != app.PID && platform.KeyboardPID() == app.PID {
-			_ = platform.Activate(prev, 0)
+		if prev.pid != 0 && prev.pid != app.PID && platform.KeyboardPID() == app.PID {
+			prev.restore()
 		}
 	}
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -120,14 +121,30 @@ func reopen(app platform.App) bool {
 	return false
 }
 
+// runningNow names the running apps where a call named none, or one that is not among them:
+// an agent whose user said "计算器" looked for an app Windows shows as Calculator in a
+// terminal, not with list_apps (Codex, 2026-12-12).
+func runningNow(apps []platform.App) string {
+	names := make([]string, len(apps))
+	for i, a := range apps {
+		names[i] = a.Name
+	}
+	sort.Strings(names)
+	names = slices.Compact(names)
+	if more := len(names) - 30; more > 0 {
+		names = append(names[:30], fmt.Sprintf("%d more", more))
+	}
+	return "Running now: " + strings.Join(names, ", ")
+}
+
 func resolveApp(spec string) (platform.App, error) {
 	spec = strings.TrimSpace(spec)
-	if spec == "" {
-		return platform.App{}, errors.New("app is required (name, bundle id, or pid)")
-	}
 	apps, err := platform.Apps()
 	if err != nil {
 		return platform.App{}, err
+	}
+	if spec == "" {
+		return platform.App{}, errors.New("app is required (name, " + platform.AppID + ", or pid). " + runningNow(apps))
 	}
 	if pid, err := strconv.Atoi(spec); err == nil {
 		for _, a := range apps {
@@ -151,19 +168,26 @@ func resolveApp(spec string) (platform.App, error) {
 		return out
 	}
 	// Localized names differ from the bundle's file name ("计算器" is Calculator.app);
-	// accept either.
+	// accept either. On Windows the file is the program (notepad.exe).
 	fileName := func(a platform.App) string {
-		return strings.ToLower(strings.TrimSuffix(filepath.Base(a.Path), ".app"))
+		base := filepath.Base(a.Path)
+		return strings.ToLower(strings.TrimSuffix(base, filepath.Ext(base)))
 	}
-	for _, pred := range []func(platform.App) bool{
+	called, known := platform.CalledAs(spec)
+	preds := []func(platform.App) bool{
 		func(a platform.App) bool {
-			return strings.ToLower(a.Name) == want || strings.ToLower(a.BundleID) == want || fileName(a) == want
+			return strings.ToLower(a.Name) == want || strings.ToLower(a.BundleID) == want || fileName(a) == want || strings.ToLower(a.Path) == want
 		},
-		func(a platform.App) bool {
-			return strings.HasPrefix(strings.ToLower(a.Name), want) || strings.HasPrefix(fileName(a), want)
-		},
-		func(a platform.App) bool { return strings.Contains(strings.ToLower(a.Name), want) },
-	} {
+		func(a platform.App) bool { return called(platform.NamesOf(a)) },
+	}
+	if !known {
+		preds = append(preds,
+			func(a platform.App) bool {
+				return strings.HasPrefix(strings.ToLower(a.Name), want) || strings.HasPrefix(fileName(a), want)
+			},
+			func(a platform.App) bool { return strings.Contains(strings.ToLower(a.Name), want) })
+	}
+	for _, pred := range preds {
 		found := match(pred)
 		if len(found) == 1 {
 			return found[0], nil
@@ -173,11 +197,16 @@ func resolveApp(spec string) (platform.App, error) {
 			for _, a := range found {
 				names = append(names, fmt.Sprintf("%s (pid %d)", a.Name, a.PID))
 			}
-			return platform.App{}, fmt.Errorf("%q matches several apps: %s; pass the pid", spec, strings.Join(names, ", "))
+			return platform.App{}, severalError(fmt.Sprintf("%q matches several apps: %s; pass the pid", spec, strings.Join(names, ", ")))
 		}
 	}
-	return platform.App{}, fmt.Errorf("app %q is not running; use list_apps, or open_app to start it", spec)
+	return platform.App{}, fmt.Errorf("app %q %s; open_app starts it. If that is the title of a window, list_windows without app tells whose it is. %s", spec, platform.NotListed, runningNow(apps))
 }
+
+// severalError is a name more than one running app goes by.
+type severalError string
+
+func (e severalError) Error() string { return string(e) }
 
 // minWindowEdge is the size below which a window is a tooltip or a helper of its app.
 const minWindowEdge = 40
@@ -297,9 +326,4 @@ func windowNamed(all []platform.Window, spec string) (platform.Window, bool) {
 }
 
 // appKey identifies an app for locking and approvals.
-func appKey(a platform.App) string {
-	if a.BundleID != "" {
-		return a.BundleID
-	}
-	return a.Path
-}
+func appKey(a platform.App) string { return platform.Identity(a.BundleID, a.Path) }

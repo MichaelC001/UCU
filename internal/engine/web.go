@@ -228,32 +228,50 @@ func (e *Engine) aim(session string, at browser.At, element int) bool {
 	if err != nil || !spot.Visible {
 		return false
 	}
-	wid := browserWindow(e.Browser.PID(), spot.Window)
-	if wid == 0 {
+	v := browserWindow(e.Browser.PID(), spot.Window)
+	if v.win.ID == 0 {
 		return false
 	}
-	e.moveCursor(session, spot.X, spot.Y, wid)
+	x, y := v.toScreen(spot.X, spot.Y)
+	e.moveCursor(session, x, y, v.win.ID)
 	return true
+}
+
+// browserView is a window of the browser as the extension describes it (ext, in the
+// browser's coordinates) and as the screen has it (win).
+type browserView struct {
+	win   platform.Window
+	ext   browser.Rect
+	scale float64
+}
+
+// toScreen maps a point of the browser's coordinates onto the screen. On Windows those
+// coordinates are the monitor's pixels over its scale, and the extension's frame includes
+// the window's invisible borders: the page is placed from the left and bottom edges of the
+// visible frame, which it touches. On macOS both frames are the same, in points.
+func (v browserView) toScreen(x, y float64) (float64, float64) {
+	return v.win.X + (x-v.ext.X)*v.scale, v.win.Y + v.win.H - (v.ext.Y+v.ext.H-y)*v.scale
 }
 
 // browserWindow finds the window the extension describes by its frame among the
 // browser's own windows: the one covering most of it. A full-screen window keeps its
-// toolbar in a separate, smaller window.
-func browserWindow(pid int, b browser.Rect) uint32 {
+// toolbar in a separate, smaller window. win.ID is 0 when none is found.
+func browserWindow(pid int, b browser.Rect) browserView {
 	if pid == 0 {
-		return 0
+		return browserView{}
 	}
 	wins, err := platform.Windows(pid)
 	if err != nil {
-		return 0
+		return browserView{}
 	}
-	var best uint32
+	var best browserView
 	bestArea := 0.0
 	for _, w := range wins {
-		ow := min(b.X+b.W, w.X+w.W) - max(b.X, w.X)
-		oh := min(b.Y+b.H, w.Y+w.H) - max(b.Y, w.Y)
+		s := platform.BrowserScale(w.ID)
+		ow := min((b.X+b.W)*s, w.X+w.W) - max(b.X*s, w.X)
+		oh := min((b.Y+b.H)*s, w.Y+w.H) - max(b.Y*s, w.Y)
 		if ow > 0 && oh > 0 && ow*oh > bestArea {
-			best, bestArea = w.ID, ow*oh
+			best, bestArea = browserView{win: w, ext: b, scale: s}, ow*oh
 		}
 	}
 	return best

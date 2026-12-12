@@ -5,7 +5,9 @@ package e2e
 import (
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -77,6 +79,38 @@ func TestMenus(t *testing.T) {
 	call(t, "press_key", map[string]any{"app": app, "key": "Escape", "screenshot": false})
 }
 
+// A save panel is a sheet with a window of its own, which the app does not list among its
+// windows: read by that window it gave only recognized text (2026-12-13). A file is saved
+// through it from the background, named in the window UCU said had opened.
+func TestSavePanel(t *testing.T) {
+	statePath, pid, win := launchNotes(t)
+	app := strconv.Itoa(pid)
+	since := time.Now()
+	call(t, "invoke_menu", map[string]any{"app": app, "path": "Fixture > Save Sheet", "screenshot": false})
+	var sheet string
+	eventually(t, "the panel opened", func() bool {
+		wins, _ := platform.Windows(pid)
+		for _, w := range wins {
+			if w.ID != win.ID && w.Onscreen && w.W > 200 && w.H > 100 {
+				sheet = strconv.Itoa(int(w.ID))
+			}
+		}
+		return sheet != ""
+	})
+	time.Sleep(time.Second)
+	out := call(t, "get_app_state", map[string]any{"app": app, "window": sheet, "screenshot": false})
+	t.Log(out)
+	st := parseState(out)
+	name := "kept-" + sheet + ".txt"
+	t.Log(call(t, "set_value", map[string]any{"app": app, "window": sheet, "element": st.find(t, "textfield", "").ID, "value": name, "screenshot": false}))
+	t.Log(call(t, "click", map[string]any{"app": app, "window": sheet, "element": st.find(t, "button", "Keep").ID, "screenshot": false}))
+	eventually(t, "the file was saved under the new name", func() bool {
+		_, err := os.Stat(filepath.Join(filepath.Dir(statePath), name))
+		return err == nil
+	})
+	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
 func TestForeground(t *testing.T) {
 	needsFocus(t)
 	statePath, pid, win := launchNotes(t)
@@ -110,6 +144,40 @@ func TestForeground(t *testing.T) {
 	}
 	if clipboardHash() != clip {
 		t.Error("clipboard not restored")
+	}
+}
+
+// An app that comes forward by itself after a background action is sent back each time; one
+// the user just opened with Return, as from a launcher, stays.
+func TestComesForward(t *testing.T) {
+	needsFocus(t)
+	_, pid, _ := launchNotes(t)
+	app := strconv.Itoa(pid)
+	standInForUser(t)
+	user, _ := frontApp()
+	menu := func(item string) map[string]any {
+		return map[string]any{"app": app, "path": "Fixture > " + item, "screenshot": false}
+	}
+
+	call(t, "invoke_menu", menu("Come Forward Twice"))
+	time.Sleep(2500 * time.Millisecond)
+	if now, _ := frontApp(); now != user {
+		t.Errorf("the second time was not undone: front is %d, expected %d", now, user)
+	}
+
+	spec := strconv.Itoa(user) // the stand-in: its text takes a Return in silence
+	call(t, "click", map[string]any{"app": spec, "element": getState(t, spec).find(t, "textarea", "Body").ID, "screenshot": false})
+	done := make(chan bool)
+	go func() { callMaybe(t, "invoke_menu", menu("Come Forward")); close(done) }()
+	time.Sleep(300 * time.Millisecond) // it comes forward half a second after it is asked to
+	platform.HIDCombo(platform.KeyReturn, 0)
+	<-done
+	time.Sleep(2500 * time.Millisecond)
+	if now, _ := frontApp(); now != pid {
+		t.Errorf("an app opened with Return was sent back: front is %d, expected %d", now, pid)
+	}
+	if err := platform.Activate(user, 0); err != nil {
+		t.Log(err)
 	}
 }
 

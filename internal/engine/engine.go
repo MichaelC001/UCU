@@ -1,4 +1,4 @@
-// Package engine implements the computer-use tools on top of the platform package.
+// Package engine implements the computer-use tools on top of the macos package.
 package engine
 
 import (
@@ -130,7 +130,11 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 		}
 		defer func() { rec.save(tool, args, m, r) }()
 	}
-	return spec.run(e, session, run)
+	r = spec.run(e, session, run)
+	if e.ctx.Err() != nil { // the agent gave the call up, and may not come back to what it opened
+		e.menus.closeOf(session)
+	}
+	return r
 }
 
 // appTurn is one app's turn: calls on the app take it one at a time.
@@ -161,7 +165,7 @@ func (e *Engine) turnOf(key string) *appTurn {
 	return t.(*appTurn)
 }
 
-// lockApp takes the turn of one app (a bundle id, or "desktop") for a call of a session.
+// lockApp takes the turn of one app (appKey, or "desktop") for a call of a session.
 func (e *Engine) lockApp(key, session string) func() {
 	t := e.turnOf(key)
 	t.take(session)
@@ -175,8 +179,12 @@ func (e *Engine) clientOf(session string) string {
 }
 
 // yieldToUser waits while the user is typing or clicking in the target app itself.
-// Apps the user is not using are never blocked: their input is not shared with ours.
+// Apps the user is not using are never blocked: their input is not shared with ours. An app
+// the system keeps UCU from operating is refused here, before every action.
 func yieldToUser(pid int, name string) error {
+	if err := platform.Reachable(pid); err != nil {
+		return err
+	}
 	if platform.FrontmostPID() != pid {
 		return nil
 	}
@@ -221,8 +229,9 @@ func (e *Engine) cursorFail(session string) {
 // and records the window so the result can say whether the action did anything.
 func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	e.menus.touch(t.app.PID)
+	platform.KeysFor(t.app.PID, t.win.ID)
 	if !opt.takesFocus {
-		guardFocus(t.app.PID)
+		guardFocus(t)
 	}
 	if opt.shot == shotIfUnchanged && e.rec.Load() != nil {
 		opt.shot = shotAlways // a recording keeps a picture of every step
@@ -234,4 +243,5 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	// is sent anyway, or when the action goes to bare coordinates the elements cannot confirm.
 	compare := opt.shot == shotAlways || opt.shot == shotIfUnchanged && opt.blind
 	opt.probe = e.takeProbe(t, gx, gy, point, compare)
+	opt.putBacks = platform.PutBacks(t.app.PID)
 }

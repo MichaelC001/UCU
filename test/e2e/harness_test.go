@@ -280,12 +280,17 @@ var frontPID = regexp.MustCompile(`\bpid"?\s*=\s*"?(\d+)`)
 // frontApp returns the pid and bundle path of the app in front, read fresh from
 // LaunchServices (this process has no AppKit run loop to keep NSWorkspace current).
 func frontApp() (int, string) {
-	asn, err := exec.Command("lsappinfo", "front").Output()
-	if err != nil {
-		panic(err)
+	var m [][]byte
+	var out []byte
+	// No app is in front for a moment after the one that was has ended.
+	for end := time.Now().Add(2 * time.Second); m == nil && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		asn, err := exec.Command("lsappinfo", "front").Output()
+		if err != nil {
+			panic(err)
+		}
+		out, _ = exec.Command("lsappinfo", "info", "-only", "pid", strings.TrimSpace(string(asn))).Output()
+		m = frontPID.FindSubmatch(out)
 	}
-	out, _ := exec.Command("lsappinfo", "info", "-only", "pid", strings.TrimSpace(string(asn))).Output()
-	m := frontPID.FindSubmatch(out)
 	if m == nil { // every check that the front stayed would pass, 0 being 0
 		panic(fmt.Sprintf("lsappinfo tells no pid: %q", out))
 	}

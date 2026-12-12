@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,12 +25,7 @@ func (e *Engine) openURL(session string, a urlArgs) Result {
 	a.URL = withScheme(a.URL)
 	if a.App != "" {
 		if t, err := resolveTarget(a.App, a.Window); err == nil {
-			if a.NewTab {
-				if err := e.inUserPause(func() error { return newTab(t) }); err != nil {
-					return errorResult("%v", err)
-				}
-			}
-			return e.navigateCurrent(session, a, t)
+			return e.navigate(session, a, t)
 		}
 	}
 	var pid int
@@ -41,6 +37,9 @@ func (e *Engine) openURL(session string, a urlArgs) Result {
 	})
 	if err != nil {
 		return errorResult("%v", err)
+	}
+	if platform.Chromium(pid) {
+		e.Browser.Expect()
 	}
 	t, err := resolveTarget(strconv.Itoa(pid), "")
 	if err != nil {
@@ -57,16 +56,17 @@ func (e *Engine) inUserPause(step func() error) error {
 	if err := waitUserIdle(); err != nil {
 		return err
 	}
-	prev := platform.KeyboardPID()
+	prev := frontNow()
 	err := step()
-	if now := platform.KeyboardPID(); prev != 0 && now != prev {
-		_ = platform.Activate(prev, 0)
+	if frontNow() != prev {
+		prev.restore()
 	}
 	return err
 }
 
 // newTab presses the browser's new-tab button: the first button after the last tab of
-// the tab strip (tabs are radio buttons; the close buttons inside them are skipped).
+// the tab strip (tabs are radio buttons, on Windows tabs; the close buttons inside them are
+// skipped).
 func newTab(t target) error {
 	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
@@ -74,7 +74,7 @@ func newTab(t target) error {
 	}
 	last := -1
 	for i, n := range snap.Nodes {
-		if n.Role == "AXRadioButton" && !n.Web {
+		if (n.Role == "AXRadioButton" || n.Role == "AXTab") && !n.Web {
 			last = i
 		}
 	}
@@ -109,30 +109,178 @@ func withScheme(u string) string {
 	return "https://" + u
 }
 
-func (e *Engine) navigateCurrent(session string, a urlArgs, t target) Result {
-	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+// navigate writes the address into the browser's front tab, or into one it opens for it.
+// What forbids that is settled before the tab is opened: beside the user, a tab was opened
+// and then left empty (Edge and Chrome on Windows, 2026-12-12).
+func (e *Engine) navigate(session string, a urlArgs, t target) Result {
+	if err := t.yield(nil); err != nil {
+		return errorResult("%v", err)
+	}
+	beside, err := e.takeFront(t, &a.appArgs, focusNeed{what: "Going to a page here", web: "browser_navigate"})
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	field := addressField(snap.Nodes)
-	if field == nil {
-		return errorResult("no address field found in the toolbar of %s; leave out app to open the address in the default browser", t.app.Name)
-	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
-		return errorResult("%v", err)
+	if a.NewTab && !a.Foreground { // the browser comes forward for it
+		if err := e.inUserPause(func() error { return newTab(t) }); err != nil {
+			return errorResult("%v", err)
+		}
 	}
 	opt := a.optsFor(session, true)
 	e.begin(t, 0, 0, false, &opt)
-	e.moveCursor(session, field.X+field.W/2, field.Y+field.H/2, t.win.ID)
-	_ = platform.AXFocus(t.app.PID, t.win.ID, field.ID)
-	if err := platform.AXSetValue(t.app.PID, t.win.ID, field.ID, a.URL); err != nil {
-		e.cursorFail(session)
-		return errorResult("could not write the address: %v", err)
+	var before []string
+	enter := func() error {
+		if a.NewTab && a.Foreground {
+			if err := newTab(t); err != nil {
+				return err
+			}
+		}
+		snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+		if err != nil {
+			return err
+		}
+		field := addressField(snap.Nodes)
+		if field == nil {
+			return fmt.Errorf("no address field found in the toolbar of %s; leave out app to open the address in the default browser", t.app.Name)
+		}
+		before = pageAddresses(t)
+		if a.NewTab {
+			before = append(before, "about:blank") // what it holds, whether it tells or not
+		}
+		e.moveCursor(session, field.X+field.W/2, field.Y+field.H/2, t.win.ID)
+		// Chrome on Windows, behind other windows, took the address but kept the focus in the
+		// page, which then got the Return (2026-12-12).
+		if err := focusElement(t, field); err != nil {
+			return fmt.Errorf("could not focus the address field: %w", err)
+		}
+		if err := platform.AXSetValue(t.app.PID, t.win.ID, field.ID, a.URL); err != nil {
+			return fmt.Errorf("could not write the address: %w", err)
+		}
+		time.Sleep(80 * time.Millisecond)
+		if a.Foreground {
+			if err := t.keysHere(); err != nil {
+				return fmt.Errorf("%w; the address is in the address field, and Return was not pressed", err)
+			}
+			platform.HIDCombo(platform.KeyReturn, 0)
+		} else {
+			pressCombo(t.app.PID, KeyCombo{Code: platform.KeyReturn})
+		}
+		return nil
 	}
-	time.Sleep(80 * time.Millisecond)
-	pressCombo(t.app.PID, KeyCombo{Code: 36})
+	if a.Foreground {
+		err = e.inForeground(t, nil, enter)
+	} else {
+		err = enter()
+	}
+	if err != nil {
+		e.cursorFail(session)
+		return errorResult("%v", err)
+	}
+	did := "Navigated the current tab of %s to %s."
+	if a.NewTab {
+		did = "Opened a new tab of %s at %s."
+	}
+	if shown := wentTo(t, before, a.URL); shown != pageNew {
+		did = "Wrote into the address field of %s and pressed Return: %s."
+		if a.NewTab {
+			did = "Opened a new tab of %s, wrote into the address field and pressed Return: %s."
+		}
+		seen := "the window still shows the page it showed before"
+		if shown == pageUntold {
+			seen = "the browser does not tell whether it shows another page now"
+		}
+		opt.verdict = "Result: not confirmed: " + seen + ". It may be slow to load, or the address a download: look again before going on. If nothing comes of it, click in the page and open the address once more."
+	}
 	time.Sleep(700 * time.Millisecond)
-	return e.state(t, fmt.Sprintf("Navigated the current tab of %s to %s.", t.app.Name, a.URL), opt)
+	return e.state(t, fmt.Sprintf(did, t.app.Name, a.URL)+beside, opt)
+}
+
+// pageAddresses are the addresses of the pages a browser window shows: its tab's, and a side
+// panel's. Pages inside a page are left out.
+func pageAddresses(t target) []string {
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	if err != nil {
+		return nil
+	}
+	var found []string
+	inside := -1 // the depth of the page the nodes are in
+	for _, n := range snap.Nodes {
+		if inside >= 0 && n.Depth > inside {
+			continue
+		}
+		inside = -1
+		if n.Role == "AXWebArea" {
+			found, inside = append(found, platform.AXWebURL(t.app.PID, t.win.ID, n.ID)), n.Depth
+		}
+	}
+	return found
+}
+
+// shownPage is what a window shows after an address was entered.
+type shownPage int
+
+const (
+	pageOld    shownPage = iota
+	pageNew              // another page than before, or the one asked for
+	pageUntold           // the browser names no page, or named none before
+)
+
+// wentTo waits until the window shows the page asked for, or another than before: an address
+// that stayed in the address field was reported as gone to (Edge and Chrome on Windows,
+// 2026-12-12).
+func wentTo(t target, before []string, url string) shownPage {
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(150 * time.Millisecond) {
+		shown := pageShown(before, pageAddresses(t), url)
+		if shown == pageNew || time.Now().After(deadline) {
+			return shown
+		}
+	}
+}
+
+// pageShown compares the addresses a window shows with those before. The page a new tab
+// begins with may come a moment late, and is none to have gone to.
+func pageShown(before, now []string, url string) shownPage {
+	tells := func(addresses []string) bool {
+		return slices.ContainsFunc(addresses, func(at string) bool { return at != "" })
+	}
+	if slices.ContainsFunc(now, func(at string) bool { return sameAddress(at, url) }) {
+		return pageNew
+	}
+	if !tells(before) || !tells(now) {
+		return pageUntold
+	}
+	if slices.ContainsFunc(now, func(at string) bool { return at != "" && !emptyTab(at) && !slices.Contains(before, at) }) {
+		return pageNew
+	}
+	return pageOld
+}
+
+// emptyTab reports the address of the page a browser opens a new tab with. Edge's is a site.
+func emptyTab(address string) bool {
+	if strings.HasPrefix(address, "https://ntp.msn.com/") {
+		return true
+	}
+	scheme, page, _ := strings.Cut(address, ":")
+	switch scheme {
+	case "about":
+		return page == "blank" || page == "newtab" || page == "home"
+	case "http", "https", "file":
+		return false
+	}
+	for _, name := range []string{"newtab", "new-tab", "-ntp", "startpage"} {
+		if strings.Contains(page, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameAddress compares addresses as a browser shows and as an agent writes them.
+func sameAddress(a, b string) bool {
+	plain := func(u string) string {
+		u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
+		return strings.TrimSuffix(strings.TrimPrefix(u, "www."), "/")
+	}
+	return plain(a) == plain(b)
 }
 
 // addressField finds a browser's address bar: the first text field outside the page,

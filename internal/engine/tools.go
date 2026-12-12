@@ -4,7 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+
+	"ucu/internal/platform"
 )
+
+// sk is the modifier of shortcuts in key combinations: cmd on macOS, ctrl on Windows.
+const sk = platform.ShortcutKey
 
 // ToolSpec is a tool as advertised over MCP, and how the engine runs its calls.
 type ToolSpec struct {
@@ -28,8 +33,9 @@ type ToolSpec struct {
 type admission int
 
 const (
-	byApp          admission = iota // the app the arguments name ("desktop": the screen); none named, pausing and the locked screen only
+	byApp          admission = iota // the running app the arguments name ("desktop": the screen); none named, pausing and the locked screen only
 	byScreen                        // the whole screen
+	byAppToOpen                     // the app named, running or not
 	byAppOrBrowser                  // the app named, else the browser that opens the address
 	byAppOrTitles                   // the app named, else the titles of every app's windows
 	bySelf                          // the tool applies them itself: a batch to each step, a browser tool to each site
@@ -98,8 +104,8 @@ func with(props map[string]any, extra map[string]any) map[string]any {
 }
 
 var (
-	pApp        = prop("string", "App name, bundle id or pid.")
-	pAppOrDesk  = prop("string", "App name, bundle id or pid; \"desktop\" for get_desktop_state ids.")
+	pApp        = prop("string", "App name, "+platform.AppID+" or pid.")
+	pAppOrDesk  = prop("string", "App name, "+platform.AppID+" or pid; \"desktop\" for get_desktop_state ids.")
 	pWindow     = prop("string", "Window id or title (default: the front one).")
 	pElement    = prop("integer", "Element id from a state.")
 	pX          = prop("number", "Screenshot pixel x.")
@@ -134,7 +140,8 @@ var Tools = []ToolSpec{
 			"overview": prop("boolean", "Shallow listing; containers show how many elements they hold."),
 			"ocr":      prop("boolean", "Force (true) or skip (false) text recognition; default runs it when the tree is sparse."),
 			"annotate": prop("boolean", "Draw each actionable element's box and id on the screenshot."),
-			"zoom":     prop("array", "[x, y, width, height] in screenshot pixels: that region at full resolution, to read small text. Actions still use the normal screenshot's coordinates."),
+			"zoom": with(prop("array", "[x, y, width, height] in screenshot pixels: that region at full resolution, to read small text. Actions still use the normal screenshot's coordinates."),
+				map[string]any{"items": prop("number", ""), "minItems": 4, "maxItems": 4}),
 		})),
 		Annotations: readOnly,
 		run:         bind((*Engine).getAppState),
@@ -185,10 +192,11 @@ var Tools = []ToolSpec{
 			"Clicking a text field focuses it. Returns the new state.",
 		InputSchema: schema([]string{"app"}, with(pointed, map[string]any{
 			"app": pAppOrDesk, "allow_focus_change": pFocus,
-			"button": map[string]any{"type": "string", "enum": []string{"left", "right"}, "description": "Default left."},
-			"count":  prop("integer", "2 double click, 3 triple click (selects a line or paragraph)."),
-			"hold":   prop("number", "Seconds to keep the button down: a long press (press-and-hold menus, buttons that repeat). Always a pointer press, never an accessibility action."),
-			"jitter": prop("boolean", "With hold and foreground: a hand's very slight tremor while holding. Default off."),
+			"button":    map[string]any{"type": "string", "enum": []string{"left", "right"}, "description": "Default left."},
+			"count":     prop("integer", "2 double click, 3 triple click (selects a line or paragraph)."),
+			"hold":      prop("number", "Seconds to keep the button down: a long press (press-and-hold menus, buttons that repeat). Always a pointer press, never an accessibility action."),
+			"jitter":    prop("boolean", "With hold and foreground: a hand's very slight tremor while holding. Default off."),
+			"modifiers": prop("string", "Keys held during the click: \""+sk+"\" adds an item to what is selected in a list, or takes it out, so several can be selected in the background."),
 		})),
 		run:    bind((*Engine).click),
 		record: true,
@@ -196,7 +204,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "type_text",
-		Description: "Type text into an element (it is focused first) or, without one, the app's focused element. \\n presses Return.",
+		Description: "Type text into an element (it is focused first) or, without one, the app's focused element. \\n presses Return, which sends the message in many chat boxes; shift+Return (press_key) usually breaks the line there.",
 		InputSchema: schema([]string{"app", "text"}, with(acting, map[string]any{"element": pElement, "target": pTarget, "text": prop("string", "Text to type."), "foreground": pFore})),
 		run:         bind((*Engine).typeText),
 		record:      true,
@@ -205,7 +213,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "press_key",
-		Description: "Press keys in the app: \"Return\", \"Escape\", \"cmd+a\", \"shift+tab\", \"cmd+=\", or a space-separated sequence like \"cmd+a Delete\".",
+		Description: "Press keys in the app: \"Return\", \"Escape\", \"" + sk + "+a\", \"shift+tab\", \"" + sk + "+=\", or a space-separated sequence like \"" + sk + "+a Delete\".",
 		InputSchema: schema([]string{"app", "key"}, with(acting, map[string]any{"key": prop("string", "Key or key combination."), "foreground": pFore})),
 		run:         bind((*Engine).pressKey),
 		record:      true,
@@ -236,7 +244,7 @@ var Tools = []ToolSpec{
 	{
 		Name: "drag",
 		Description: "Press at an element or screenshot pixel point, move to another and release, in the background: sliders, selecting text, moving things within a window, drawing. " +
-			"An app's own tracking takes background events; a system drag and drop mostly does not (moving files in Finder, dragging selected text): " +
+			"An app's own tracking takes background events; a system drag and drop mostly does not (moving files in " + platform.FileManager + ", dragging selected text): " +
 			"when the Result shows no change, retry with foreground=true, which waits for the user to pause and uses the real pointer. " +
 			"Both ends are in the same window: dragging into another app or window is not supported. For web pages use browser_drag.",
 		InputSchema: schema([]string{"app"}, with(acting, map[string]any{
@@ -245,7 +253,7 @@ var Tools = []ToolSpec{
 			"hold":       prop("number", "Seconds the button stays down before moving (default 0.06). Long-press drags, such as reordering in some lists, need 0.5 to 1."),
 			"path":       map[string]any{"type": "string", "enum": []string{"straight", "human"}, "description": "straight (default): a quick straight line. human: a curve at a hand's pace that slows down at the end, for pages and apps that check how the pointer moves."},
 			"jitter":     prop("boolean", "A hand's slight tremor along the way and while holding. Default off."),
-			"modifiers":  prop("string", "Keys held during the drag, e.g. \"option\" or \"cmd+shift\"."),
+			"modifiers":  prop("string", "Keys held during the drag, e.g. \""+platform.AltKey+"\" or \""+sk+"+shift\"."),
 			"foreground": pFore,
 		})),
 		run:    bind((*Engine).drag),
@@ -253,8 +261,8 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "set_value",
-		Description: "Write an element's accessibility value directly (sliders, steppers, native text fields). For web pages and SwiftUI prefer type_text.",
-		InputSchema: schema([]string{"app", "value"}, with(acting, map[string]any{"element": pElement, "target": pTarget, "value": prop("string", "New value.")})),
+		Description: "Write an element's accessibility value directly (sliders, steppers, native text fields), choose an option of a page's drop-down list by its name, or fill in a page's date or time field. For " + platform.TypedInto + " prefer type_text.",
+		InputSchema: schema([]string{"app", "value"}, with(acting, map[string]any{"element": pElement, "target": pTarget, "value": prop("string", "New value; a date or time as 2027-01-16, 09:30, 2027-01-16T09:30 or 2027-01."), "foreground": pFore})),
 		run:         bind((*Engine).setValue),
 		record:      true,
 		aims:        true,
@@ -284,7 +292,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "manage_window",
-		Description: "Minimize, unminimize, move, resize, raise (within its app) or close a window, without bringing the app forward. x, y, width, height are in screen points.",
+		Description: "Minimize, unminimize, move, resize, raise or close a window, without bringing the app forward. raise puts it before its app's other windows; with allow_focus_change=true before everything, to stay, for the user to see. x, y, width, height are in screen points.",
 		InputSchema: schema([]string{"app", "action"}, with(focusing, map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"minimize", "unminimize", "move", "resize", "raise", "close"}},
 			"x":      prop("number", "New left edge (move)."), "y": prop("number", "New top edge (move)."),
@@ -417,15 +425,15 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "open_app",
-		Description: "Start an app (name, bundle id, or .app path) without bringing it forward, then return its state.",
-		InputSchema: schema([]string{"app"}, map[string]any{"app": prop("string", "App name, bundle id, or path.")}),
+		Description: "Start an app (name, " + platform.AppID + ", or path) without bringing it forward, then return its state." + platform.OpensToo,
+		InputSchema: schema([]string{"app"}, map[string]any{"app": prop("string", "App name, "+platform.AppID+", or path.")}),
 		run:         bind((*Engine).openApp),
+		admitBy:     byAppToOpen,
 		record:      true,
 	},
 	{
-		Name: "get_desktop_state",
-		Description: "Screenshot of a whole display plus the desktop's controls: menu bar status items, Dock items and the front app's menu titles. " +
-			"Use their ids with click app=\"desktop\" (needs allow_focus_change=true, since they open menus or switch apps).",
+		Name:        "get_desktop_state",
+		Description: platform.DesktopTool,
 		InputSchema: schema(nil, map[string]any{
 			"display":    prop("integer", "Display index, 0 is the main display (listed in the result)."),
 			"screenshot": pShot,
@@ -436,7 +444,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "list_apps",
-		Description: "Running apps with bundle ids, pids and how many windows each has open; marks the app the user is working in. Asks the user for nothing: enough to tell which apps are open and count their windows.",
+		Description: "Running apps with their " + platform.AppID + "s, pids and how many windows each has open; marks the app the user is working in. Asks the user for nothing: enough to tell which apps are open and count their windows.",
 		InputSchema: schema(nil, map[string]any{}),
 		Annotations: readOnly,
 		run:         bind(func(e *Engine, _ string, _ struct{}) Result { return e.listApps() }),
@@ -445,7 +453,7 @@ var Tools = []ToolSpec{
 		Name: "list_windows",
 		Description: "Window ids and titles. To learn which windows are open, leave app out: one call gives the titles for every app, and the user is asked at most once. " +
 			"Do not go through the apps one by one, which asks the user for each. With app: that app's windows, with sizes too, front to back.",
-		InputSchema: schema(nil, map[string]any{"app": prop("string", "App name, bundle id or pid; leave out for every app.")}),
+		InputSchema: schema(nil, map[string]any{"app": prop("string", "App name, "+platform.AppID+" or pid; leave out for every app.")}),
 		Annotations: readOnly,
 		run:         bind(func(e *Engine, _ string, a appArgs) Result { return e.listWindows(a) }),
 		admitBy:     byAppOrTitles,

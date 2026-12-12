@@ -36,28 +36,36 @@ func (e *Engine) getDesktopState(a desktopArgs) Result {
 		fmt.Fprintf(&b, " %d = %dx%d pt at %d,%d;", i, int(s.W), int(s.H), int(s.X), int(s.Y))
 	}
 	var r Result
+	shot := false
 	if a.Screenshot == nil || *a.Screenshot {
 		png, err := platform.CaptureDisplay(a.Display, pw, ph)
 		if err != nil {
 			fmt.Fprintf(&b, "\nNo screenshot: %v", err)
 		} else {
-			r.Images = [][]byte{png}
+			r.Images, shot = [][]byte{png}, true
 			fmt.Fprintf(&b, "\nScreenshot of display %d: %dx%d px; @x,y below are pixels in it (items on other displays have none).", a.Display, pw, ph)
 		}
 	}
-	for _, kind := range []struct{ key, title string }{
+	if !shot {
+		fmt.Fprintf(&b, "\n@x,y below are pixels of a %dx%d px screenshot of display %d (items on other displays have none).", pw, ph, a.Display)
+	}
+	sections := []struct{ key, title string }{
 		{"menu", "Front app menu (use invoke_menu with that app for commands)"},
 		{"status", "Menu bar status items"},
 		{"dock", "Dock"},
-	} {
+	}
+	for _, kind := range sections {
 		fmt.Fprintf(&b, "\n%s:\n", kind.title)
 		for _, it := range items {
 			if it.Kind != kind.key {
 				continue
 			}
 			fmt.Fprintf(&b, "  %d %s", it.ID, strconv.Quote(clip(it.Label, 60)))
-			if kind.key == "status" {
+			if it.App != "" {
 				fmt.Fprintf(&b, " (%s)", it.App)
+			}
+			if it.Lit {
+				b.WriteString(" [lit: it wants the user's attention, as for a new message]")
 			}
 			cx, cy := it.X+it.W/2, it.Y+it.H/2
 			if cx >= d.X && cx < d.X+d.W && cy >= d.Y && cy < d.Y+d.H {
@@ -91,13 +99,29 @@ func (e *Engine) desktopPress(session string, id int, action string, allow bool)
 	if action == "" {
 		action = "AXPress"
 	}
+	before, front := appsNow(), platform.FrontmostPID()
 	if err := platform.AXPerform(0, 0, id, action); err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}
 	e.cursorClick(session)
 	settle()
-	return Result{Text: fmt.Sprintf("Pressed desktop item %d %q. A menu it opened is listed by get_app_state on its app; call get_desktop_state to look again.", id, n.Label)}
+	note := fmt.Sprintf("Pressed desktop item %d %q.", id, n.Label)
+	for pid, a := range appsNow() {
+		if _, was := before[pid]; !was || pid != front && pid == platform.FrontmostPID() {
+			note += fmt.Sprintf(" %s shows now: get_app_state app=\"%d\" reads it.", a.Name, pid)
+		}
+	}
+	return Result{Text: note + " A menu it opened is listed by get_app_state on its app; call get_desktop_state to look again."}
+}
+
+func appsNow() map[int]platform.App {
+	out := map[int]platform.App{}
+	apps, _ := platform.Apps()
+	for _, a := range apps {
+		out[a.PID] = a
+	}
+	return out
 }
 
 // waitUserIdle waits until there has been no keyboard or mouse input anywhere for a

@@ -93,7 +93,8 @@ type findArgs struct {
 }
 
 // find lists the elements matching a text and/or role, without the rest of the window.
-// When none match, text recognition on the screenshot is tried (unless ocr=false).
+// When none match, text recognition on the screenshot is tried (unless ocr=false); an app
+// read from screenshots only has nothing else to look in.
 func (e *Engine) find(session string, a findArgs) Result {
 	if strings.TrimSpace(a.Text) == "" && strings.TrimSpace(a.Role) == "" {
 		return errorResult("pass text, role, or both")
@@ -106,11 +107,18 @@ func (e *Engine) find(session string, a findArgs) Result {
 	if limit <= 0 {
 		limit = 10
 	}
-	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
-	if err != nil {
-		return errorResult("%v", err)
+	quiet := platform.Quiet(t.app.PID)
+	if quiet && strings.TrimSpace(a.Text) == "" {
+		return errorResult("%s is read from screenshots only, which show no roles; pass text", t.app.Name)
 	}
-	found := findMatches(snap.Nodes, a.Text, a.Role)
+	var found []match
+	if !quiet {
+		snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+		if err != nil {
+			return errorResult("%v", err)
+		}
+		found = findMatches(snap.Nodes, a.Text, a.Role)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s, window %d %q — %s\n", t.app.Name, t.win.ID, t.win.Title, describeQuery(a.Text, a.Role))
 	for i, m := range found {
@@ -121,19 +129,22 @@ func (e *Engine) find(session string, a findArgs) Result {
 		m.node.Depth = 0
 		b.WriteString(formatNode(m.node, t.view) + "\n")
 	}
-	if len(found) == 0 && a.Text != "" && (a.OCR == nil || *a.OCR) {
-		if boxes, _ := e.ocrWindow(t); len(boxes) > 0 {
-			for i, box := range findText(boxes, a.Text) {
-				if i == limit {
-					break
-				}
-				fmt.Fprintf(&b, "text %q @%d,%d (recognized on the screenshot; no element: use x,y)\n", box.Text, box.X+box.W/2, box.Y+box.H/2)
-				found = append(found, match{})
+	var unread error
+	if len(found) == 0 && a.Text != "" && (quiet || a.OCR == nil || *a.OCR) {
+		var boxes []textBox
+		boxes, unread = e.ocrWindow(t)
+		for i, box := range findText(boxes, a.Text) {
+			if i == limit {
+				break
 			}
+			fmt.Fprintf(&b, "text %q @%d,%d (recognized on the screenshot; no element: use x,y)\n", box.Text, box.X+box.W/2, box.Y+box.H/2)
+			found = append(found, match{})
 		}
 	}
-	if len(found) == 0 {
-		b.WriteString("No match. Check the spelling, try a shorter fragment, or read the window with get_app_state.\n")
+	if unread != nil {
+		fmt.Fprintf(&b, "No element matches, and text in the window's picture could not be read (%v), so it may be there all the same.\n", unread)
+	} else if len(found) == 0 {
+		b.WriteString("No match. Check the spelling, try a shorter fragment, scroll if it may be further down a list, or read the window with get_app_state.\n")
 	}
 	return Result{Text: b.String()}
 }
@@ -155,7 +166,17 @@ func (e *Engine) ocrWindow(t target) ([]textBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return platform.OCR(png)
+	return recognize(png)
+}
+
+// recognize reads the text on a picture, once more when that fails: taken for no text, a
+// failure tells an agent the window is empty, or that what it waits for is gone.
+func recognize(png []byte) ([]textBox, error) {
+	boxes, err := platform.OCR(png)
+	if err != nil {
+		boxes, err = platform.OCR(png)
+	}
+	return boxes, err
 }
 
 // locateText resolves the element an action names by its text (target, optional role):
@@ -167,7 +188,7 @@ func locateText(t target, text, role string) (*platform.Node, error) {
 	}
 	found := findMatches(snap.Nodes, text, role)
 	if len(found) == 0 || found[0].node.W <= 0 {
-		return nil, fmt.Errorf("no element matching %q in %s; use find, or get_app_state with ocr=true for text that is not an element", text, t.app.Name)
+		return nil, fmt.Errorf("no element matching %q in %s; scroll if it may be further down a list, use find, or get_app_state with ocr=true for text that is not an element", text, t.app.Name)
 	}
 	n := found[0].node
 	return &n, nil

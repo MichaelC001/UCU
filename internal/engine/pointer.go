@@ -28,6 +28,7 @@ func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *plat
 		if err != nil {
 			return 0, 0, nil, err
 		}
+		n = platform.IntoView(t.app.PID, t.win.ID, n)
 		return n.X + n.W/2, n.Y + n.H/2, n, nil
 	case p.Element != 0:
 		n, err := platform.AXInfo(t.app.PID, t.win.ID, int(p.Element))
@@ -37,6 +38,7 @@ func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *plat
 		if n.W <= 0 || n.H <= 0 {
 			return 0, 0, nil, fmt.Errorf("element %d has no on-screen frame", p.Element)
 		}
+		n = platform.IntoView(t.app.PID, t.win.ID, n)
 		return n.X + n.W/2, n.Y + n.H/2, n, nil
 	case p.X != nil && p.Y != nil:
 		if !t.view.Contains(*p.X, *p.Y) {
@@ -58,8 +60,12 @@ func describe(n *platform.Node, t target, gx, gy float64) string {
 		return fmt.Sprintf("(%d,%d)", px, py)
 	}
 	s := fmt.Sprintf("%d %s", n.ID, roleName(*n))
-	if n.Label != "" {
-		s += " " + strconv.Quote(clip(n.Label, 60))
+	what := n.Label
+	if v, ok := n.Value.(string); ok && what == "" && n.Role == "AXStaticText" {
+		what = v
+	}
+	if what != "" {
+		s += " " + strconv.Quote(clip(what, 60))
 	}
 	return s
 }
@@ -112,20 +118,22 @@ func (e *Engine) scroll(session string, a scrollArgs) Result {
 	default:
 		return errorResult("direction must be up, down, left or right")
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	if err := t.yield(nil); err != nil {
 		return errorResult("%v", err)
 	}
 	opt := a.optsFor(session, true)
-	opt.blind = true // what a scroll does shows in the picture; the elements often stay the same
-	e.begin(t, gx, gy, true, &opt)
+	opt.blind = true              // what a scroll does shows in the picture; the elements often stay the same
+	e.begin(t, 0, 0, false, &opt) // anywhere in it: around the point there may be nothing to move
 	e.moveCursor(session, gx, gy, t.win.ID)
 	scroll := func() error { return platform.Scroll(t.input(), gx, gy, dx, dy) }
 	if a.Foreground {
 		scroll = func() error {
-			return e.inForeground(t, [][2]float64{{gx, gy}}, func() { platform.HIDScroll(gx, gy, dx, dy) })
+			return e.inForeground(t, [][2]float64{{gx, gy}}, func() error { platform.HIDScroll(gx, gy, dx, dy); return nil })
 		}
 	}
-	if err := scroll(); err != nil {
+	if err := scroll(); err == platform.ErrAtEnd {
+		opt.verdict = "Result: nothing moved: what is there is scrolled to that end already."
+	} else if err != nil {
 		e.cursorFail(session)
 		return errorResult("scroll failed: %v", err)
 	}
@@ -159,17 +167,21 @@ func (e *Engine) hover(session string, a hoverArgs) Result {
 		dwell = 0.6
 	}
 	dwell = math.Min(dwell, 5)
+	if err := t.reached(nil); err != nil {
+		return errorResult("%v", err)
+	}
 	opt := a.optsFor(session, true)
 	opt.takesFocus = true
 	if a.Screenshot == nil {
 		opt.shot = shotAlways // what hovering shows is mostly visual
 	}
 	var r Result
-	err = e.inForeground(t, [][2]float64{{gx, gy}}, func() {
+	err = e.inForeground(t, [][2]float64{{gx, gy}}, func() error {
 		platform.HIDMove(gx, gy)
 		time.Sleep(time.Duration(dwell * float64(time.Second)))
 		r = e.state(t, fmt.Sprintf("Hovering over %s with the real pointer; this is the window while it rests there. "+
 			"The user's app and pointer were put back afterwards.", describe(node, t, gx, gy)), opt)
+		return nil
 	})
 	if err != nil {
 		return errorResult("hover failed: %v", err)
@@ -208,7 +220,7 @@ func pressIgnored(foreground bool) string {
 		return "Check the screenshot: the change may be out of sight (a file moved into a folder that is not open), " +
 			"or the app may want a longer hold or another path."
 	}
-	return "The app may take this only from the real pointer: a system drag and drop (moving files in Finder, dragging selected text), " +
+	return "The app may take this only from the real pointer: a system drag and drop (moving files in " + platform.FileManager + ", dragging selected text), " +
 		"a canvas or a slider that checks for real input. " +
 		"Check the screenshot; to retry with the real pointer pass foreground=true, which waits for the user to pause and holds the screen for the time of the press."
 }
@@ -222,9 +234,10 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 	e.moveCursor(session, x1, y1, t.win.ID)
 	if foreground {
 		x2, y2 := p.end()
-		err := e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() {
+		err := e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() error {
 			e.cursorPress(session, p)
 			platform.HIDPress(p.pts, p.up, button, flags)
+			return nil
 		})
 		return foregroundMethod, err
 	}
@@ -271,13 +284,20 @@ func (e *Engine) drag(session string, a dragArgs) Result {
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+	if err := t.yield(nil); err != nil {
+		return errorResult("%v", err)
+	}
+	beside, err := e.takeFront(t, &a.appArgs, focusNeed{what: "A drag here", web: "browser_drag"})
+	if err != nil {
 		return errorResult("%v", err)
 	}
 	opt := a.optsFor(session, true)
 	opt.blind = true
 	opt.ignored = pressIgnored(a.Foreground)
 	e.begin(t, 0, 0, false, &opt)
+	// A card dragged from the background was not dropped, and once of two times this was
+	// reported as confirmed (Chrome on Windows 11, 2026-12-12). A slider tells by its value.
+	opt.probe.drop = !a.Foreground && from != nil && from.Web && from.Role != "AXSlider"
 	p := makePress(x1, y1, x2, y2, o, windowBounds(t), newRand())
 	method, err := e.sendPress(session, t, p, 0, flags, a.Foreground)
 	if err != nil {
@@ -285,5 +305,5 @@ func (e *Engine) drag(session string, a dragArgs) Result {
 		return errorResult("drag failed: %v", err)
 	}
 	settle()
-	return e.state(t, fmt.Sprintf("Dragged from %s to %s in %.1f s via %s.", describe(from, t, x1, y1), describe(to, t, x2, y2), p.up, method), opt)
+	return e.state(t, fmt.Sprintf("Dragged from %s to %s in %.1f s via %s.%s", describe(from, t, x1, y1), describe(to, t, x2, y2), p.up, method, beside), opt)
 }
