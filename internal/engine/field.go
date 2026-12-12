@@ -35,6 +35,15 @@ func aimKeys(t target, a appArgs) error {
 	return fmt.Errorf("the keys of %s go to its window %d, not to window %d, so nothing was sent; click in window %d first, or name the field to type into", t.app.Name, other, t.win.ID, t.win.ID)
 }
 
+// keyForKeys has a Chromium window take keys in the background. Where a field got the focus
+// through accessibility, without a click in the window, its app had no key window and dropped
+// every key sent (Chrome 154, macOS 27.2, 2026-12-12).
+func keyForKeys(t target) {
+	if macos.Chromium(t.app.PID) {
+		macos.KeyWindow(t.app.PID, t.win.ID)
+	}
+}
+
 // focusedElement is where text goes that names no field, nil when the app does not tell. In
 // a page without a focused field it goes to the page, which ignores it: five such letters
 // were reported as typed (2026-12-12). Such an app names the page, or nothing until one of
@@ -78,7 +87,7 @@ type textField interface {
 	insert(line string) error // at the caret
 	splice(line string) error // into the value
 	ready() error             // nil when keys sent to the app go into the field
-	keys(line string)         // as whole strings in key events
+	keys(line string)         // as key events no input method composes
 	enter()                   // Return
 }
 
@@ -95,7 +104,19 @@ func (f axField) splice(line string) error {
 	return macos.AXSpliceValue(f.t.app.PID, f.t.win.ID, f.n.ID, line)
 }
 
-func (f axField) keys(line string) { typeStrings(f.t.app.PID, line) }
+// keys types a password of a Chromium page one character at a time, as a password field has no
+// input method. An event with two or more characters is what an input method commits, to
+// Chromium, which drops that while the window is not the key window of its app
+// (WidgetBase::ImeCommitText): three times of four, more of a password typed after what was
+// there did not arrive (Chrome 154, 2026-12-12).
+func (f axField) keys(line string) {
+	pid := f.t.app.PID
+	if secret(f.n) && f.n.Web && macos.Chromium(pid) {
+		typeRunes(pid, line, macos.Keymap())
+		return
+	}
+	typeStrings(pid, line)
+}
 
 func (f axField) enter() {
 	pressCombo(f.t.app.PID, KeyCombo{Code: 36})
@@ -105,6 +126,7 @@ func (f axField) enter() {
 // ready looks whether the text field has the focus. An app that tells nothing of its focus
 // gets text all the same, but no password.
 func (f axField) ready() error {
+	keyForKeys(f.t)
 	where, err := f.focus()
 	if where == untold && secret(f.n) {
 		return errors.New("the app does not say that this field has the keyboard focus, so the password could end up somewhere else; type it with foreground=true, or have the user do it (ask_user)")

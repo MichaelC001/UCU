@@ -367,6 +367,7 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 		settleDirect(&opt)
 		return e.state(t, fmt.Sprintf("Pressed %s: this panel takes no keys from the background, so its Cancel button was pressed.", a.Key), opt)
 	} else {
+		keyForKeys(t)
 		for _, k := range combos {
 			if k.Flags&flagCommand != 0 { // a menu command: carried out in the app's key window only
 				macos.KeyWindow(t.app.PID, t.win.ID)
