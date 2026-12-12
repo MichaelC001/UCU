@@ -170,10 +170,12 @@ func standInForUser(t *testing.T) {
 	_, pid, win := launchNotes(t)
 	app := strconv.Itoa(pid)
 	field := getState(t, app).find(t, "textfield", "Name")
-	call(t, "click", map[string]any{"app": app, "element": field.ID, "screenshot": false})
+	// Brought forward before the click: coming forward within 3 s after one, it would be
+	// sent back for the app the user had in front (guardFocus).
 	if err := macos.Activate(pid, win.ID); err != nil {
 		t.Fatalf("the stand-in did not come forward: %v", err)
 	}
+	call(t, "click", map[string]any{"app": app, "element": field.ID, "screenshot": false})
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		focused := macos.AXFocused(pid, win.ID)
 		if macos.FrontmostPID() == pid && macos.KeyboardPID() == pid && focused != nil && strings.Contains(focused.Role, "TextField") {

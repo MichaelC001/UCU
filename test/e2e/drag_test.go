@@ -17,11 +17,13 @@ import (
 	"ucu/internal/macos"
 )
 
+// Beside the notes window, not under it: a system drag and drop lands in the window on top
+// at that point, the notes window when it stands in for the user's app.
 func launchDrag(t *testing.T) (string, int, macos.Window) {
 	app := fixtureApp("EvalDrag", "drag.swift")
 	statePath := filepath.Join(work, fmt.Sprintf("drag-%d.json", time.Now().UnixNano()))
 	pid, win := launch(t, app, app+"/Contents/MacOS/EvalDrag "+statePath, statePath,
-		ftoa(originX), ftoa(originY), "480", "360")
+		ftoa(originX+480), ftoa(originY), "480", "360")
 	return statePath, pid, win
 }
 
