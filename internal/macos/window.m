@@ -284,17 +284,7 @@ static UCUMainWindow *ucu_main(void) {
         mark.contentTintColor = NSColor.secondaryLabelColor;
         [mark.widthAnchor constraintEqualToConstant:22].active = YES;
         [mark.heightAnchor constraintEqualToConstant:22].active = YES;
-        UCURow *row = ucu_row(mark, i.name, nil, trailing);
-        if (i.skipsPrompts) {
-            NSButton *skip = [NSButton checkboxWithTitle:NSLocalizedString(@"Don’t ask again", nil) target:self action:@selector(toggleSkipPrompts:)];
-            skip.controlSize = NSControlSizeSmall;
-            skip.font = [NSFont systemFontOfSize:11];
-            skip.state = i.skipsPrompts.boolValue ? NSControlStateValueOn : NSControlStateValueOff;
-            row.text.spacing = 4;
-            [row.text addArrangedSubview:skip];
-            [row.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
-        }
-        [rows addObject:row];
+        [rows addObject:ucu_row(mark, i.name, nil, trailing)];
     }
     if (rows.count == 0) return nil;
     return [self section:NSLocalizedString(@"Agents", nil) rows:rows note:NSLocalizedString(@"Other apps that support MCP connect by running ucu mcp.", nil)];
@@ -390,8 +380,6 @@ static UCUMainWindow *ucu_main(void) {
     }
 }
 
-- (void)windowDidBecomeKey:(NSNotification *)n { ucu_status_send(UCUActionRefresh, @""); }
-
 - (void)windowWillClose:(NSNotification *)n {
     [self.poll invalidate];
     self.poll = nil;
@@ -406,11 +394,6 @@ static UCUMainWindow *ucu_main(void) {
 - (void)toggleConfirm:(NSSwitch *)sender { ucu_status_send(UCUActionConfirm, sender.state == NSControlStateValueOn ? @"on" : @"off"); }
 - (void)removeRule:(NSButton *)sender { ucu_status_send(UCUActionRuleRemove, sender.identifier); }
 - (void)connect:(NSButton *)sender { ucu_status_send(UCUActionConnect, sender.identifier); }
-// Draws again even when the state comes back the same: the settings could not be written.
-- (void)toggleSkipPrompts:(NSButton *)sender {
-    self.shown = nil;
-    ucu_status_send(UCUActionSkipPrompts, sender.state == NSControlStateValueOn ? @"on" : @"off");
-}
 - (void)updateNow:(NSButton *)sender { ucu_status_send(UCUActionUpdateNow, @""); }
 // The action log, following along, in Terminal.
 - (void)openLog:(id)sender {

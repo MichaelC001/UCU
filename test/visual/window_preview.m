@@ -39,7 +39,7 @@ static void makeState(void) {
         @"rules": @[@{@"label": @"installer", @"key": @"r1"}],
         @"integrations": @[
             @{@"id": @"claude", @"name": @"Claude Code", @"connected": @YES, @"available": @YES},
-            @{@"id": @"codex", @"name": @"Codex", @"connected": @YES, @"available": @YES, @"skips_prompts": @YES},
+            @{@"id": @"codex", @"name": @"Codex", @"connected": @YES, @"available": @YES},
             @{@"id": @"pi", @"name": @"Pi", @"connected": @NO, @"available": @YES}],
     };
     gState = [UCUState stateWithJSON:[NSJSONSerialization dataWithJSONObject:j options:0 error:nil]];

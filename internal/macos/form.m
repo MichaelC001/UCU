@@ -67,7 +67,6 @@ UCURow *ucu_row(NSView *leading, NSString *title, NSString *detail, NSView *trai
     row.edgeInsets = NSEdgeInsetsMake(8, 8, 8, 8);
     if (leading) [row addArrangedSubview:leading];
     [row addArrangedSubview:text];
-    row.text = text;
     if (trailing) {
         // The text takes the spare width. A stack view stretches as easily as the text does,
         // and with nothing to choose between them each layout could pick another.

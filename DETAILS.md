@@ -39,7 +39,6 @@ internal/
     hosted.go                系统设置里没有界面元素的密码框：从截图识别、重读、真实键盘填写
     rules.go                 始终允许的规则和共用的密码：钥匙串存取、自动填入
   agents/agents.go           在窗口里一键接入 Claude Code（MCP）、Codex（config.toml）、pi（mcp.json）
-  agents/codex.go            Codex 设置文件里 UCU 那一段：是否已接入，“不再重复询问”的读取和改写（只动一行，取消后一字不差）
   fileutil/fileutil.go       整文件写入（写到一半失败时原文件不变）
   engine/                    工具逻辑，与具体系统接口无关的部分
     engine.go                调用入口（每次调用带着智能体是否还在等）、每个应用轮流执行、让步于用户、光标调用、动作前的准备；会察觉电脑操作的应用名单（只用截图和事件操作）
@@ -135,7 +134,6 @@ test/e2e/                    端到端测试（构建标签 e2e）
   visual_test.go             录制光标运动并生成逐帧拼图（UCU_E2E_RECORD=1 时运行）
   fixtures/                  测试程序（AppKit、SwiftUI、WebKit、网页、Electron）、监视进程、点击面板按钮和按 Esc 的辅助程序；window.swift 是它们共用的建窗口代码
   setup.sh                   下载 Chrome for Testing 和 Electron 到 .cache
-test/codex_asks.py           用真实的 Codex 和本机的模拟模型，看它用 UCU 的工具前自己问不问（不用登录，用临时的设置）
 test/visual/
   cursor_preview.m           离屏渲染光标的外观和运动（make cursor-preview）
   window_preview.m           用假数据离屏画出整个 UCU 窗口，中英文、深浅色各一张（make window-preview，输出到 bin/window-preview，要有一块比窗口高的屏幕）

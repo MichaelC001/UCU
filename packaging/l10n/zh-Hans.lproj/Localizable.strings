@@ -74,7 +74,6 @@
 "Agents" = "接入智能体";
 "Connected" = "已接入";
 "Connect" = "接入";
-"Don’t ask again" = "不再重复询问";
 "Not Installed" = "未安装";
 "Other apps that support MCP connect by running ucu mcp." = "其他支持 MCP 的应用，运行 ucu mcp 即可接入。";
 "Version %@" = "版本 %@";

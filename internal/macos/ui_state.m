@@ -32,7 +32,6 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
 @interface UCUIntegration ()
 @property(nonatomic, readwrite) NSString *ident, *name;
 @property(nonatomic, readwrite) BOOL connected, available;
-@property(nonatomic, readwrite) NSNumber *skipsPrompts;
 @end
 @interface UCUShortcut ()
 @property(nonatomic, readwrite) NSString *value, *title;
@@ -109,7 +108,6 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
         o.name = ucu_str(d, @"name");
         o.connected = ucu_bool(d, @"connected");
         o.available = ucu_bool(d, @"available");
-        o.skipsPrompts = [d[@"skips_prompts"] isKindOfClass:NSNumber.class] ? d[@"skips_prompts"] : nil;
         return o;
     });
     return s;

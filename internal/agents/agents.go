@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +23,6 @@ type Agent struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
 	Available bool   `json:"available"`
-	// Codex's, once connected: it runs UCU's tools without asking by itself (SkipPrompts).
-	SkipsPrompts *bool `json:"skips_prompts,omitempty"`
 }
 
 var (
@@ -76,6 +75,14 @@ func hasMCPServer(path string) bool {
 	return ok
 }
 
+// codexTable is ucu's table in Codex's settings; one commented out is not there.
+var codexTable = regexp.MustCompile(`(?m)^[ \t]*\[mcp_servers\.` + identity.Command + `\]`)
+
+func hasCodexTable(path string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && codexTable.Match(b)
+}
+
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 // addPiServer adds ucu to pi's mcp.json, keeping what else is there. Its tools load when
@@ -124,14 +131,12 @@ func List(fresh bool) []Agent {
 		return integrationsLast
 	}
 	home, _ := os.UserHomeDir()
-	codex := Agent{ID: "codex", Name: "Codex", Available: exists(filepath.Join(home, ".codex"))}
-	if connected, skips := codexState(codexConfig()); connected {
-		codex.Connected, codex.SkipsPrompts = true, &skips
-	}
 	integrationsLast = []Agent{
 		{ID: "claude", Name: "Claude Code",
 			Connected: hasMCPServer(filepath.Join(home, ".claude.json")), Available: findClaude() != ""},
-		codex,
+		{ID: "codex", Name: "Codex",
+			Connected: hasCodexTable(filepath.Join(home, ".codex", "config.toml")),
+			Available: exists(filepath.Join(home, ".codex"))},
 		{ID: "pi", Name: "Pi",
 			Connected: hasMCPServer(filepath.Join(home, ".pi", "agent", "mcp.json")),
 			Available: exists(filepath.Join(home, ".pi"))},
@@ -155,8 +160,8 @@ func Connect(id string) error {
 			return fmt.Errorf("claude mcp add: %v %s", err, out)
 		}
 	case "codex":
-		path := codexConfig()
-		if connected, _ := codexState(path); connected {
+		path := filepath.Join(home, ".codex", "config.toml")
+		if hasCodexTable(path) {
 			return nil
 		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)

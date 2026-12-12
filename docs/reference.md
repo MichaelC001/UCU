@@ -28,7 +28,11 @@ command = "ucu"
 args = ["mcp"]
 ```
 
-Codex asks before each tool it has not used yet, besides UCU's own banners. **Don’t ask again** under Codex in the UCU window turns Codex's questions off, from its next conversation on; by hand, add `default_tools_approval_mode = "approve"` to the lines above.
+Codex itself asks before each tool it has not used yet, besides UCU's own banners. To turn Codex's questions off, add this line under `[mcp_servers.ucu]`; it applies from Codex's next conversation on:
+
+```toml
+default_tools_approval_mode = "approve"
+```
 
 **Other MCP clients:** the command is `ucu` with the argument `mcp`, over stdio.
 

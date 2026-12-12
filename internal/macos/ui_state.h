@@ -11,8 +11,6 @@ static NSString *const UCUActionResume = @"resume";
 static NSString *const UCUActionQuit = @"quit";
 static NSString *const UCUActionOpened = @"opened";             // the user reopened the app
 static NSString *const UCUActionConnect = @"connect";           // an integration's id
-static NSString *const UCUActionSkipPrompts = @"skip_prompts";  // Codex's own questions: "on" to skip them, or "off"
-static NSString *const UCUActionRefresh = @"refresh";           // read the agents' settings again
 static NSString *const UCUActionRuleRemove = @"rule_remove";    // a rule's key
 static NSString *const UCUActionWatchInput = @"input_monitoring_watch"; // install the shortcut once granted
 static NSString *const UCUActionShortcut = @"shortcut";         // a shortcut's value
@@ -47,7 +45,6 @@ static NSString *const UCUActionUpdateNow = @"update_now";      // install the d
 @interface UCUIntegration : NSObject
 @property(nonatomic, readonly) NSString *ident, *name;
 @property(nonatomic, readonly) BOOL connected, available;
-@property(nonatomic, readonly) NSNumber *skipsPrompts; // runs UCU's tools without asking by itself; nil when it has no such setting
 @end
 
 // A choice of pause shortcut.
