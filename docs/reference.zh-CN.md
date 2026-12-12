@@ -34,6 +34,13 @@ args = ["mcp"]
 default_tools_approval_mode = "approve"
 ```
 
+装了 Codex 桌面版后，Codex 会优先用自带的电脑操作，不选 UCU。想让它用 UCU，就把设置里这一项改成 `false`，不要整段删掉，再重新打开桌面版：
+
+```toml
+[plugins."computer-use@openai-bundled"]
+enabled = false
+```
+
 **Antigravity**
 
 在 UCU 窗口里点“接入”，或者写入 `~/.gemini/config/mcp_config.json`，它的应用、编辑器和命令行共用这份设置：

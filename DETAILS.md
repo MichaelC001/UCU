@@ -4,6 +4,7 @@
 cmd/ucu/main.go              命令行入口：mcp、call、tools、doctor、setup、log、pause、resume、stop、daemon
 cmd/ucu/requests.go          ucu requests：把等用户处理的事告诉接入的程序（不写进帮助，不给智能体看）
 cmd/ucu/replay.go            record 与 replay：开始和结束录制，按角色和标签重新定位后回放
+cmd/ucu/system_darwin.go     命令行里和系统有关的部分：是不是从图标打开的、权限相关的帮助和 ucu setup、ucu extension 显示扩展文件夹和加载步骤
 internal/
   version/version.go         版本号，以及用来识别守护进程的“程序身份”
   identity/                  UCU 的身份：包标识、浏览器通信名、扩展公钥、命令名（见 docs/release.md）
@@ -13,17 +14,22 @@ internal/
     daemon.go                守护进程：unix socket、单实例锁、空闲退出、AppKit 主循环；一条连接上的工具调用并行执行，按请求编号回复；连接断开或客户端取消某次调用时，这次调用不再等用户；工具内部出错只让该次调用失败；各种退出方式共用一个收尾
     client.go                客户端：连接、按身份替换旧守护进程（自己的程序文件已被更新换掉时不替换）、自动启动；多个调用共用一条连接，各自按编号等回复；不等了就告诉守护进程取消
     update.go                自动更新的时机：每小时看一次是否该检查，空闲时或“立即更新”时安装，交给新版本并确认它接手，失败时拿回锁和通信文件
+    proc_darwin.go           单实例锁、日志重定向、启动守护进程（经 LaunchServices）、取本地连接对端的进程号
+    permissions_darwin.go    ucu doctor 里的权限和 ucu setup
   update/                    自动更新（见 docs/updates.md）
     update.go                更新源、每天一次的检查、下载（核对大小和摘要）、版本比较
     verify.go                校验下载的程序：包标识、版本号、团队的开发者身份签名、公证
     install.go               复制到 UCU.app 旁边，原子对换；新版不接手时换回
   mcp/server.go              MCP stdio 服务（JSON-RPC），把调用转发给守护进程；智能体取消调用时转告守护进程，不再回复
-  l10n/l10n.go               界面文字的翻译：按 UCU 或系统的语言读 Localizable.strings，Go 和原生界面共用（见 docs/localization.md）
+  l10n/                      界面文字的翻译：按 UCU 或系统的语言读 Localizable.strings，Go 和原生界面共用（见 docs/localization.md）
+    l10n.go                  查译文、带参数的文字
+    l10n_darwin.go           从 UCU.app 的资源里读
   journal/journal.go         动作日志：每次调用一行 JSON，文字只记长度（批量调用的各步也一样），网址去掉查询参数；按文件位置跟随新记录
   browser/                   浏览器扩展的连接
     hub.go                   守护进程一侧：保存扩展的连接，发送标签页命令并等待回复
     commands.go              扩展的每条命令各自的参数和返回结构（字段名与 background.js 一致）
-    host.go                  本机通信程序（由 Chrome 启动，在扩展和守护进程之间中转，握手报文由命令入口用守护进程的请求结构生成）；扩展文件的落地和向 Chrome 登记
+    host.go                  本机通信程序（由 Chrome 启动，在扩展和守护进程之间中转，握手报文由命令入口用守护进程的请求结构生成）；扩展文件的落地
+    register_darwin.go       清单写进 Chrome 的文件夹，浏览器进程号取父进程，随 UCU.app 带的扩展
   control/                   用户的决定：不依赖界面细节的策略部分
     config.go                设置文件（暂停快捷键、危险操作确认、始终允许和始终拒绝的应用与网站）
     sites.go                 网站的决定可以覆盖整个主域名（按公共后缀表算），“允许所有网站”，窗口里手动添加的网站；拒绝优先于任何允许
@@ -32,6 +38,7 @@ internal/
     status.go                菜单栏面板和窗口的状态与选项处理
     activity.go              每个会话最近在哪个应用做什么（“正在操作”）
     risk.go                  危险操作的标签和支付页面地址的识别
+    banners.go               横幅的排队：屏幕放得下才显示，其余的等前面的关掉；倒计时的排在前面；每个横幅的时间从显示时算起
     requests.go              等用户处理的事：Mac 面板和接入方共用的请求、订阅、回答；等它的调用都放弃了就撤回
     system.go                系统弹窗：巡检发现、每个框各自的后台任务、发给接入方的卡片
     sysorigin.go             系统弹窗的请求者：从系统日志找，只认唯一的一个
@@ -39,7 +46,10 @@ internal/
     hosted.go                系统设置里没有界面元素的密码框：从截图识别、重读、真实键盘填写
     rules.go                 始终允许的规则和共用的密码：钥匙串存取、自动填入
   agents/agents.go           在窗口里一键接入 Claude Code（MCP）、Codex（config.toml）、Antigravity（mcp_config.json）、pi（mcp.json）
+  agents/find_darwin.go      Claude Code、Codex 装在哪里、接入时写哪个 ucu 命令
+  agents/connect.go          接入一个智能体，以及正在接入的状态
   fileutil/fileutil.go       整文件写入（写到一半失败时原文件不变）
+  fileutil/app_darwin.go     程序所在的 UCU.app
   engine/                    工具逻辑，与具体系统接口无关的部分
     engine.go                调用入口（每次调用带着智能体是否还在等）、每个应用轮流执行、让步于用户、光标调用、动作前的准备；会察觉电脑操作的应用名单（只用截图和事件操作）
     target.go                应用和窗口解析：按名称、包标识或进程号找应用，按编号或标题找窗口，没有窗口时请应用打开一个
@@ -73,10 +83,19 @@ internal/
     hints.go                 各类应用的使用说明，每个会话第一次读取该应用时附上
     find.go                  find、wait_for，以及按文字指定元素（target）
     batch.go                 batch：一次调用执行多步
+    beside.go                用户和智能体在同一浏览器的两个窗口里时，哪些能在后台做，哪些要等用户停手
+    pick.go                  网页的下拉框和日期框：按键选、填，再核对
     zoom.go                  截图局部放大；标注截图用的元素框
     keys.go                  按键组合解析（随键盘布局变化）
     coords.go                截图像素与屏幕坐标换算、截图尺寸规则
-  platform/                     cgo + Objective-C，只做系统调用
+  platform/                  cgo + Objective-C，只做系统调用
+    types.go                 类型：元素、快照、应用、窗口、显示器、按键、系统弹窗等
+    names.go                 程序的别名（微信、WeChat、Weixin 是同一个）；先用应用自带的各语言名字
+    words_darwin.go          给智能体和用户看的文字里系统自己的词：系统名、菜单栏、访达、快捷键
+    handlers.go              界面回调（面板选项、暂停快捷键、网页输入）的登记与分发
+    putback.go / tug.go      应用自己跑到前面被放回的次数；反复回到前面的不再放回
+    datadir_darwin.go        UCU 的数据目录（在应用支持文件夹）
+    keys_darwin.go           键名到键码、回车等常用键、快捷键用的修饰键、是否按键输入文字
     bridge.h                 Go 调用的 C 接口，按定义所在的文件分组，写明返回值约定
     util.h                   Objective-C 共用的辅助函数：释放池、JSON 读写、PNG 编解码、等待异步结果、主线程执行、前台事件的标记
     skylight.h               运行时取用的系统私有调用（SkyLight、进程管理），以及发给进程的事件记录的字节布局
@@ -118,6 +137,7 @@ internal/
     cursor.m                 单个会话的光标：跟着光标走的小窗口、排在目标窗口上方并进入它的空间、淡入淡出、点击波纹、跟着按压的路径走
     cursor_motion.m          光标的运动：弧线、弹簧、飞行时转头、雾的拖尾、静止时的转头、按住时缩小，不涉及绘制
     cursor_art.m             光标的绘制（箭头、白边、蓝色的雾和亮处的压暗层、波纹），实时显示和离屏预览共用
+    admin_darwin.go          以管理员身份运行的程序：Mac 上没有这一类
 test/e2e/                    端到端测试（构建标签 e2e）
   harness_test.go            测试框架：编译测试程序（按内容缓存在用户缓存目录的 ucu-e2e-fixtures，每次运行复制一份）、启动应用、调用 ucu、检查是否打扰用户；每个测试结束时关掉它打开的应用，整套测试结束、到时限或被外部结束时结束本次启动的全部进程，撤销对系统的改动
   relay_test.go              接入协议的测试客户端：读事件、发回答，等待都有期限

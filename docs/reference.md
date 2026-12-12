@@ -34,6 +34,13 @@ Codex itself asks before each tool it has not used yet, besides UCU's own banner
 default_tools_approval_mode = "approve"
 ```
 
+With the Codex desktop app installed, Codex prefers its own computer use to UCU. To have it use UCU, set this entry to `false` in its settings, without deleting the section, and open the app again:
+
+```toml
+[plugins."computer-use@openai-bundled"]
+enabled = false
+```
+
 **Antigravity**
 
 Click "Connect" in the UCU window, or write to `~/.gemini/config/mcp_config.json`, which its app, editor and command line share:
@@ -143,7 +150,7 @@ Settings are in `config.json` in the data folder; changes from the menu bar are 
 }
 ```
 
-`pause_shortcut` is one of `esc3`, `esc2`, `ctrl+opt+cmd+p`, `off`. `allow` and `deny` apply to every agent; `window_titles` is the titles of all windows and nothing else of them: an app still needs its own approval, and an app in `deny` is listed without its titles. `*` in `allow` allows everything (every app, the entire screen, all window titles and every site), and `deny` wins. A file that does not parse is not used: UCU keeps the settings it last read and does not save over it until it is fixed.
+`pause_shortcut` is one of `esc3`, `esc2`, `ctrl+opt+cmd+p`, `off`. Apps are named by bundle id. `allow` and `deny` apply to every agent; `window_titles` is the titles of all windows and nothing else of them: an app still needs its own approval, and an app in `deny` is listed without its titles. `*` in `allow` allows everything (every app, the entire screen, all window titles and every site), and `deny` wins. A file that does not parse is not used: UCU keeps the settings it last read and does not save over it until it is fixed.
 
 Environment variables: `UCU_CURSOR=0` turns the virtual cursor off; `UCU_SESSION` sets the cursor identity of command line calls; `UCU_CLIENT` sets the name command line calls show on the approval panel (by default the calling program's name; Claude Code when called from Claude Code); `UCU_HOME` uses a separate daemon and settings (for tests); `UCU_DEBUG=1` logs each step's timing in the daemon log.
 
