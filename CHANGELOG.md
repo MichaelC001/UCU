@@ -2,6 +2,14 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.2.3
+
+- Fixed your app not coming back to the front: with Chrome in front, an agent that had to bring another app forward for a moment could leave that app there.
+- Fixed text lost in Chrome password fields: in the background, with an input method enabled, characters typed after the ones already there, and keys sent to a page that had not been clicked yet, could fail to arrive.
+
+- 修复了你正在用的应用没有回到最前面的问题：你在用 Chrome 时，智能体需要短暂切到另一个应用，用完后那个应用可能留在最前面。
+- 修复了 Chrome 密码框丢字的问题：启用了输入法时，在后台接着已有内容打的字可能没有进去；在还没有点击过的网页里，后台的按键也可能没有进去。
+
 ## 0.2.2
 
 - Fixed text going into the wrong field: when the click on a field had no effect, a password could end up in the user name, in the clear. UCU now types only when the field it was given has the focus; otherwise it types nothing and tells the agent where the focus is.
