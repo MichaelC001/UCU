@@ -4,7 +4,7 @@
 GOARCH ?= arm64
 GOENV := GOARCH=$(GOARCH) GOFLAGS=-trimpath CGO_ENABLED=1 CC="clang -arch $(GOARCH)" CGO_CFLAGS="-O2 -g -mmacosx-version-min=14.0" CGO_LDFLAGS="-mmacosx-version-min=14.0"
 
-.PHONY: build extension app icon test vet e2e install clean cursor-preview window-preview readme-window window-preview-tool version
+.PHONY: build extension app icon test vet e2e install clean cursor-preview window-preview readme-window site-window window-preview-tool version
 
 # UCU's identity: bundle identifier, browser host, extension key, command, team.
 include internal/identity/identity.env
@@ -106,6 +106,12 @@ window-preview: window-preview-tool
 readme-window: window-preview-tool
 	bin/window-preview/draw docs/images/window.png "" readme -AppleLanguages "(en)" -AppleIconAppearanceTheme ClearDark
 	bin/window-preview/draw docs/images/window.zh-CN.png "" readme -AppleLanguages "(zh-Hans)" -AppleIconAppearanceTheme ClearDark
+
+# The web site's pictures of the window, dark, to bin/site-window.
+site-window: window-preview-tool
+	mkdir -p bin/site-window
+	bin/window-preview/draw bin/site-window/window.en.png bin/window-preview/still site -AppleLanguages "(en)" -AppleIconAppearanceTheme ClearDark
+	bin/window-preview/draw bin/site-window/window.zh-CN.png bin/window-preview/still site -AppleLanguages "(zh-Hans)" -AppleIconAppearanceTheme ClearDark
 
 window-preview-tool:
 	mkdir -p bin/window-preview

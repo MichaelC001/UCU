@@ -75,6 +75,10 @@ UCURow *ucu_row(NSView *leading, NSString *title, NSString *detail, NSView *trai
         [row addView:trailing inGravity:NSStackViewGravityTrailing];
     }
     [row.heightAnchor constraintGreaterThanOrEqualToConstant:42].active = YES;
+    // A row centered on its line ignores the insets above and below it (macOS 27.2), so a detail
+    // that wraps filled the row to its edges. 5.5 is the room a one-line detail has in 42. Not
+    // on a title alone: its stack then stretches to the limit and the title sits too high.
+    if (detail.length) [row.heightAnchor constraintGreaterThanOrEqualToAnchor:text.heightAnchor constant:2 * 5.5].active = YES;
     return row;
 }
 
