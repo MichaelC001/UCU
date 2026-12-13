@@ -42,7 +42,8 @@ func findClaude() string {
 
 func findCodex() bool {
 	home, _ := os.UserHomeDir()
-	return exists(filepath.Join(home, ".codex"))
+	path := codexConfig(home)
+	return path != "" && exists(filepath.Dir(path))
 }
 
 func runClaude(claude string, args ...string) *exec.Cmd {

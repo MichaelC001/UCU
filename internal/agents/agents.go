@@ -156,6 +156,9 @@ func antigravityConfig(home string) string {
 	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 }
 
+// Dir is UCU's folder, where what takes long to find out is kept between runs.
+var Dir string
+
 // List reports each agent's state, re-read at most every few seconds.
 func List() []Agent {
 	integrationsMu.Lock()
@@ -178,7 +181,7 @@ func listHere() []Agent {
 		{ID: "claude", Name: "Claude Code",
 			Connected: connected("claude", filepath.Join(home, ".claude.json")), Available: findClaude() != ""},
 		{ID: "codex", Name: "Codex",
-			Connected: connected("codex", filepath.Join(home, ".codex", "config.toml")),
+			Connected: codexConnected(codexConfig(home)),
 			Available: findCodex()},
 		{ID: "antigravity", Name: "Antigravity", // its folder: Gemini CLI uses .gemini too
 			Connected: connected("antigravity", antigravityConfig(home)),
@@ -203,20 +206,7 @@ func connectHere(id string) error {
 			return fmt.Errorf("claude mcp add: %v %s", err, out)
 		}
 	case "codex":
-		path := filepath.Join(home, ".codex", "config.toml")
-		if connected(id, path) {
-			return nil
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // installed, never opened
-			return err
-		}
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		_, err = f.WriteString(codexEntry(ucuCommand()))
-		return err
+		return connectLocalCodex(codexConfig(home))
 	case "antigravity":
 		return addServer(antigravityConfig(home), id)
 	case "pi":

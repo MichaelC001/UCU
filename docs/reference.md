@@ -28,7 +28,7 @@ command = "ucu"
 args = ["mcp"]
 ```
 
-Codex itself asks before each tool it has not used yet, besides UCU's own banners. To turn Codex's questions off, add this line under `[mcp_servers.ucu]`; it applies from Codex's next conversation on:
+Connecting through the UCU window sets Codex to allow UCU tools by default in new conversations. This also applies to an existing connection made through UCU. Your own tool approval settings are respected. UCU still asks when it needs permission to operate an app or website. For a manual connection, you can add this line under `[mcp_servers.ucu]`:
 
 ```toml
 default_tools_approval_mode = "approve"

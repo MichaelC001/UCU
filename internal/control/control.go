@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"ucu/internal/agents"
 	"ucu/internal/l10n"
 	"ucu/internal/platform"
 )
@@ -101,6 +102,8 @@ func New() *Controller {
 // Start shows the menu bar item and takes its choices, and installs the pause shortcut.
 func (c *Controller) Start(h Hooks) {
 	c.hooks = h
+	agents.Dir = Home()
+	c.startCodexIntegration()
 	platform.OnStatusAction(c.statusAction)
 	platform.OnSiteInput(c.siteInput)
 	platform.OnPauseShortcut(func() { c.SetPaused(true) })

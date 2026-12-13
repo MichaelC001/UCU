@@ -2,6 +2,12 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.2.5
+
+- Improved connecting to Codex: in new conversations, Codex allows UCU tools by default after connecting through UCU. Your own tool settings and UCU’s app and website permission prompts still apply.
+
+- 提升了 Codex 的接入体验：通过 UCU 接入后，Codex 在新对话里默认允许 UCU 的工具。你自己设置的工具许可和 UCU 对应用、网站的授权询问照常生效。
+
 ## 0.2.4
 
 - Added drop-down lists and date and time fields on web pages: an agent can choose an option or fill in a date in the background.

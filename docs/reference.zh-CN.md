@@ -28,7 +28,7 @@ command = "ucu"
 args = ["mcp"]
 ```
 
-除了 UCU 的横幅，Codex 自己对每个没用过的工具也会问一次。不想让 Codex 再问，就在它的设置里 `[mcp_servers.ucu]` 下面加这一行，从下一个新对话起生效：
+通过 UCU 窗口接入后，Codex 在新对话里会默认允许 UCU 的工具，以前通过 UCU 接入的也一样。你自己设置的工具许可会保留。操作应用或网站需要你许可时，UCU 仍然会询问。手动接入也可以在设置的 `[mcp_servers.ucu]` 下面加这一行：
 
 ```toml
 default_tools_approval_mode = "approve"
