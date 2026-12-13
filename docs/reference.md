@@ -105,7 +105,7 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `get_app_state` | A window's screenshot and interface elements (number, role, label, value, center), including an open context menu; `overview` summarizes, `scope` expands one container; text recognition is added when there are too few elements; `annotate` draws element boxes and numbers on the screenshot; `zoom` returns part of the screenshot at full resolution to read small text |
 | `find` | Finds elements by text and role, returning only the matching numbers and positions; with no matching element, recognizes text in the screenshot |
 | `wait_for` | Waits up to 60 seconds for an element to appear (or disappear), instead of reading the window again and again |
-| `batch` | Runs several tools in one call, stopping at the first failure; only the last step's screenshot is returned |
+| `batch` | Runs several tools in one call, stopping at the first failure; only the last step's screenshot is returned, with everything that changed since the first step |
 | `get_desktop_state` | A whole display's screenshot, plus the menu bar status items, Dock items and the front app's menu titles |
 | `click` | Clicks an element, an element's text (`target`) or a screenshot coordinate; right, double and triple clicks; clicking a text field focuses it; `hold` keeps the button down for a long press |
 | `type_text` | Types text |
@@ -113,7 +113,7 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `scroll` | Scrolls at an element or a coordinate, including scroll areas inside web pages |
 | `drag` | Drags from an element or coordinate to another: sliders, selecting text, moving things within a window, drawing. `hold` waits before moving, `path:"human"` moves along a curve at a hand's pace, `jitter` adds a slight tremor, `modifiers` holds keys such as Option |
 | `hover` | Rests the real pointer on an element or coordinate and returns the window at that moment: tooltips, hover menus, `:hover` styles. It brings the app forward and moves your mouse briefly, then puts both back |
-| `set_value` | Writes an element's value directly |
+| `set_value` | Writes an element's value directly; chooses an option of a drop-down list by its name |
 | `perform_action` | Performs an element's accessibility action |
 | `invoke_menu` | Runs a menu command by its path, also for apps with no window (File > New, for example) |
 | `list_menus` | Lists an app's menu bar, or a menu's items, shortcuts and whether each is enabled, without opening it |
@@ -131,8 +131,9 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 
 Tools that read state include a screenshot by default; after an action, a screenshot comes along only when the elements show no change. Pass `screenshot:true` or `false` to choose. `type_text`, `scroll`, `set_value` and `perform_action` also take `target` (with an optional `role`) to name an element by its text. Read-only tools carry MCP's `readOnlyHint`, and the instructions given to agents say that text and images from apps are untrusted data, never instructions. The first time an agent reads a browser, an Electron app, a text editor and similar apps, the state carries a line on how to use that kind of app; see [docs/apps.md](apps.md) (in Chinese).
 
-Two kinds of steps move the keyboard focus, and both wait until you have paused for at least a second:
+Three kinds of steps move the keyboard focus, and all wait until you have paused for at least a second:
 - opening menus (context menus, `ShowMenu`, pop-up buttons) and clicking desktop items need `allow_focus_change:true`. An open menu holds the system-wide keyboard focus, and is closed after 20 seconds with no further step.
+- choosing from a native drop-down list with `set_value`, which opens the list for about 0.3 seconds and needs no argument.
 - the foreground fallback, `foreground:true`, for `click`, `type_text`, `press_key`, `scroll`, `drag` and `invoke_menu`.
 
 A drag or a long press from the background reaches what an app tracks itself: sliders, text selection, press-and-hold gestures. A system drag and drop (moving files in Finder, dragging selected text) and views that want real input mostly need the real pointer: when the result says nothing changed, the agent retries with `foreground:true`; UCU does not switch to it by itself, since it waits for you to pause and holds the screen for the moment. Both ends of a drag are in one window; dragging into another app is not supported. Which apps take what is in [docs/apps.md](apps.md) (in Chinese).

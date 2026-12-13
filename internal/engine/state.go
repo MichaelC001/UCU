@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,21 +166,9 @@ func formatNode(n platform.Node, v View) string {
 func stateText(t target, snap *platform.Snapshot, shot string, extra stateExtra) string {
 	var b strings.Builder
 	w, h := t.view.PixelSize()
-	if extra.brief {
-		// The agent knows this window; only a picture that comes along needs a line.
-		if shot != shotOmitted {
-			fmt.Fprintf(&b, "Window %d: %q — %s %dx%d px.\n", t.win.ID, t.win.Title, shot, w, h)
-		}
-	} else {
-		fmt.Fprintf(&b, "App: %s (%s, pid %d)\n", t.app.Name, t.app.BundleID, t.app.PID)
-		fmt.Fprintf(&b, "Window %d: %q — %s %dx%d px. Every x,y here and in tool arguments is a screenshot pixel.\n",
-			t.win.ID, t.win.Title, shot, w, h)
-	}
-	for _, line := range extra.notes {
-		b.WriteString(line + "\n")
-	}
+	var main, menu []platform.Node
+	changed := ""
 	if snap != nil && !snap.Elided {
-		var main, menu []platform.Node
 		for _, n := range snap.Nodes {
 			if n.Menu {
 				menu = append(menu, n)
@@ -188,7 +177,27 @@ func stateText(t target, snap *platform.Snapshot, shot string, extra stateExtra)
 			}
 		}
 		main, menu = hideWrappers(compactNodes(main)), hideWrappers(liftDepth(menu))
-		if changed := changedLines(append(main, menu...), t.view, extra); changed != "" {
+		if changed = changedLines(append(slices.Clone(main), menu...), t.view, extra); changed == "" {
+			extra.brief = false
+		}
+	}
+	if extra.brief {
+		// The agent knows this window; only a picture that comes along needs a line.
+		if shot != shotOmitted {
+			fmt.Fprintf(&b, "Window %d: %q — %s %dx%d px.\n", t.win.ID, t.win.Title, shot, w, h)
+		}
+	} else {
+		if !extra.second {
+			fmt.Fprintf(&b, "App: %s (%s, pid %d)\n", t.app.Name, t.app.BundleID, t.app.PID)
+		}
+		fmt.Fprintf(&b, "Window %d: %q — %s %dx%d px. Every x,y here and in tool arguments is a screenshot pixel.\n",
+			t.win.ID, t.win.Title, shot, w, h)
+	}
+	for _, line := range extra.notes {
+		b.WriteString(line + "\n")
+	}
+	if snap != nil && !snap.Elided {
+		if changed != "" {
 			b.WriteString("Changed (other elements and ids are as before):\n" + changed)
 			return b.String()
 		}
@@ -225,22 +234,26 @@ func stateText(t target, snap *platform.Snapshot, shot string, extra stateExtra)
 	return b.String()
 }
 
-// changedLines lists only the elements an action changed, plus the ids that went away.
-// Empty when the full listing is wanted, or when none of the changed elements is one
-// the listing shows (wrappers), so the full listing is the honest answer.
+// changedLines lists only the elements an action changed, plus the ids that went away. Empty
+// when the full listing is wanted: it was asked for, or most of its lines changed.
 func changedLines(shown []platform.Node, v View, extra stateExtra) string {
 	if extra.only == nil {
 		return ""
 	}
 	var b strings.Builder
+	lines := uiDiff{touched: map[int]bool{}}
 	for _, n := range shown {
-		if extra.only[n.ID] {
+		if extra.only[n.ID] || slices.ContainsFunc(n.Folded, func(id int) bool { return extra.only[id] }) {
+			lines.touched[n.ID] = true
 			n.Depth = 0
 			b.WriteString(formatNode(n, v) + "\n")
 		}
 	}
-	if b.Len() == 0 && len(extra.gone) == 0 {
+	if !lines.brief(len(shown)) {
 		return ""
+	}
+	if b.Len() == 0 && len(extra.gone) == 0 {
+		b.WriteString("(only containers, which are not listed)\n")
 	}
 	if len(extra.gone) > 0 {
 		b.WriteString("Gone: " + idRanges(extra.gone) + "\n")
@@ -293,6 +306,31 @@ func (d uiDiff) summary() string {
 
 // sessionListings are the elements last reported to each session, of one window.
 type sessionListings map[string]listing
+
+// seenBy is what a session saw last of every window, and setSeen puts that back.
+func (e *Engine) seenBy(session string) map[string]listing {
+	e.seenMu.Lock()
+	defer e.seenMu.Unlock()
+	was := map[string]listing{}
+	for window, by := range e.seen {
+		if l, ok := by[session]; ok {
+			was[window] = l
+		}
+	}
+	return was
+}
+
+func (e *Engine) setSeen(session string, was map[string]listing) {
+	e.seenMu.Lock()
+	defer e.seenMu.Unlock()
+	for window, by := range e.seen {
+		if l, ok := was[window]; ok {
+			by[session] = l
+		} else {
+			delete(by, session)
+		}
+	}
+}
 
 // diffSince compares the new element set with what the session saw of the window last
 // time and remembers the new one. known is false on the session's first look at the

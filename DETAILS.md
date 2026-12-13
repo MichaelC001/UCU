@@ -58,7 +58,7 @@ internal/
     snapshot.go              状态选项；先读取窗口（元素树、截图、文字识别、其他窗口、最小化提示），再按会话组装结果（动作后只列出变化的元素、按需附带截图）
     desktop.go               get_desktop_state、桌面元素点击、等待用户停手
     trace.go                 UCU_DEBUG=1 时记录各步耗时
-    compact.go               合并只含文字的行和单元格，隐藏无标签的结构层
+    compact.go               合并只含文字的行和单元格、访达的文件行，隐藏无标签的结构层
     pointer.go               scroll、drag、hover，按元素编号、文字或像素坐标确定位置；后台和前台的按压
     gesture.go               按压的路径：直线、类人曲线、抖动、按住
     click.go                 click，以及“辅助功能优先”的点击路由、避开遮挡的点击位置、别的进程画的面板
@@ -111,7 +111,8 @@ internal/
     ocr.m / ocr.go           Vision 文字识别（中英文）
     annotate.m / .go         在截图上画元素框和编号（CoreText）
     ax_tree.m                窗口的辅助功能树快照（裁剪、等待网页树就绪、打开的菜单、范围与概览）
-    ax_menu.m                按路径执行菜单项、列出菜单，不打开菜单
+    ax_menu.m                按路径执行菜单项、列出菜单，不打开菜单；原生下拉框按名字选一项
+    focus_darwin.go          让某个元素得到键盘焦点而不把应用带到前面（后台点击、Tab），写网页输入框之前先取得焦点
     input.m / input.go       经 SkyLight 路由的鼠标、滚动、按压（拖动和长按）；按进程发送的键盘事件
     keymap.m                 当前键盘布局可输入的字符；检测是否启用了输入法
     quiet.m / quiet.go       名单里的应用一律不经辅助功能访问：判断进程是否在名单里

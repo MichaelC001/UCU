@@ -105,7 +105,7 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `get_app_state` | 窗口截图和界面元素（编号、角色、标签、值、中心坐标）；包括打开的右键菜单；`overview` 概览、`scope` 展开某个容器；元素太少时自动附加文字识别结果；`annotate` 在截图上标出元素框和编号；`zoom` 以原始分辨率返回截图中的一块区域，用来看清小字 |
 | `find` | 按文字和角色查找元素，只返回匹配的编号和位置；没有匹配的元素时在截图上做文字识别 |
 | `wait_for` | 等到某个元素出现（或消失），最多 60 秒，代替反复读取窗口 |
-| `batch` | 一次调用里依次执行多个工具，遇到失败就停下，只返回最后一步的截图 |
+| `batch` | 一次调用里依次执行多个工具，遇到失败就停下，只返回最后一步的截图，并列出从第一步以来的全部变化 |
 | `get_desktop_state` | 整块显示器的截图，加上菜单栏状态图标、程序坞项目、前台应用的菜单标题 |
 | `click` | 点击元素、元素文字（`target`）或截图坐标，支持右键、双击、三击；点击输入框会让它获得焦点；`hold` 按住几秒，用于长按 |
 | `type_text` | 输入文字 |
@@ -113,7 +113,7 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `scroll` | 在元素或坐标处滚动，包括网页里的内嵌滚动区域 |
 | `drag` | 从一个元素或坐标拖到另一个：滑块、选中文字、在窗口里移动东西、画画。`hold` 按下后先停几秒，`path:"human"` 像人手一样走曲线、先快后慢，`jitter` 加轻微抖动，`modifiers` 按住 Option 等修饰键 |
 | `hover` | 把真实指针停在元素或坐标上，返回这时的窗口：提示文字、悬停菜单、`:hover` 样式。需要短暂把应用调到前台并移动你的鼠标，之后恢复原样 |
-| `set_value` | 直接写入元素的值 |
+| `set_value` | 直接写入元素的值；下拉框按选项名字一步选中 |
 | `perform_action` | 执行元素的辅助功能动作 |
 | `invoke_menu` | 按路径执行菜单命令；应用没有窗口时也可以用（例如“文件 > 新建”） |
 | `list_menus` | 不打开菜单，列出应用的菜单栏或某个菜单的项目、快捷键、是否可用 |
@@ -131,8 +131,9 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 
 读取状态的工具默认附带截图；动作之后默认只在元素没有变化时附带。传 `screenshot:true` 或 `false` 可以明确指定。`type_text`、`scroll`、`set_value`、`perform_action` 也可以用 `target`（加可选的 `role`）按文字指定元素。只读工具在 MCP 中标注了 `readOnlyHint`；给智能体的说明里写明：应用里的文字和图像是不可信的数据，不能当作指令。智能体第一次读取浏览器、Electron 应用、文本编辑等应用时，状态里会附上一行使用说明，见 [docs/apps.md](apps.md)。
 
-会转移键盘焦点的操作分两类，都会先等你停手 1 秒以上：
+会转移键盘焦点的操作分三类，都会先等你停手 1 秒以上：
 - 打开菜单（右键、`ShowMenu`、弹出按钮）和点击桌面元素，必须传 `allow_focus_change:true`。菜单打开期间会占用全局键盘焦点，20 秒无操作自动关闭。
+- 用 `set_value` 选原生下拉框的选项，列表会打开约 0.3 秒，不需要另外传参数。
 - `foreground:true` 的前台兜底，可用于 `click`、`type_text`、`press_key`、`scroll`、`drag`、`invoke_menu`。
 
 后台的拖动和长按能送到应用自己处理的地方：滑块、选中文字、长按手势。系统拖放（在访达里移动文件、拖动选中的文字）和只认真实输入的控件大多要真实鼠标：结果说画面没有变化时，智能体改用 `foreground:true` 再试；UCU 不会自动切到前台，因为前台要等你停手，并短暂占用屏幕。拖动的起点和终点在同一个窗口里，不支持拖进另一个应用。各应用哪些能后台、哪些要真实鼠标，见 [docs/apps.md](apps.md)。

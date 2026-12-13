@@ -181,8 +181,17 @@ func (e *Engine) openApp(session string, a openArgs) Result {
 	if window != 0 {
 		windowSpec = strconv.Itoa(int(window))
 	}
-	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+	start, asked := time.Now(), false
+	for deadline := start.Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
 		giveBack()
+		if !asked && time.Since(start) > 1500*time.Millisecond {
+			// Started from the background, TextEdit shows nothing until asked once more, as a
+			// click on its Dock icon does (macOS 27.2, 2026-12-13).
+			asked = true
+			if app, err := resolveApp(pidSpec); err == nil {
+				reopen(app)
+			}
+		}
 		if t, err := targetNoReopen(pidSpec, windowSpec); err == nil {
 			time.Sleep(300 * time.Millisecond)
 			giveBack()
@@ -319,6 +328,7 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 		return errorResult("%v", err)
 	}
 	settle()
+	opt.retry = commandTakes
 	return e.state(t, fmt.Sprintf("Chose menu %s.", strings.Join(path, " > ")), opt)
 }
 

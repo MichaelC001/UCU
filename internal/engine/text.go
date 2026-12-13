@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -187,6 +189,12 @@ func (e *Engine) typeText(session string, a typeArgs) Result {
 		opt.unread()
 	} else if watched {
 		opt.judge(t, node, named, blank)
+		if v := held(); opt.probe.nodes != nil && !opt.probe.lists(node) && v != was && strings.Contains(v, a.Text) {
+			opt.verdict = fmt.Sprintf("Result: confirmed, the field reads %q.", clip(v, 120))
+			if opt.shot == shotIfUnchanged {
+				opt.shot = shotNever
+			}
+		}
 	} else if lined {
 		switch lost, apart := breaksLost(t, node, a.Text, strings.Count(was, "\n")); {
 		case apart:
@@ -400,7 +408,7 @@ func elementsNow(t target) *probe {
 const rewritten = " (the field changed the text; check its value)"
 
 func valueOf(t target, n *platform.Node) string {
-	fresh, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID)
+	fresh, err := fieldNow(t, n)
 	if err != nil {
 		return ""
 	}
@@ -408,10 +416,24 @@ func valueOf(t target, n *platform.Node) string {
 	return v
 }
 
+// fieldNow reads a field again. Finder makes the one a file's name is edited in anew when
+// it is written to, in the same place and with the focus (macOS 27.2, 2026-12-13).
+func fieldNow(t target, n *platform.Node) (*platform.Node, error) {
+	now, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID)
+	if err == nil || secret(n) {
+		return now, err
+	}
+	at := platform.AXFocused(t.app.PID, t.win.ID)
+	if at == nil || at.Role != n.Role || secret(at) || math.Abs(at.X-n.X) > 2 || math.Abs(at.Y-n.Y) > 2 {
+		return nil, err
+	}
+	return at, nil
+}
+
 func valueContains(t target, n *platform.Node, s string) bool {
 	// Chromium updates its accessibility tree asynchronously after a write.
 	for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(60 * time.Millisecond) {
-		if fresh, err := platform.AXInfo(t.app.PID, t.win.ID, n.ID); err == nil {
+		if fresh, err := fieldNow(t, n); err == nil {
 			if v, ok := fresh.Value.(string); ok && strings.Contains(v, s) {
 				return true
 			}
@@ -545,6 +567,11 @@ func (e *Engine) pressKey(session string, a keyArgs) Result {
 		}
 	}
 	settle()
+	if slices.ContainsFunc(combos, func(k KeyCombo) bool {
+		return k.Flags&platform.FlagCommand != 0 || k.Code == platform.KeyReturn || k.Code == platform.KeyKeypadEnter || k.Code == platform.KeyEscape
+	}) {
+		opt.retry = commandTakes
+	}
 	return e.state(t, fmt.Sprintf("Pressed %s.%s", a.Key, beside), opt)
 }
 

@@ -242,6 +242,30 @@ func TestWebKit(t *testing.T) {
 	testWeb(t, pid, win, "webkit")
 }
 
+// A value goes into the field it is for: WebKit wrote a number into the field that had the
+// focus, over the notes it held, "no visible change" (2026-12-13).
+func TestWebKitFields(t *testing.T) {
+	const host = "fields-webkit"
+	pid, _ := openWebKit(t, strings.Replace(webURL, "index.html", "fields.html", 1)+"?host="+host)
+	eventually(t, "page loaded", func() bool { return events.count(host, "load") > 0 })
+	since := time.Now()
+	app := strconv.Itoa(pid)
+	set := func(tool, label, argument, value, id string) {
+		t.Helper()
+		out := call(t, tool, map[string]any{"app": app, "target": label, argument: value})
+		eventually(t, label+" holds "+value+": "+out, func() bool {
+			return events.find(host, id, func(ev map[string]any) bool { return ev["value"] == value })
+		})
+	}
+	set("type_text", "Notes", "text", "kept", "notes")
+	set("set_value", "Seats", "value", "3", "seats")
+	set("set_value", "Session", "value", "Evening", "session")
+	if events.find(host, "notes", func(ev map[string]any) bool { return ev["value"] != "" && ev["value"] != "kept" }) {
+		t.Errorf("the notes were written over: %v", events.values(host, "notes", "value"))
+	}
+	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
 func testWeb(t *testing.T, pid int, win platform.Window, host string) {
 	eventually(t, "page loaded", func() bool { return events.count(host, "load") > 0 })
 	since := time.Now()

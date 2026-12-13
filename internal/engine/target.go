@@ -270,7 +270,7 @@ func resolveWindow(app platform.App, spec string) (platform.Window, error) {
 	}
 	var offscreen []platform.Window // minimized or on another Space; the state says which
 	for _, w := range all {
-		if !usableWindow(w) {
+		if !usableWindow(w) || w.Popup {
 			continue
 		}
 		if w.Onscreen && !toolbarStrip(w, all) {

@@ -31,6 +31,9 @@ func (e *Engine) batch(session string, a batchArgs) Result {
 	client := e.clientOf(session)
 	var b strings.Builder
 	var last Result
+	// Of the steps before the last the agent gets a line each: what they changed counts as
+	// unseen, so that the last state lists all the batch did.
+	seen := e.seenBy(session)
 	for i, s := range a.Steps {
 		if s.Tool == "batch" || s.Tool == "ask_user" {
 			return errorResult("step %d: %s cannot run inside a batch", i+1, s.Tool)
@@ -38,12 +41,15 @@ func (e *Engine) batch(session string, a batchArgs) Result {
 		args := s.Args
 		if i < len(a.Steps)-1 {
 			args = withoutScreenshot(args) // intermediate states are summarized, not shown
+		} else {
+			e.setSeen(session, seen)
 		}
 		last = e.Call(session, client, s.Tool, args)
 		if i < len(a.Steps)-1 {
 			fmt.Fprintf(&b, "%d. %s: %s\n", i+1, s.Tool, Gist(last.Text, true))
 		}
 		if last.IsError {
+			e.setSeen(session, seen)
 			if i == len(a.Steps)-1 {
 				fmt.Fprintf(&b, "%d. %s failed: %s\n", i+1, s.Tool, strings.TrimSpace(last.Text))
 			}

@@ -101,6 +101,15 @@ func TestSavePanel(t *testing.T) {
 	out := call(t, "get_app_state", map[string]any{"app": app, "window": sheet, "screenshot": false})
 	t.Log(out)
 	st := parseState(out)
+	// Another process draws the panel and takes its keys: sent to the app they did nothing,
+	// and the agent went to the foreground for "Go to the folder" (2026-12-13).
+	keys := func(key, want string) {
+		if out := call(t, "press_key", map[string]any{"app": app, "window": sheet, "key": key, "screenshot": false}); !strings.Contains(out, want) {
+			t.Errorf("%s in the panel: %s", key, out)
+		}
+	}
+	keys("cmd+shift+g", "Opened window")
+	keys("Escape", "Closed window")
 	name := "kept-" + sheet + ".txt"
 	t.Log(call(t, "set_value", map[string]any{"app": app, "window": sheet, "element": st.find(t, "textfield", "").ID, "value": name, "screenshot": false}))
 	t.Log(call(t, "click", map[string]any{"app": app, "window": sheet, "element": st.find(t, "button", "Keep").ID, "screenshot": false}))
@@ -131,6 +140,25 @@ func TestForeground(t *testing.T) {
 	if now, _ := frontApp(); now != userPID {
 		t.Errorf("front app not restored: was %d, now %d", userPID, now)
 	}
+	// The user's app comes back also when a menu the agent opened has the keyboard, and when
+	// the keys go to the process that draws a save panel: both left the app in front, "your
+	// app was put back" (2026-12-13).
+	body := st.find(t, "textarea", "Body").ID
+	callWhenIdle(t, "click", map[string]any{"app": app, "element": body, "button": "right", "allow_focus_change": true, "screenshot": false})
+	callWhenIdle(t, "click", map[string]any{"app": app, "element": body, "foreground": true, "screenshot": false})
+	if now, _ := frontApp(); now != userPID {
+		t.Errorf("not restored after a menu: was %d, now %d", userPID, now)
+	}
+	call(t, "invoke_menu", map[string]any{"app": app, "path": "Fixture > Save Sheet", "screenshot": false})
+	if out := callWhenIdle(t, "press_key", map[string]any{"app": app, "key": "cmd+shift+g", "foreground": true, "screenshot": false}); !strings.Contains(out, "Opened window") {
+		t.Errorf("a real key in the panel: %s", out)
+	}
+	if now, _ := frontApp(); now != userPID {
+		t.Errorf("not restored after a key in a panel: was %d, now %d", userPID, now)
+	}
+	call(t, "press_key", map[string]any{"app": app, "key": "Escape", "screenshot": false})
+	call(t, "press_key", map[string]any{"app": app, "key": "Escape", "screenshot": false})
+
 	// Shortcuts pressed in the foreground must not leave a modifier held: the user's next
 	// keys would carry it (Esc turned into ⌘Esc).
 	if held := platform.ModifiersHeld(); held != 0 {

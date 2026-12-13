@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 
 	"ucu/internal/platform"
@@ -23,6 +24,26 @@ func compactNodes(nodes []platform.Node) []platform.Node {
 			end++
 		}
 		sub := nodes[i+1 : end]
+		if n.Role == "AXRuler" && i > 0 && len(sub) > 0 { // TextEdit's has 15 tab stops
+			n.More = len(sub)
+			for _, c := range sub {
+				n.Folded = append(n.Folded, c.ID)
+			}
+			out = append(out, n)
+			i = end - 1
+			continue
+		}
+		if file, ok := fileRow(n, sub); ok {
+			out = append(out, file)
+			for _, c := range sub {
+				if c.Role == "AXDisclosureTriangle" {
+					c.Depth = n.Depth + 1
+					out = append(out, c)
+				}
+			}
+			i = end - 1
+			continue
+		}
 		if !wrapperRoles[n.Role] || n.Label != "" || n.Value != nil || len(sub) == 0 || !allPassive(sub) {
 			out = append(out, n)
 			continue
@@ -41,11 +62,57 @@ func compactNodes(nodes []platform.Node) []platform.Node {
 		for _, c := range sub {
 			n.Focused = n.Focused || c.Focused
 			n.Selected = n.Selected || c.Selected
+			n.Folded = append(n.Folded, c.ID)
 		}
 		out = append(out, n)
 		i = end - 1
 	}
 	return out
+}
+
+// fileRow folds a row of a list of things to open, such as Finder's files, into the line of
+// its first cell: that one opens it, and a click on it selects the row, where one on the
+// name's text field may begin to rename the file. A row with anything else to act on stays
+// as it is, and so does one whose name is being edited.
+func fileRow(row platform.Node, sub []platform.Node) (platform.Node, bool) {
+	if row.Role != "AXRow" || len(sub) == 0 || sub[0].Role != "AXCell" || !sub[0].HasAction("Open") {
+		return row, false
+	}
+	n := sub[0]
+	n.Depth, n.Role, n.Label, n.Value = row.Depth, row.Role, "", nil
+	n.Selected = n.Selected || row.Selected
+	n.Folded = []int{row.ID}
+	var texts []string
+	fields := 0
+	for i, c := range sub {
+		if c.Role == "AXDisclosureTriangle" { // a folder's, which keeps a line of its own
+			continue
+		}
+		if c.TextInput {
+			fields++
+		} else if !passiveRoles[c.Role] {
+			return row, false
+		}
+		for _, a := range c.Actions {
+			if !quietActions[a] && a != "Open" {
+				return row, false
+			}
+		}
+		if c.Focused || fields > 1 {
+			return row, false
+		}
+		if t := nodeText(c); t != "" && len(texts) < 5 && !slices.Contains(texts, t) {
+			texts = append(texts, t)
+		}
+		if i > 0 {
+			n.Folded = append(n.Folded, c.ID)
+		}
+	}
+	if len(texts) == 0 {
+		return row, false
+	}
+	n.Label = strings.Join(texts, " · ")
+	return n, true
 }
 
 func allPassive(nodes []platform.Node) bool {
@@ -89,11 +156,26 @@ func isWrapper(n platform.Node) bool {
 	return !(n.Role == "AXScrollArea" && n.W >= 120 && n.H >= 120)
 }
 
+// labels reports a page's text that the control beside it has as its name.
+func labels(text, control platform.Node) bool {
+	if text.Role != "AXStaticText" || !text.Web || !control.Web || control.Label == "" || strings.TrimSpace(nodeText(text)) != strings.TrimSpace(control.Label) {
+		return false
+	}
+	switch control.Role {
+	case "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXComboBox":
+		return true
+	}
+	return control.TextInput
+}
+
 // hideWrappers drops unlabeled structural nodes and lifts their descendants.
 func hideWrappers(nodes []platform.Node) []platform.Node {
 	out := make([]platform.Node, 0, len(nodes))
 	var hidden []int // depths of hidden ancestors of the current node
-	for _, n := range nodes {
+	for i, n := range nodes {
+		if i > 0 && labels(n, nodes[i-1]) || i+1 < len(nodes) && labels(n, nodes[i+1]) {
+			continue
+		}
 		for len(hidden) > 0 && hidden[len(hidden)-1] >= n.Depth {
 			hidden = hidden[:len(hidden)-1]
 		}

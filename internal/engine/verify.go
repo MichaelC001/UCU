@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/png"
 	"maps"
+	"math"
+	"slices"
 	"strings"
 
 	"ucu/internal/platform"
@@ -20,9 +22,12 @@ type probe struct {
 	pid     int
 	shown   bool // the window is on the screen, not on another desktop or minimized
 	windows map[uint32]platform.Window
-	field   int  // the text field the action was to write in, 0 for none
-	unread  bool // text went to a field that shows none of it, or to one the app does not tell of
-	drop    bool // something of a page was dragged from the background
+	front   uint32 // the window in front among the app's
+	user    front  // whose keyboard it was
+	listed  uint32 // the window the action opened whose elements the state lists too
+	field   int    // the text field the action was to write in, 0 for none
+	unread  bool   // text went to a field that shows none of it, or to one the app does not tell of
+	drop    bool   // something of a page was dragged from the background
 }
 
 // windowsNow lists the windows that count as opened or closed by an action. Beside a window on
@@ -35,12 +40,33 @@ func (p *probe) windowsNow() map[uint32]platform.Window {
 	return out
 }
 
+// withoutSheet leaves the elements of a sheet or popover out of those of the window it hangs
+// on: it is a window to the system too, and listed as one.
+func withoutSheet(s *platform.Snapshot, w platform.Window) {
+	if s == nil {
+		return
+	}
+	const slack = 20 // of a popover: its arrow and shadow
+	for i, n := range s.Nodes {
+		if n.Role != "AXSheet" && n.Role != "AXPopover" || math.Abs(n.X-w.X) > slack || math.Abs(n.Y-w.Y) > slack ||
+			math.Abs(n.W-w.W) > 2*slack || math.Abs(n.H-w.H) > 2*slack {
+			continue
+		}
+		end := i + 1
+		for end < len(s.Nodes) && s.Nodes[end].Depth > n.Depth {
+			end++
+		}
+		s.Nodes = slices.Delete(s.Nodes, i, end)
+		return
+	}
+}
+
 // appWindows lists the windows of an app one can work in, by id.
 func appWindows(pid int) map[uint32]platform.Window {
 	out := map[uint32]platform.Window{}
 	wins, _ := platform.Windows(pid)
 	for _, w := range wins {
-		if usableWindow(w) {
+		if usableWindow(w) && !w.Popup {
 			out[w.ID] = w
 		}
 	}
@@ -50,6 +76,9 @@ func appWindows(pid int) map[uint32]platform.Window {
 func (e *Engine) takeProbe(t target, gx, gy float64, point, pixels bool) *probe {
 	p := &probe{px: -1, py: -1, pid: t.app.PID, shown: t.win.Onscreen}
 	p.windows = p.windowsNow()
+	if w, err := resolveWindow(t.app, ""); err == nil {
+		p.front = w.ID
+	}
 	if snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
 		p.nodes = listingOf(snap.Nodes)
 	}
@@ -83,6 +112,13 @@ func (p *probe) missedField(after *platform.Snapshot) bool {
 	return ok && now.value == was.value
 }
 
+// lists reports whether the window's elements had this one among them: the field Finder edits
+// a file's name in is none of them.
+func (p *probe) lists(n *platform.Node) bool {
+	_, ok := p.nodes[n.ID]
+	return ok
+}
+
 func (p *probe) treeChanged(after *platform.Snapshot) bool { return p.changedElements(after) > 0 }
 
 // verdict states whether the action visibly did something, including windows it opened
@@ -93,7 +129,13 @@ func (p *probe) verdict(after *platform.Snapshot, afterPNG []byte, ignored strin
 	var windows strings.Builder
 	now := p.windowsNow()
 	for id, w := range now {
-		if _, ok := p.windows[id]; !ok {
+		if _, ok := p.windows[id]; ok {
+			continue
+		}
+		switch {
+		case p.listed == id:
+			fmt.Fprintf(&windows, "\nOpened window %d %q, listed below; pass window=%d to work in it.", id, w.Title, id)
+		default:
 			fmt.Fprintf(&windows, "\nOpened window %d %q; pass window=%d to work in it.", id, w.Title, id)
 		}
 	}

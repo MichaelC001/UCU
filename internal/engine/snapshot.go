@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -58,6 +59,8 @@ type stateExtra struct {
 	only  map[int]bool // list only these elements: the ones an action changed
 	gone  []int        // ids that disappeared, listed with them
 	brief bool         // the agent knows this window: one header line is enough
+
+	second bool // another window of the app was listed before this one
 }
 
 type appArgs struct {
@@ -105,6 +108,10 @@ func (e *Engine) state(t target, note string, opt stateOpts) Result {
 // observation is the window as read for a state, before it is put to any session.
 type observation struct {
 	t          target            // with the frame read again: an action may have moved or resized it
+	closed     bool              // the action closed the window acted on, and t is the one in front now
+	none       bool              // it closed the app's last window
+	opened     *observation      // the window the action opened in front of it
+	stayed     bool              // the app is in front, where the user's was before the action
 	notes      []string          // a window now in front of it, or that it is minimized
 	windows    []platform.Window // the app's other windows, when looking rather than acting
 	minimized  bool
@@ -128,13 +135,10 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 	if opt.probe != nil && !opt.takesFocus && platform.PutBacks(t.app.PID) > opt.putBacks {
 		o.notes = append(o.notes, "Note: a window of this app came in front of the user's for a moment, and theirs was put back.")
 	}
-	if opt.action {
-		// A dialog or new window the action opened now fronts the app.
-		if front, err := resolveWindow(t.app, ""); err == nil && front.ID != t.win.ID {
-			o.notes = append(o.notes, fmt.Sprintf("Window %d %q is now in front of this app; pass window=%d to work in it.", front.ID, front.Title, front.ID))
-		}
-	} else {
+	if !opt.action {
 		o.windows = otherWindows(t)
+	} else if front, err := resolveWindow(t.app, ""); err == nil && front.ID != t.win.ID && opt.probe == nil {
+		o.notes = append(o.notes, inFrontNote(front))
 	}
 	o.minimized = platform.AXWindowMinimized(t.app.PID, t.win.ID)
 	if o.minimized {
@@ -180,10 +184,16 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 		<-done
 	} else {
 		readTree()
-		if opt.retry > 0 && opt.probe != nil && o.snap != nil && !opt.probe.treeChanged(o.snap) {
-			// The action returned before the app showed anything: wait the rest once.
-			time.Sleep(opt.retry)
-			readTree()
+		if opt.retry > 0 && opt.probe != nil && !platform.Quiet(t.app.PID) {
+			// The action returned before the app showed anything.
+			for deadline := time.Now().Add(opt.retry); o.snap != nil && time.Now().Before(deadline) &&
+				!opt.probe.treeChanged(o.snap) && sameWindows(opt.probe.windows, opt.probe.windowsNow()); readTree() {
+				time.Sleep(min(opt.retry, 100*time.Millisecond))
+			}
+		}
+		if opt.probe != nil {
+			o.followWindows(opt)
+			t = o.t
 		}
 		if opt.shot == shotIfUnchanged && (opt.probe == nil || o.snap == nil || !opt.probe.treeChanged(o.snap)) {
 			o.send = true // the elements do not tell what happened; the picture has to
@@ -224,6 +234,69 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 	return o
 }
 
+func inFrontNote(w platform.Window) string {
+	return fmt.Sprintf("Window %d %q is now in front of this app; pass window=%d to work in it.", w.ID, w.Title, w.ID)
+}
+
+// followWindows looks for what an action did to the app's windows. One it opened in front is
+// read too, and so is the one in front once the window acted on has closed: an agent looked
+// at either right away (22 of 250 calls in Mac runs, 2026-12-13).
+func (o *observation) followWindows(opt stateOpts) {
+	t, p := o.t, opt.probe
+	if u := p.user; u.window == 0 && u.pid != 0 && u.pid != t.app.PID {
+		for deadline := time.Now().Add(700 * time.Millisecond); ; time.Sleep(50 * time.Millisecond) {
+			if o.stayed = platform.FrontmostPID() == t.app.PID; !o.stayed || time.Now().After(deadline) {
+				break // it is being sent back
+			}
+		}
+	}
+	if opt.scope != 0 {
+		return
+	}
+	quiet := platform.Quiet(t.app.PID)
+	var front platform.Window
+	var snap *platform.Snapshot
+	var had bool
+	for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(60 * time.Millisecond) {
+		var err error
+		var none noWindowError
+		if front, err = resolveWindow(t.app, ""); err != nil || front.ID == t.win.ID {
+			o.none = o.snap == nil && errors.As(err, &none)
+			return
+		}
+		if _, had = p.windows[front.ID]; had || quiet {
+			break
+		}
+		// A sheet or popover on its way shows in a window of its own first, with no elements
+		// (TextEdit, macOS 27.2, 2026-12-13).
+		if snap, err = platform.AXSnapshot(t.app.PID, front.ID, maxNodes, 0, 0); err == nil && len(snap.Nodes) > 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+	open := p.windowsNow()
+	_, still := open[t.win.ID]
+	still = still && o.snap != nil // a panel put away stays listed, without elements
+	other := target{app: t.app, win: front, view: NewView(front.X, front.Y, front.W, front.H)}
+	switch {
+	case !still && !quiet:
+		if snap == nil {
+			var err error
+			if snap, err = platform.AXSnapshot(t.app.PID, front.ID, maxNodes, 0, 0); err != nil {
+				return
+			}
+		}
+		o.t, o.closed, o.snap, o.axErr = other, true, snap, nil
+		o.notes = append(o.notes, fmt.Sprintf("The window worked in is closed; this is window %d %q, in front now.", front.ID, front.Title))
+	case had && front.ID == p.front:
+	case snap != nil && len(snap.Nodes) > 0:
+		o.opened = &observation{t: other, snap: snap}
+		p.listed = front.ID
+		withoutSheet(o.snap, front)
+	default:
+		o.notes = append(o.notes, inFrontNote(front))
+	}
+}
+
 // present puts an observation to the session the options name.
 func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 	t, snap := o.t, o.snap
@@ -236,13 +309,30 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 			shot = "no screenshot (" + o.captureErr.Error() + "), would be"
 		}
 	}
+	if o.stayed {
+		note = strings.Replace(note, putBack, "", 1)
+		extra.notes = append(extra.notes, fmt.Sprintf("Note: %s is in front of the user's app now and has the keyboard: it, or the user, brought it there.", t.app.Name))
+	}
 	var b strings.Builder
 	if note != "" {
 		b.WriteString(note + "\n")
 	}
-	if opt.verdict != "" {
+	if o.none {
+		fmt.Fprintf(&b, "Result: confirmed, window %d %q closed; the app has no other.\n", t.win.ID, t.win.Title)
+		return Result{Text: b.String()}
+	}
+	switch {
+	case opt.verdict != "":
 		b.WriteString(opt.verdict + "\n")
-	} else if opt.probe != nil {
+	case o.closed: // the elements before were another window's
+		p := *opt.probe
+		p.unread, p.drop, p.field = false, false, 0
+		v := p.verdict(nil, nil, "")
+		if !strings.Contains(v, "confirmed") { // it is still listed, off screen
+			v = "Result: confirmed, the window closed."
+		}
+		b.WriteString(v + "\n")
+	case opt.probe != nil:
 		b.WriteString(opt.probe.verdict(snap, o.png, opt.ignored) + "\n")
 	}
 	if snap != nil && opt.scope == 0 && !opt.overview && opt.session != "" {
@@ -259,7 +349,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 			case d.empty():
 				snap = &platform.Snapshot{Title: snap.Title, Elided: true}
 				extra.brief = true
-			case d.brief(len(snap.Nodes)):
+			default:
 				extra.only, extra.gone, extra.brief = d.touched, d.gone, true
 			}
 		}
@@ -267,6 +357,12 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 	b.WriteString(stateText(t, snap, shot, extra))
 	if o.axErr != nil {
 		b.WriteString("Accessibility tree unavailable: " + o.axErr.Error() + "\n")
+	}
+	if w := o.opened; w != nil {
+		if opt.session != "" {
+			e.diffSince(opt.session, w.t.key(), w.snap.Nodes)
+		}
+		b.WriteString(stateText(w.t, w.snap, shotOmitted, stateExtra{second: true}))
 	}
 	r := Result{Text: b.String()}
 	if o.send && o.png != nil {
@@ -311,6 +407,9 @@ func otherWindows(t target) []platform.Window {
 const (
 	settleTime  = 150 * time.Millisecond
 	briefSettle = 40 * time.Millisecond
+	// commandTakes is how much longer a command may take to show: a save panel went over half
+	// a second after Escape (macOS 27.2, 2026-12-13).
+	commandTakes = 800 * time.Millisecond
 )
 
 // settle gives the app a moment to react before the state is read back.

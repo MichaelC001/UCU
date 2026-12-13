@@ -257,3 +257,60 @@ func TestGist(t *testing.T) {
 		t.Errorf("gist with windows %q", g)
 	}
 }
+
+// A file of Finder's list is one line, under the id a click selects it by, and a change in
+// any part of the line is told: folded parts changed unseen before (2026-12-13).
+func TestFileRows(t *testing.T) {
+	row := func(id int, name, kind string, selected bool) []platform.Node {
+		return []platform.Node{
+			{ID: id, Role: "AXRow", Depth: 1, Selected: selected},
+			{ID: id + 1, Role: "AXCell", Depth: 2, Actions: []string{"Open"}, X: 10, W: 80, H: 20},
+			{ID: id + 2, Role: "AXTextField", TextInput: true, Value: name, Depth: 3, Actions: []string{"Open"}},
+			{ID: id + 3, Role: "AXCell", Label: kind, Depth: 2},
+		}
+	}
+	list := func(second string, selected bool) []platform.Node {
+		nodes := []platform.Node{{ID: 1, Role: "AXOutline", Label: "List"}}
+		nodes = append(nodes, row(10, "a.pdf", "PDF", false)...)
+		nodes = append(nodes, row(20, "b.pdf", second, selected)...)
+		return append(nodes, row(30, "c.pdf", "PDF", false)...)
+	}
+	lines := func(nodes []platform.Node, extra stateExtra) string {
+		tg := target{win: platform.Window{ID: 7, W: 200, H: 300}, view: NewView(0, 0, 200, 300)}
+		return stateText(tg, &platform.Snapshot{Nodes: nodes}, shotOmitted, extra)
+	}
+	before := list("PDF", false)
+	if text := lines(before, stateExtra{}); !strings.Contains(text, `11 row "a.pdf · PDF"`) || strings.Contains(text, "textfield") {
+		t.Errorf("a file is not one line:\n%s", text)
+	}
+	after := list("Folder", true)
+	d := listingOf(before).diff(listingOf(after))
+	text := lines(after, stateExtra{only: d.touched, gone: d.gone, brief: true})
+	if !strings.Contains(text, `21 row "b.pdf · Folder"`) || !strings.Contains(text, "selected") || strings.Contains(text, "a.pdf") {
+		t.Errorf("what changed in a file's line:\n%s", text)
+	}
+	after[7].Focused = true // its name is being edited
+	if text := lines(after, stateExtra{}); !strings.Contains(text, `22 textfield = "b.pdf"`) {
+		t.Errorf("the name being edited is not listed:\n%s", text)
+	}
+}
+
+// What the steps of a batch changed before its last one is listed with the last: the agent
+// gets only a line of each, and read the window again (2026-12-13).
+func TestBatchStepsStayUnseen(t *testing.T) {
+	e := &Engine{core: &core{}}
+	nodes := []platform.Node{{ID: 1, Role: "AXTextField", Value: ""}, {ID: 2, Role: "AXTextField", Value: ""}}
+	e.diffSince("a", "w", nodes)
+	seen := e.seenBy("a")
+	nodes[0].Value = "first"
+	e.diffSince("a", "w", nodes)     // a step
+	e.diffSince("a", "other", nodes) // one in a window the agent has not seen
+	e.setSeen("a", seen)
+	nodes[1].Value = "second"
+	if d, known := e.diffSince("a", "w", nodes); !known || len(d.touched) != 2 {
+		t.Errorf("changes of the batch: %+v, known %v", d, known)
+	}
+	if _, known := e.diffSince("a", "other", nodes); known {
+		t.Error("a window only a step saw counts as seen")
+	}
+}

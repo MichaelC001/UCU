@@ -242,6 +242,8 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	// The picture before the action is needed to compare pixels: when the picture after it
 	// is sent anyway, or when the action goes to bare coordinates the elements cannot confirm.
 	compare := opt.shot == shotAlways || opt.shot == shotIfUnchanged && opt.blind
+	user := userFront(t.app.PID)
 	opt.probe = e.takeProbe(t, gx, gy, point, compare)
+	opt.probe.user = user
 	opt.putBacks = platform.PutBacks(t.app.PID)
 }
