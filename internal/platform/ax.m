@@ -9,7 +9,9 @@ static AXUIElementRef ucu_lookup(int pid, uint32_t wid, int ident, BOOL *web, ch
     UCURegistry *r = ucu_registry(pid, wid);
     AXUIElementRef el = [r elementForId:ident];
     if (!el) {
-        ucu_set_err(err, [NSString stringWithFormat:@"element %d is not in the latest state of this window; call get_app_state again", ident]);
+        uint32_t of = ucu_registry_window(pid, ident);
+        ucu_set_err(err, of ? [NSString stringWithFormat:@"element %d is in window %u, not in window %u: pass window=%u", ident, of, wid, of]
+                            : [NSString stringWithFormat:@"element %d is not in the latest state of this window; call get_app_state again", ident]);
         return NULL;
     }
     if (web) *web = [r.web[@(ident)] boolValue];
@@ -305,9 +307,11 @@ int ucu_ax_perform(int pid, uint32_t wid, int ident, const char *action, char **
 int ucu_ax_set_value(int pid, uint32_t wid, int ident, const char *value, char **err) {
     UCU_POOL;
     @synchronized(ucu_ax_lock(pid)) {
-        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, err);
+        BOOL web = NO;
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, &web, err);
         if (!el) return 0;
         NSString *s = [NSString stringWithUTF8String:value];
+        if (!web && [ucu_attr(el, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXPopUpButtonRole]) return ucu_choose_item(el, s, err);
         id current = ucu_attr(el, kAXValueAttribute);
         id v = s;
         if ([current isKindOfClass:NSNumber.class]) v = @(s.doubleValue);
@@ -342,6 +346,21 @@ int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char 
             return 0;
         }
         return 1;
+    }
+}
+
+// Deletes what an address field added to an address, and selected for the next letter to
+// replace: Return after "http://host/" opened "http://host/start", visited a moment before
+// (Safari, macOS 27.2, 2026-12-13).
+int ucu_ax_drop_completion(int pid, uint32_t wid, int ident, const char *text) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        BOOL web = NO;
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, &web, NULL);
+        if (!el || web) return 0;
+        NSString *added = ucu_nonempty(ucu_attr(el, kAXSelectedTextAttribute)), *value = ucu_nonempty(ucu_attr(el, kAXValueAttribute));
+        if (!added || ![value hasSuffix:[@(text) stringByAppendingString:added]]) return 0;
+        return AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute, CFSTR("")) == kAXErrorSuccess;
     }
 }
 

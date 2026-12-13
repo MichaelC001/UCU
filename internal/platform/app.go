@@ -66,8 +66,33 @@ func AppByPID(pid int) (App, bool) {
 // Windows lists the normal windows and modal panels of pid, front to back.
 func Windows(pid int) ([]Window, error) {
 	var out []Window
-	err := decode(C.ucu_windows_json(C.int(pid)), &out)
-	return out, err
+	if err := decode(C.ucu_windows_json(C.int(pid)), &out); err != nil || Quiet(pid) {
+		return out, err
+	}
+	front, titled := -1, false
+	for i, w := range out {
+		if w.Onscreen && w.Alpha > 0 && w.W >= 40 && w.H >= 40 {
+			titled = titled || w.Title != ""
+			if front < 0 || w.Order < out[front].Order {
+				front = i
+			}
+		}
+	}
+	if front < 0 {
+		return out, nil
+	}
+	if titled && out[front].Title == "" {
+		out[front].Popup = C.ucu_ax_is_list(C.int(pid), C.uint32_t(out[front].ID)) != 0
+	}
+	// The sheet of a window behind the user's is listed behind it, and holds it all the same.
+	if sheet := uint32(C.ucu_ax_sheet(C.int(pid), C.uint32_t(out[front].ID))); sheet != 0 {
+		for i, w := range out {
+			if w.ID == sheet && w.Onscreen {
+				out[i].Order = out[front].Order - 1
+			}
+		}
+	}
+	return out, nil
 }
 
 // OpenWindows lists the windows every app has open, by pid: on any desktop, minimized or

@@ -51,6 +51,7 @@ static BOOL ucu_meaningful_actions(NSArray *actions) {
 @property(nonatomic, strong) NSMutableArray *nodes;
 @property(nonatomic) int maxNodes, visited, maxDepth; // maxDepth 0 = unlimited
 @property(nonatomic) BOOL inMenu;
+@property(nonatomic) BOOL inToolbar; // the element walked next sits right in a toolbar
 @property(nonatomic) BOOL truncated, webContent;
 @property(nonatomic) BOOL webPending; // a group without children yet, as a waking web view shows
 @property(nonatomic, strong) id focused; // the app's focused element; list cells report AXFocused loosely
@@ -70,6 +71,8 @@ static NSArray *ucu_children(AXUIElementRef el, NSString *role, id children) {
 
 static void ucu_walk(UCUWalk *w, AXUIElementRef el, int depth, int emitDepth, BOOL web,
                      CGRect clip, NSString *parentLabel, NSMutableDictionary *parentNode) {
+    BOOL toolbarItem = w.inToolbar;
+    w.inToolbar = NO;
     if (w.visited++ > 6000 || depth > 48 || w.truncated) return;
     CFArrayRef raw = NULL;
     if (AXUIElementCopyMultipleAttributeValues(el, (__bridge CFArrayRef)ucu_walk_attributes(), 0, &raw) != kAXErrorSuccess || !raw) return;
@@ -96,6 +99,10 @@ static void ucu_walk(UCUWalk *w, AXUIElementRef el, int depth, int emitDepth, BO
     NSString *valueText = [value isKindOfClass:NSString.class] ? value : nil;
     BOOL staticText = [role isEqualToString:@"AXStaticText"];
     NSArray *actions = staticText || [role isEqualToString:@"AXImage"] ? @[] : ucu_actions(el);
+
+    // AppKit gives each item of a toolbar actions to move it or take it off: in Finder a third
+    // of the listing's toolbar, and nothing an agent is after.
+    if (toolbarItem) actions = [actions filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF BEGINSWITH 'Name:'"]];
 
     // VS Code's editor takes its text in a field without a width while its lines are not
     // wrapped: left out, it lost its id with every listing, and the text that followed a click
@@ -140,6 +147,7 @@ static void ucu_walk(UCUWalk *w, AXUIElementRef el, int depth, int emitDepth, BO
     if (isWeb && kids.count > 0) w.webContent = YES;
     NSString *ownLabel = emit ? (label ?: valueText) : parentLabel;
     for (id child in kids) {
+        w.inToolbar = [role isEqualToString:@"AXToolbar"];
         ucu_walk(w, (__bridge AXUIElementRef)child, depth + 1, nextDepth, inWeb,
                  w.inMenu ? CGRectInfinite : childClip, ownLabel, ownNode);
         if (w.truncated) break;

@@ -40,6 +40,7 @@ type Node struct {
 	More      int      `json:"more"` // descendants left out by an overview
 	Unlisted  int      `json:"unlisted,omitempty"`
 	Window    uint32   `json:"window"`
+	Folded    []int    `json:"-"` // ids of the elements a listing shows in this one's line
 }
 
 // HasAction reports whether the element supports an action ("Press" or "AXPress").
@@ -101,6 +102,7 @@ type Window struct {
 	Onscreen bool    `json:"onscreen"`
 	Alpha    float64 `json:"alpha"`
 	Order    int     `json:"order"` // front-to-back position among all windows
+	Popup    bool    `json:"-"`     // a list of suggestions under a field, which keeps the keys
 }
 
 // Screen is a display frame in global Quartz points.

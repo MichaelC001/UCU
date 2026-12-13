@@ -394,7 +394,31 @@ static void ucu_post_key(pid_t pid, CGEventRef e) {
     }
 }
 
+// Where keys for the app go now (ucu_keys_pid). Looked up for a press, not for its release,
+// and again after a while, as a key may open a panel or close it.
+static int ucu_keys_to(int pid, BOOL press) {
+    static NSLock *lock;
+    static int app, to;
+    static CFTimeInterval at;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    [lock lock];
+    if (app != pid || (press && CACurrentMediaTime() - at > 0.02)) {
+        app = pid;
+        uint32_t panel = 0;
+        to = ucu_keys_pid(pid, &panel);
+        ucu_sl_load();
+        if (panel && !ucu_key_hold(pid, panel, YES)) usleep(150000); // else the first key did nothing
+        at = CACurrentMediaTime();
+    }
+    int found = to;
+    [lock unlock];
+    return found;
+}
+
 void ucu_key_event(int pid, int keycode, uint64_t flags, int down) {
+    UCU_POOL;
+    pid = ucu_keys_to(pid, down != 0);
     CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)keycode, down != 0);
     if (!e) return;
     CGEventSetFlags(e, (CGEventFlags)flags);
@@ -403,6 +427,8 @@ void ucu_key_event(int pid, int keycode, uint64_t flags, int down) {
 }
 
 void ucu_unicode_event(int pid, const uint16_t *chars, int len) {
+    UCU_POOL;
+    pid = ucu_keys_to(pid, YES);
     for (int down = 1; down >= 0; down--) {
         CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down != 0);
         if (!e) return;

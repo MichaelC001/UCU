@@ -99,15 +99,16 @@ uint32_t ucu_hosted_window_in(NSArray *list, int pid, uint32_t host, CGPoint *of
     return 0;
 }
 
-// The element of a window: its own, or, for a sheet (a save panel), the sheet inside its
-// document's window, as the app does not list a sheet among its windows.
+// The element of a window: its own, or, for a sheet (a save panel) or a popover, the one
+// inside its document's window, as the app does not list it among its windows.
 static AXUIElementRef ucu_listed_element(AXUIElementRef app, uint32_t inner) {
     AXUIElementRef win = ucu_window_element_own(app, inner);
     if (win) return win;
     for (id w in ucu_attr(app, kAXWindowsAttribute)) {
         for (id kid in ucu_attr((__bridge AXUIElementRef)w, kAXChildrenAttribute)) {
             CGWindowID got = 0;
-            if ([ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXSheetRole] &&
+            NSString *role = ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute);
+            if (([role isEqual:(__bridge NSString *)kAXSheetRole] || [role isEqual:(__bridge NSString *)kAXPopoverRole]) &&
                 _AXUIElementGetWindow((__bridge AXUIElementRef)kid, &got) == kAXErrorSuccess && got == inner)
                 return (AXUIElementRef)CFRetain((__bridge CFTypeRef)kid);
         }
@@ -172,6 +173,42 @@ uint32_t ucu_ax_focused_window(int pid) {
         CGWindowID wid = 0;
         if (win) _AXUIElementGetWindow((__bridge AXUIElementRef)win, &wid);
         return wid;
+    }
+}
+
+uint32_t ucu_ax_sheet(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element_own(app, wid);
+        CFRelease(app);
+        CGWindowID sheet = 0;
+        for (id kid in win ? ucu_attr(win, kAXChildrenAttribute) : nil)
+            if ([ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXSheetRole])
+                _AXUIElementGetWindow((__bridge AXUIElementRef)kid, &sheet);
+        if (win) CFRelease(win);
+        return sheet;
+    }
+}
+
+// Whether a window is nothing but a list, as the one Safari shows under its address field:
+// the app names it among its windows with the role of what is in it (macOS 27.2,
+// 2026-12-13). Taken for the window in front, it was read and typed into instead of the page.
+int ucu_ax_is_list(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        NSArray *windows = ucu_attr(app, kAXWindowsAttribute);
+        CFRelease(app);
+        for (id w in windows) {
+            CGWindowID got = 0;
+            if (_AXUIElementGetWindow((__bridge AXUIElementRef)w, &got) != kAXErrorSuccess || got != wid) continue;
+            NSString *role = ucu_attr((__bridge AXUIElementRef)w, kAXRoleAttribute);
+            return [@[@"AXScrollArea", @"AXList", @"AXTable", @"AXOutline"] containsObject:role ?: @""];
+        }
+        return 0;
     }
 }
 

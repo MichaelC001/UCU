@@ -109,6 +109,8 @@ static NSArray<NSDictionary *> *ucu_window_dicts(int pid) {
         // modal panel level while the app is active (System Settings' "+" in Privacy).
         int layer = [w[(id)kCGWindowLayer] intValue];
         if (layer != 0 && layer != kCGModalPanelWindowLevel) continue;
+        // What an app adds to a save panel is drawn in the panel, from a window never shown.
+        if ([w[(id)kCGWindowName] isEqual:@"Save Panel Accessory View"]) continue;
         CGRect r;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
         [out addObject:@{

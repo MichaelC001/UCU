@@ -85,6 +85,44 @@ int ucu_ax_menu(int pid, const char *path_json, char **err) {
     return 1;
 }
 
+static BOOL ucu_shows_item(AXUIElementRef popup, NSString *title) {
+    id value = ucu_attr(popup, kAXValueAttribute);
+    return [value isKindOfClass:NSString.class] && ucu_menu_matches(value, title);
+}
+
+// The menu must open for it: its button takes no value, and has no items before. It has the
+// keyboard for about 0.3 s (macOS 27.2, 2026-12-13).
+int ucu_choose_item(AXUIElementRef popup, NSString *title, char **err) {
+    if (ucu_shows_item(popup, title)) return 1;
+    AXUIElementPerformAction(popup, kAXPressAction);
+    AXUIElementRef menu = NULL;
+    for (int i = 0; i < 100 && !menu; i++) {
+        for (id kid in ucu_menu_kids(popup))
+            if ([ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute) isEqual:@"AXMenu"] && ucu_menu_kids((__bridge AXUIElementRef)kid).count)
+                menu = (AXUIElementRef)CFRetain((__bridge CFTypeRef)kid);
+        if (!menu) usleep(10000);
+    }
+    if (!menu) { ucu_set_err(err, @"this button opened no menu to choose from: look at the window, and click what it shows"); return 0; }
+    NSMutableArray *titles = [NSMutableArray array];
+    id item = nil;
+    for (id kid in ucu_menu_kids(menu)) {
+        NSString *t = ucu_menu_title((__bridge AXUIElementRef)kid);
+        if (t.length) [titles addObject:t];
+        if (!item && ucu_menu_matches(t, title)) item = kid;
+    }
+    NSString *problem = nil;
+    if (!item) problem = [NSString stringWithFormat:@"this list has no option \"%@\"; it has: %@", title, [titles componentsJoinedByString:@", "]];
+    else if ([ucu_attr((__bridge AXUIElementRef)item, kAXEnabledAttribute) isEqual:@NO]) problem = [NSString stringWithFormat:@"the option \"%@\" is disabled", title];
+    else if (AXUIElementPerformAction((__bridge AXUIElementRef)item, kAXPressAction) != kAXErrorSuccess) problem = @"choosing the option failed";
+    if (problem) AXUIElementPerformAction(menu, kAXCancelAction);
+    CFRelease(menu);
+    if (problem) { ucu_set_err(err, problem); return 0; }
+    // 0.2 s until the button shows it, and as long again for the menu to fade; a button that
+    // only acts never shows a choice.
+    for (int i = 0; i < 50 && !(ucu_shows_item(popup, title) && !ucu_menu_kids(popup).count); i++) usleep(20000);
+    return 1;
+}
+
 // Closes any menu the app has open (context, pop-up or menu bar), handing keyboard
 // focus back. Returns how many menus were closed.
 int ucu_ax_close_menus(int pid) {

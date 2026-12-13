@@ -11,6 +11,8 @@ import "C"
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -169,28 +171,36 @@ func AXPerform(pid int, wid uint32, id int, action string) error {
 	return nil
 }
 
-// AXSetValue writes an element's value attribute.
+// AXSetValue writes an element's value attribute, or chooses the option a pop-up button has
+// by that name. The button's menu opens for it and takes the user's keys for a moment, so
+// that waits until they pause.
 func AXSetValue(pid int, wid uint32, id int, value string) error {
 	if Quiet(pid) {
 		return ErrQuiet
 	}
+	n, err := AXInfo(pid, wid, id)
+	if err != nil {
+		return err
+	}
+	if n.Web && n.TextInput && !Chromium(pid) {
+		return setPageField(pid, wid, n, value)
+	}
+	if n.Role == "AXPopUpButton" && !n.Web {
+		for deadline := time.Now().Add(5 * time.Second); UserIdleSeconds() < 1; time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				return errors.New("the user is typing or using the mouse, and the list takes the keyboard while it is open, so it waits for a pause. Retry shortly")
+			}
+		}
+	}
+	return axSetValue(pid, wid, id, value)
+}
+
+func axSetValue(pid int, wid uint32, id int, value string) error {
 	c, free := cstr(value)
 	defer free()
 	var cerr *C.char
 	if C.ucu_ax_set_value(C.int(pid), C.uint32_t(wid), C.int(id), c, &cerr) == 0 {
 		return takeError(cerr, "set value failed")
-	}
-	return nil
-}
-
-// AXFocus moves keyboard focus inside the app to an element, without activating the app.
-func AXFocus(pid int, wid uint32, id int) error {
-	if Quiet(pid) {
-		return ErrQuiet
-	}
-	var cerr *C.char
-	if C.ucu_ax_focus(C.int(pid), C.uint32_t(wid), C.int(id), &cerr) == 0 {
-		return takeError(cerr, "focus failed")
 	}
 	return nil
 }
@@ -229,6 +239,14 @@ func AXInsertText(pid int, wid uint32, id int, text string) error {
 	if C.ucu_ax_insert_text(C.int(pid), C.uint32_t(wid), C.int(id), c, &cerr) == 0 {
 		return takeError(cerr, "text insertion failed")
 	}
+	if strings.Contains(text, "://") && !strings.ContainsAny(text, " \n") {
+		for range 6 { // Safari completes it within 150 ms
+			time.Sleep(50 * time.Millisecond)
+			if C.ucu_ax_drop_completion(C.int(pid), C.uint32_t(wid), C.int(id), c) != 0 {
+				break
+			}
+		}
+	}
 	return nil
 }
 
@@ -237,6 +255,9 @@ func AXInsertText(pid int, wid uint32, id int, text string) error {
 func AXSpliceValue(pid int, wid uint32, id int, text string) error {
 	if Quiet(pid) {
 		return ErrQuiet
+	}
+	if n, err := AXInfo(pid, wid, id); err == nil && n.Web && !Chromium(pid) && !focusedSoon(pid, wid, id, 400*time.Millisecond) {
+		return errors.New("the field does not have the focus") // see setPageField
 	}
 	c, free := cstr(text)
 	defer free()

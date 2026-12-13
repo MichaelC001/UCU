@@ -63,12 +63,15 @@ int ucu_ax_foreign_cancel(int pid, uint32_t wid);
 int ucu_ax_perform(int pid, uint32_t wid, int ident, const char *action, char **err);
 int ucu_ax_set_value(int pid, uint32_t wid, int ident, const char *value, char **err);
 int ucu_ax_focus(int pid, uint32_t wid, int ident, char **err);
+int ucu_ax_drop_completion(int pid, uint32_t wid, int ident, const char *text); // 1 when there was one
 int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char **err);
 int ucu_ax_splice_value(int pid, uint32_t wid, int ident, const char *text, char **err);
 void ucu_ax_forget(int pid, uint32_t wid);
 int ucu_ax_window_present(int pid, uint32_t wid);
 int ucu_ax_suggestion_of(int pid, uint32_t wid, int at, int field); // 1 yes, 0 no, -1 in a list not tied to the field
-uint32_t ucu_ax_focused_window(int pid); // 0 when the app names none
+uint32_t ucu_ax_focused_window(int pid);
+uint32_t ucu_ax_sheet(int pid, uint32_t wid); // the sheet on a window, or 0
+int ucu_ax_is_list(int pid, uint32_t wid); // a window that is nothing but a list // 0 when the app names none
 uint32_t ucu_ax_keys_to(int pid, uint32_t wid, int change); // the other window that takes the keys, or 0
 int ucu_ax_window(int pid, uint32_t wid, const char *action, double x, double y, double w, double h, char **err);
 int ucu_ax_window_minimized(int pid, uint32_t wid);
@@ -108,6 +111,7 @@ void ucu_key_release_all(void);
 int ucu_activate(int pid, uint32_t wid, char **err);
 int ucu_keyboard_pid(void);
 int ucu_same_app(int pid, int other);
+int ucu_keys_pid(int pid, uint32_t *panel); // the app, or the service showing the panel its focus is in
 int ucu_has_keyboard(int pid);
 int ucu_keys_go_to(int pid);
 void ucu_keys_only_to(int pid);

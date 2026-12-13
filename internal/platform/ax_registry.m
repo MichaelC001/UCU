@@ -25,6 +25,9 @@ id ucu_ax_lock(int pid) {
     }
 }
 
+@implementation UCUIdCounter
+@end
+
 @implementation UCURegistry {
     CFMutableDictionaryRef _byElement;  // element -> NSNumber id, current set
     CFMutableDictionaryRef _previous;   // during a snapshot: the set being replaced
@@ -50,7 +53,6 @@ static int ucu_id_generation(void) {
 
 - (instancetype)init {
     if ((self = [super init])) {
-        _nextId = 1;
         _elements = [NSMutableDictionary dictionary];
         _web = [NSMutableDictionary dictionary];
         _byElement = ucu_element_map();
@@ -66,7 +68,7 @@ static int ucu_id_generation(void) {
 - (int)idForElement:(AXUIElementRef)el web:(BOOL)web {
     NSNumber *n = (__bridge NSNumber *)CFDictionaryGetValue(_byElement, el);
     if (!n && _previous) n = (__bridge NSNumber *)CFDictionaryGetValue(_previous, el);
-    if (!n) n = @(10 * _nextId++ + ucu_id_generation());
+    if (!n) n = @(10 * ++_counter.last + ucu_id_generation());
     CFDictionarySetValue(_byElement, el, (__bridge const void *)n);
     _elements[n] = (__bridge id)el;
     _web[n] = @(web);
@@ -102,7 +104,22 @@ UCURegistry *ucu_registry(int pid, uint32_t wid) {
         for (NSString *k in all)
             if (k.intValue > 0 && kill(k.intValue, 0) != 0 && errno == ESRCH) [gone addObject:k];
         [all removeObjectsForKeys:gone];
-        return all[key] = [UCURegistry new];
+        UCURegistry *fresh = [UCURegistry new];
+        NSString *app = [NSString stringWithFormat:@"%d:", pid];
+        for (NSString *k in all)
+            if ([k hasPrefix:app]) fresh.counter = ((UCURegistry *)all[k]).counter;
+        if (!fresh.counter) fresh.counter = [UCUIdCounter new];
+        return all[key] = fresh;
+    }
+}
+
+uint32_t ucu_registry_window(int pid, int ident) {
+    NSString *app = [NSString stringWithFormat:@"%d:", pid];
+    NSMutableDictionary *all = ucu_registries();
+    @synchronized(all) {
+        for (NSString *k in all)
+            if ([k hasPrefix:app] && [all[k] elementForId:ident]) return (uint32_t)[k substringFromIndex:app.length].longLongValue;
+        return 0;
     }
 }
 

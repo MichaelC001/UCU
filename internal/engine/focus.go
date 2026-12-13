@@ -106,7 +106,7 @@ func (w *menuWatch) closeWhere(which func(session string) bool) {
 // pressed Return, in which case the switch may be theirs (platform.WatchSwitching). Moving
 // the mouse or typing does not switch apps, so it does not count (it did, and a Finder window kept the focus it took).
 func guardFocus(t target) {
-	guardFocusFrom(t.app.PID, t.win.ID, frontNow(), 3*time.Second, platform.SendBacks)
+	guardFocusFrom(t.app.PID, t.win.ID, userFront(t.app.PID), 3*time.Second, platform.SendBacks)
 }
 
 // focusGuards counts, per app, the foreground actions that brought it forward on purpose:
@@ -167,5 +167,8 @@ func standDown(pid int) {
 	focusGuards.Unlock()
 }
 
-// inFront reports whether the app has the keyboard.
-func inFront(pid int) bool { return platform.KeyboardPID() == pid }
+// inFront reports whether the app has the keyboard and is in front: where the system goes by
+// apps, a menu an agent opened in one behind the user's has the keyboard too.
+func inFront(pid int) bool {
+	return platform.KeyboardPID() == pid && (platform.KeyboardWindow() != 0 || platform.FrontmostPID() == pid)
+}

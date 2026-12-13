@@ -33,7 +33,7 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 		return err
 	}
 	standDown(t.app.PID) // a watch from an earlier background action would send the app back
-	prev := frontNow()
+	prev := userFront(t.app.PID)
 	mx, my := platform.MouseLocation()
 	if err := platform.Activate(t.app.PID, t.win.ID); err != nil {
 		return err
@@ -73,6 +73,11 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 		err = errLeft
 	}
 	platform.ReleaseModifiers() // the user's keys must not inherit a modifier from ours
+	if errors.Is(err, errLeft) && prev.window == 0 && platform.HasKeyboard(t.app.PID) {
+		// Nobody came in front: some keys were kept back, and the app is still there, which is
+		// no reason to leave it there (TextEdit stayed in front of the user's app, 2026-12-13).
+		err = errors.New(strings.Replace(err.Error(), errLeft.Error(), keysKept, 1))
+	}
 	if errors.Is(err, errLeft) {
 		x, y := platform.MouseLocation()
 		if n := len(points); n > 0 && math.Hypot(x-points[n-1][0], y-points[n-1][1]) < 2 { // not moved since
@@ -82,8 +87,13 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 	}
 	prev.restoreAfter(t)
 	platform.WarpMouse(mx, my)
+	if prev.window == 0 { // an app may come forward once more for what it was sent
+		guardFocusFrom(t.app.PID, t.win.ID, prev, 3*time.Second, platform.SendBacks)
+	}
 	return err
 }
+
+const keysKept = "not all of the keys reached the app: something else in it or beside it had the keyboard"
 
 var errLeft = errors.New("another window came in front meanwhile, perhaps the user's, and is left there")
 
@@ -106,6 +116,17 @@ type front struct {
 }
 
 func frontNow() front { return front{platform.KeyboardPID(), platform.KeyboardWindow()} }
+
+// userFront is frontNow before work on an app. A menu an agent opened in it from the
+// background holds the keyboard while the user's app is in front: taken for the user's own,
+// the app was left in front, "your app was put back" (Finder, 2026-12-13).
+func userFront(pid int) front {
+	f := frontNow()
+	if f.window == 0 && f.pid == pid {
+		f.pid = platform.FrontmostPID()
+	}
+	return f
+}
 
 // restore gives the user's window the keyboard back, or its app when the window is gone.
 func (f front) restore() {
@@ -161,7 +182,10 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 	})
 }
 
-const foregroundMethod = "real input with the app briefly in front (your app and pointer were put back)"
+const (
+	foregroundMethod = "real input with the app briefly in front" + putBack
+	putBack          = " (your app and pointer were put back)"
+)
 
 // typeForeground types into the front app: Unicode key events where the system has them,
 // else real keys, or a paste when an input method would compose the keys. The user's

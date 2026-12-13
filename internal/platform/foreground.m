@@ -89,15 +89,62 @@ static BOOL ucu_force_front(pid_t pid, uint32_t wid) {
     return YES;
 }
 
+// An open or save panel is the work of a service, one process for each app that shows any.
+// The app has a window in the panel's place; the panel's own, as large and in the same spot,
+// is the service's and listed off screen. Its keys are given to the service (macOS 27.2,
+// 2026-12-13).
+static BOOL ucu_is_panel_service(const char *path) {
+    return strstr(path, "/com.apple.appkit.xpc.openAndSavePanelService.xpc/") != NULL;
+}
+
+// Whether the service shows its panel in a window of the app: in `wid`, or in any for 0.
+static BOOL ucu_serves_panel(NSArray *windows, int service, int pid, uint32_t wid) {
+    NSMutableSet *panels = [NSMutableSet set], *places = [NSMutableSet set];
+    for (NSDictionary *w in windows) {
+        int owner = [w[(id)kCGWindowOwnerPID] intValue];
+        if (owner == service) [panels addObject:w[(id)kCGWindowBounds]];
+        else if (owner == pid && [w[(id)kCGWindowIsOnscreen] boolValue] && (!wid || [w[(id)kCGWindowNumber] unsignedIntValue] == wid))
+            [places addObject:w[(id)kCGWindowBounds]];
+    }
+    return [panels intersectsSet:places];
+}
+
+// The process to send the app's keys to: the service while the app's focus is in a panel of
+// it, else the app itself. Sent to the app from the background, Command-Shift-G did nothing
+// in a save panel; sent to the service, it opened "Go to the folder".
+int ucu_keys_pid(int pid, uint32_t *panel) {
+    UCU_POOL;
+    if (ucu_ax_quiet(pid)) return pid;
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+    NSMutableSet *looked = [NSMutableSet set];
+    uint32_t focused = 0;
+    for (NSDictionary *w in windows) {
+        NSNumber *owner = w[(id)kCGWindowOwnerPID];
+        if ([looked containsObject:owner]) continue;
+        [looked addObject:owner];
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+        if (proc_pidpath(owner.intValue, path, sizeof(path)) <= 0 || !ucu_is_panel_service(path) ||
+            !ucu_serves_panel(windows, owner.intValue, pid, 0)) continue;
+        if (!focused && !(focused = ucu_ax_focused_window(pid))) return pid;
+        if (!ucu_serves_panel(windows, owner.intValue, pid, focused)) continue;
+        *panel = focused;
+        return owner.intValue;
+    }
+    return pid;
+}
+
 // Whether the keyboard's holder acts for this app: the app itself, a process inside its
-// bundle, or, with the app in front, one of the system's extensions (System Settings shows
-// the Software Update extension's password dialog, and that extension has the keyboard).
+// bundle, the service showing its open or save panel, or, with the app in front, one of the
+// system's extensions (System Settings shows the Software Update extension's password
+// dialog, and that extension has the keyboard).
 int ucu_same_app(int pid, int other) {
     UCU_POOL;
     if (pid == other) return 1;
     char a[PROC_PIDPATHINFO_MAXSIZE] = {0}, b[PROC_PIDPATHINFO_MAXSIZE] = {0};
     if (proc_pidpath(pid, a, sizeof(a)) <= 0 || proc_pidpath(other, b, sizeof(b)) <= 0) return 0;
     if (!strcmp(a, b)) return 0; // the app opened a second time: text went on into the user's one
+    if (ucu_is_panel_service(b))
+        return ucu_serves_panel(CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID)), other, pid, 0);
     NSString *path = @(a), *holder = @(b);
     NSRange app = [path rangeOfString:@".app/"];
     if (app.location != NSNotFound && [holder hasPrefix:[path substringToIndex:NSMaxRange(app)]]) return 1;

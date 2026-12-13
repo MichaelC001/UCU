@@ -11,10 +11,16 @@ extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identif
 
 // ax_registry.m: element registries, the per-app lock, and each process's web accessibility.
 
+// The last id given out in an app. Its windows share one, so that an id from a sheet names no
+// other element in the window behind it.
+@interface UCUIdCounter : NSObject
+@property(nonatomic) int last;
+@end
+
 // Elements handed out for one window. Ids survive across snapshots while the
 // underlying element is alive, so an agent's earlier ids keep pointing at the same control.
 @interface UCURegistry : NSObject
-@property(nonatomic) int nextId;
+@property(nonatomic, strong) UCUIdCounter *counter;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *elements;  // id -> AXUIElementRef
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *web; // id -> inside web content
 - (int)idForElement:(AXUIElementRef)el web:(BOOL)web;
@@ -26,10 +32,14 @@ extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identif
 
 id ucu_ax_lock(int pid); // guards the registries of one app (0: the desktop)
 UCURegistry *ucu_registry(int pid, uint32_t wid);
+uint32_t ucu_registry_window(int pid, int ident); // the window of the app that gave this id, or 0
 void ucu_registry_drop(int pid, uint32_t wid);
 BOOL ucu_enable_web_accessibility(int pid, AXUIElementRef app); // YES when newly enabled
 double ucu_web_warmup_age(int pid); // seconds since web accessibility was enabled, -1 if never
 BOOL ucu_web_settled(int pid, BOOL settle); // a process whose empty groups were already waited for
+
+// ax_menu.m: chooses an item of a pop-up button by its title; 0 with *err, the menu closed.
+int ucu_choose_item(AXUIElementRef popup, NSString *title, char **err);
 
 // ax_window.m: the element of a window, also on another Space or shown inside another window.
 AXUIElementRef ucu_window_element(AXUIElementRef app, uint32_t wid); // +1 retained or NULL
