@@ -5,8 +5,22 @@ Each release's notes, newest first. `scripts/release.sh --publish` uses the sect
 ## 0.2.5
 
 - Improved connecting to Codex: in new conversations, Codex allows UCU tools by default after connecting through UCU. Your own tool settings and UCU’s app and website permission prompts still apply.
+- Improved speed: an agent sees what each step changed, and the windows it opened, without reading the app again, so the same work takes fewer steps.
+- Improved drop-down lists in Mac apps: an agent chooses an option by its name in one step.
+- Improved opening apps that start without a window, such as TextEdit: about 3 seconds instead of 8.
+- Fixed apps left in front of yours after a step that needed the real keyboard or pointer.
+- Fixed steps that did nothing in the background: shortcuts and typed paths in save and open dialogs, and, in Finder, clicking files, selecting several, renaming and switching views.
+- Fixed Safari opening another page than the address an agent typed.
+- Fixed numbers typed into a form in Safari's kind of web page landing in another field.
 
 - 提升了 Codex 的接入体验：通过 UCU 接入后，Codex 在新对话里默认允许 UCU 的工具。你自己设置的工具许可和 UCU 对应用、网站的授权询问照常生效。
+- 提升了操作速度：每一步改变了什么、打开了什么窗口，智能体当场就能看到，不用重新读取应用，同样的事步骤更少。
+- 提升了 Mac 应用里的下拉框操作：智能体可以按名称一步选中选项。
+- 提升了打开应用的速度：文本编辑这类启动后没有窗口的应用，从约 8 秒减到约 3 秒。
+- 修复了需要真实键盘或鼠标的步骤做完后，应用留在你的窗口前面的问题。
+- 修复了一些步骤在后台不起作用的问题：存储和打开窗口里的快捷键和路径输入，以及在访达里点选文件、选择多个文件、改名和切换显示方式。
+- 修复了 Safari 打开的网页和智能体输入的网址不一致的问题。
+- 修复了在 Safari 这类网页的表单里填数字时，数字写进另一个输入框的问题。
 
 ## 0.2.4
 
