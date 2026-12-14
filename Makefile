@@ -51,9 +51,7 @@ WINFLAGS = -X ucu/internal/version.Version=$(VERSION) -X ucu/internal/version.Bu
 windows: extension
 	rm -rf bin/windows cmd/ucu/rsrc_windows_*.syso
 	mkdir -p bin/windows/l10n
-	sed 's|UCU_COMPANY|$(UCU_COMPANY)|' packaging/windows/winres.json > bin/winres.json
-	cp packaging/windows/icon.ico bin/icon.ico
-	go run github.com/tc-hib/go-winres@v0.3.3 make --in bin/winres.json --arch $(WINARCH) --out cmd/ucu/rsrc --product-version $(VERSION) --file-version $(VERSION)
+	go run github.com/tc-hib/go-winres@v0.3.3 make --in packaging/windows/winres.json --arch $(WINARCH) --out cmd/ucu/rsrc --product-version $(VERSION) --file-version $(VERSION)
 	$(WINENV) go build -ldflags "-H=windowsgui $(WINFLAGS)" -o bin/windows/UCU.exe ./cmd/ucu
 	$(WINENV) go build -ldflags "$(WINFLAGS)" -o bin/windows/bin/ucu.exe ./cmd/ucu
 	cp -R bin/chrome-extension bin/windows/chrome-extension
@@ -63,7 +61,7 @@ windows: extension
 # Without a UTF-8 locale makensis 3.13 on macOS ends with std::bad_alloc (2026-12-12).
 windows-installer: windows
 	LC_ALL=en_US.UTF-8 makensis -V2 -WX -DVERSION=$(VERSION) -DSOURCE="$(CURDIR)/bin/windows" -DOUT="$(CURDIR)/bin/UCU-Setup-$(WINARCH).exe" \
-		-DHOST=$(UCU_BROWSER_HOST) -DPUBLISHER="$(UCU_COMPANY)" packaging/windows/installer.nsi
+		-DHOST=$(UCU_BROWSER_HOST) packaging/windows/installer.nsi
 
 # Check the payload before compression as well as the final installer.
 windows-release:

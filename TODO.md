@@ -4,7 +4,6 @@
 
 ## 0.3.0 发布
 
-- [ ] 在装着 0.2.x 的 Mac 上确认自动更新：发布页多了 `UCU-Setup-amd64.exe`，更新只取 `UCU.zip`，下载、校验、替换都正常（依据见 [Windows 安装包和自动更新](docs/release.md#windows-安装包和自动更新)）
 - [ ] 在一台干净的 Windows 11 上，用发布页下载的 `UCU-Setup-amd64.exe` 走一遍：SmartScreen 提示、安装、接入智能体、装浏览器扩展、覆盖安装、卸载
 - [ ] Windows 10 没有测过；测过之后在两份说明里改掉“没有测过”
 - [ ] arm64 的 Windows 安装包：能编出来（`WINARCH=arm64`），没有在真机上运行过，没有发布

@@ -7,7 +7,7 @@
 - 公证、开源，许可证 MIT。开源仓库是 GitHub 上 aha-duoduoduo 账号下的 UCU，2026-11-30 公开并发布 0.1.0。
 - 开源文档英文放默认位置，中文另留一份（文件名带 zh-CN），两份互相链接。内部的设计记录（文件职责、计划、设计取舍、各类应用的说明、等用户处理的事的接口、本文件）只留中文。
 - 光标的样子不改；文档和注释里不说它对照别家光标复刻，实测数值写成 UCU 光标自己的规格。接入 Codex 作为支持的智能体之一照旧。
-- 标识用公司的：包标识以 `com.infinite-explorations` 开头，和 OrZen 同一个系列。开发者团队是 infinite Explorations LLC，团队编号 29596WB83U。
+- UCU 是开源的个人项目，公开的文字、许可证和程序里的发布者都写 UCU contributors，不写公司名（2026-12-14 定）。只有签名借用公司的开发者账号：包标识以 `com.infinite-explorations` 开头，团队编号 29596WB83U。
 
 ## 身份
 
@@ -20,7 +20,7 @@
 | 扩展公钥 `UCU_EXTENSION_KEY`，扩展编号由它算出 | 编号 fbbgibojgolanonekplcolgaacgnlkom |
 | 命令和接入名 `UCU_COMMAND`（命令行链接 `~/.local/bin/<名>`，智能体里登记的服务名） | ucu |
 | 团队编号 `UCU_TEAM_ID` | 29596WB83U |
-| 公司名 `UCU_COMPANY`（开发者身份证书上的名字，推送前检查放行它和公司域名，域名由包标识倒过来得到） | infinite Explorations LLC |
+| 证书名 `UCU_COMPANY`（开发者身份证书上的公司名，只给推送前检查用：放行它和公司域名，域名由包标识倒过来得到；不写进程序） | infinite Explorations LLC |
 | 发布地址 `UCU_RELEASES` | aha-duoduoduo/UCU |
 | 公证凭据在钥匙串里的名字 `UCU_NOTARY_PROFILE`（团队的其他应用共用） | orzen-notary |
 

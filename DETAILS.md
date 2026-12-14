@@ -258,7 +258,7 @@ packaging/Info.plist         UCU.app 的信息文件（无程序坞图标的代�
 packaging/l10n/              界面译文，一种语言一个 <语言>.lproj/Localizable.strings；英文是代码里的原文，en.lproj 为空表
 packaging/AppIcon.icns       应用图标（make icon 生成）
 packaging/windows/installer.nsi  Windows 安装程序的脚本：装到用户的程序文件夹，开始菜单、系统的应用列表、卸载；make windows-installer 编译
-packaging/windows/winres.json  编进 Windows 程序的图标、清单（按显示器缩放）和版本信息，公司名在编译时填入
+packaging/windows/winres.json  编进 Windows 程序的图标、清单（按显示器缩放）和版本信息
 packaging/windows/icon.ico   Windows 图标（make icon 生成，没有 Mac 图标四周的留白）；make_ico.go 把各尺寸合成一个文件
 packaging/make_icon.m        绘制应用图标和浏览器扩展图标：深色圆角方形、蓝色的雾、与虚拟光标相同的箭头
 scripts/sign.sh              用团队的开发证书签名 UCU.app（加固运行时）；没有证书时临时签名

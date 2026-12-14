@@ -1,7 +1,7 @@
 ; The Windows installer: opening it puts UCU in the user's own programs folder, adds it to
 ; the Start menu and to Settings > Apps, and opens it. No pages and no administrator rights.
-; make windows-installer compiles it with VERSION, SOURCE (the folder to install), OUT, HOST
-; (the browsers' native messaging host) and PUBLISHER defined. See docs/windows.md.
+; make windows-installer compiles it with VERSION, SOURCE (the folder to install), OUT and
+; HOST (the browsers' native messaging host) defined. See docs/windows.md.
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
@@ -21,8 +21,8 @@ VIAddVersionKey "ProductName" "UCU"
 VIAddVersionKey "FileDescription" "UCU"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "CompanyName" "${PUBLISHER}"
-VIAddVersionKey "LegalCopyright" "${PUBLISHER}"
+VIAddVersionKey "CompanyName" "UCU contributors"
+VIAddVersionKey "LegalCopyright" "UCU contributors"
 
 !include "LogicLib.nsh"
 
@@ -71,7 +71,7 @@ Section
   WriteRegStr HKCU "${ENTRY}" "DisplayName" "UCU"
   WriteRegStr HKCU "${ENTRY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${ENTRY}" "DisplayIcon" "$INSTDIR\UCU.exe"
-  WriteRegStr HKCU "${ENTRY}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKCU "${ENTRY}" "Publisher" "UCU contributors"
   WriteRegStr HKCU "${ENTRY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${ENTRY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${ENTRY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
