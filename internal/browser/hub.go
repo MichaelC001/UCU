@@ -9,7 +9,9 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -44,7 +46,8 @@ func (e *Error) Error() string { return e.Message }
 
 // Code returns the extension's error code of err, or "".
 func Code(err error) string {
-	if be, ok := err.(*Error); ok {
+	var be *Error
+	if errors.As(err, &be) {
 		return be.Code
 	}
 	return ""
@@ -58,7 +61,7 @@ func (h *Hub) errNoExtension() *Error {
 	return &Error{Code: "no_extension", Message: fmt.Sprintf("the UCU browser extension is not connected: "+
 		"%s must be running with it installed. If the user wants it, you can install it with these tools: open %s "+
 		"(open_url with app and new_tab=true), turn on %s, click Load unpacked and give the folder %s "+
-		"in the chooser. Leave Developer mode on: the extension stops without it", browsers, extensionsPage, developerMode, h.Folder)}
+		"in the chooser. Leave Developer mode on: the extension stops without it"+browserWithoutExtension, browsers, extensionsPage, developerMode, h.Folder)}
 }
 
 type request struct {
@@ -76,6 +79,7 @@ type reply struct {
 }
 
 type link struct {
+	since   time.Time
 	pid     int    // the browser process, 0 when the host did not say
 	token   string // starts the ids of the link's commands: a late reply to another link's command matches none
 	wmu     sync.Mutex
@@ -84,6 +88,13 @@ type link struct {
 	next    int
 	pending map[string]chan reply
 	closed  bool // the link ended; nothing more is sent on it
+
+	who   string        // the browser profile at the other end, set once named is closed
+	app   string        // what its browser is called, and which of the profiles of one it is, set
+	nth   int           // with who (Hub.label)
+	named chan struct{} // closed when who is known
+
+	front *string // what Front told it last
 }
 
 // send writes one command, giving up at deadline. A link that did not take the whole
@@ -107,18 +118,36 @@ func (l *link) forget(id string) {
 	l.mu.Unlock()
 }
 
-// Hub holds the extension links. Each Chrome profile with the extension connects once;
-// the first one is used and the others take over when it goes away.
+// Hub holds the extension links: each browser profile with the extension connects once, and
+// all of them are used (browsers.go).
 type Hub struct {
+	// Name is what the browser of a process is called, set before the hub is used.
+	Name   func(pid int) string
 	Folder string // where Chrome loads the extension from, set before the hub is used
 
-	mu      sync.Mutex
-	links   []*link
-	arrived chan struct{} // closed when a link attaches, then replaced
-	due     time.Time     // until when a call waits for one; later there is no extension
+	mu       sync.Mutex
+	links    []*link
+	arrived  chan struct{}       // closed when a link attaches, then replaced
+	due      time.Time           // until when a call waits for one; later there is no extension
+	tabs     map[int]place       // the tabs given out, by the number they were given
+	groups   map[groupOf]int     // the tab groups of sessions, as last reported
+	profiles map[string][]string // the profiles seen, by what their browser is called
 }
 
-func NewHub() *Hub { return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait)} }
+// groupOf names a session's tab group in one browser profile.
+type groupOf struct{ session, who string }
+
+// place is where a tab is: a browser profile, and the number it has there. Two browsers may
+// number theirs alike, and one may go away: what was chosen in one is never looked for in
+// another.
+type place struct {
+	who string
+	id  int
+}
+
+func NewHub() *Hub {
+	return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait), tabs: map[int]place{}, groups: map[groupOf]int{}, profiles: map[string][]string{}}
+}
 
 // Expect has calls wait for a link again: a browser has just been opened.
 func (h *Hub) Expect() {
@@ -137,12 +166,13 @@ func (h *Hub) Connected() bool {
 // Serve runs one extension link of browser process pid: replies are read from dec,
 // commands written to w. It returns when the connection ends.
 func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
-	l := &link{pid: pid, token: strconv.FormatUint(rand.Uint64(), 36), w: w, pending: map[string]chan reply{}}
+	l := &link{since: time.Now(), pid: pid, token: strconv.FormatUint(rand.Uint64(), 36), w: w, pending: map[string]chan reply{}, named: make(chan struct{})}
 	h.mu.Lock()
 	h.links = append(h.links, l)
 	close(h.arrived)
 	h.arrived = make(chan struct{})
 	h.mu.Unlock()
+	go l.name(h)
 
 	for {
 		var r reply
@@ -176,44 +206,154 @@ func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
 	l.mu.Unlock()
 }
 
-// PID is the browser process of the link in use, 0 when none is linked or it is unknown.
-func (h *Hub) PID() int {
+// name asks the extension which profile it is in: an id it keeps. One from before it did is
+// known by its link alone, and is another once it reloads.
+func (l *link) name(h *Hub) {
+	var r struct {
+		Instance string `json:"instance"`
+	}
+	c := Calls{hub: h, ctx: context.Background()}
+	_ = c.send(l, "hello", At{}, struct{}{}, &r)
+	l.who = fmt.Sprintf("%s/%d", r.Instance, l.pid)
+	if r.Instance == "" {
+		l.who = l.token
+	}
+	l.app, l.nth = h.numbered(l.who, l.pid)
+	close(l.named)
+}
+
+// find is the link of the browser a tab is in, and the tab's number there.
+func (h *Hub) find(ctx context.Context, tab int) (*link, int, error) {
+	h.mu.Lock()
+	at, ok := h.tabs[tab]
+	h.mu.Unlock()
+	if ok {
+		if l := h.linked(ctx, at.who); l != nil {
+			return l, at.id, nil
+		}
+		if h.Connected() {
+			return nil, 0, &Error{Code: "no_browser", Message: fmt.Sprintf("the browser tab %d is in is no longer connected; browser_tabs lists the tabs there are now", tab)}
+		}
+		return nil, 0, h.errNoExtension()
+	}
+	l := h.linked(ctx, "")
+	if l == nil {
+		return nil, 0, h.errNoExtension()
+	}
+	h.mu.Lock()
+	several := len(h.links) > 1
+	h.mu.Unlock()
+	if several && tab != 0 {
+		return nil, 0, &Error{Code: "no_tab", Message: fmt.Sprintf("there is no tab %d known; browser_tabs lists the tabs", tab)}
+	}
+	return l, tab, nil
+}
+
+// give is the number a tab is given out under: its own, unless a tab of another browser has it.
+func (h *Hub) give(l *link, id *int) {
+	if *id == 0 {
+		return
+	}
+	who := l.profile()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.links) == 0 {
-		return 0
+	for n := *id; ; n += 1_000_000_007 {
+		at, taken := h.tabs[n]
+		if !taken {
+			h.tabs[n] = place{who, *id}
+		}
+		if !taken || at == (place{who, *id}) {
+			*id = n
+			return
+		}
 	}
-	return h.links[0].pid
 }
 
-// current returns the link in use, waiting for one that is due, or nil.
-func (h *Hub) current() *link {
-	for {
+func (h *Hub) giveOpened(l *link, session string, o *Opened) {
+	h.give(l, &o.ID)
+	if o.GroupID != nil {
+		who := l.profile()
 		h.mu.Lock()
-		if len(h.links) > 0 {
-			l := h.links[0]
-			h.mu.Unlock()
-			return l
-		}
-		arrived, wait := h.arrived, time.Until(h.due)
+		h.groups[groupOf{session, who}] = *o.GroupID
 		h.mu.Unlock()
-		if wait <= 0 {
-			return nil
-		}
-		select {
-		case <-arrived:
-		case <-time.After(wait):
-		}
 	}
 }
 
-// call sends a command to the extension, waits for its reply and decodes the reply's
-// result into result, which is nil for a command that returns nothing to use.
-func (h *Hub) call(command string, args, result any) error {
+// ownGroup is the session's tab group in the browser of l as last reported, nil when there is
+// none: the extension forgets its groups when it reloads.
+func (h *Hub) ownGroup(l *link, session string) *int {
+	who := l.profile()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if id, ok := h.groups[groupOf{session, who}]; ok {
+		return &id
+	}
+	return nil
+}
+
+// Calls sends commands for one call of an agent.
+type Calls struct {
+	hub *Hub
+	ctx context.Context // ends when nobody waits for the call any more
+	// ready, when set, is asked right before a command that does something goes out, and while
+	// it runs: why it must not, or nil.
+	ready func(At) error
+	// stalled, when set, is asked while a command that runs in a page gets no answer: what it
+	// returns, unless nil, ends the wait: an *Error gives the command up, anything else holds
+	// it up (Held). It is told the command and how long that has had no answer.
+	stalled Stalled
+}
+
+// Stalled looks for what keeps a page's command from being answered (Calls).
+type Stalled func(at At, command string, waited time.Duration) error
+
+// For is how the call with ctx reaches the browser (see Calls).
+func (h *Hub) For(ctx context.Context, ready func(At) error, stalled Stalled) Calls {
+	return Calls{h, ctx, ready, stalled}
+}
+
+// do sends a command about a tab, or the browser for tab 0, waits for its reply and decodes
+// the reply's result into result, which is nil for a command that returns nothing to use.
+// extra are the command's arguments beside at. The link is that of the tab's browser.
+func (c Calls) do(command string, at At, extra, result any) (*link, error) {
+	l, id, err := c.hub.find(c.ctx, at.TabID)
+	if err != nil {
+		return nil, err
+	}
+	return l, c.sendFor(l, command, at, id, extra, result)
+}
+
+func (c Calls) send(l *link, command string, at At, extra, result any) error {
+	return c.sendFor(l, command, at, at.TabID, extra, result)
+}
+
+func (c Calls) sendFor(l *link, command string, given At, id int, extra, result any) error {
+	session := ""
+	if given.group != nil {
+		group := *given.group
+		session = group.Session
+		group.ID = c.hub.ownGroup(l, group.Session)
+		extra = withGroup{extra, group}
+	}
+	acts := actCommands[command]
+	stop := func() error { // why to go no further
+		if c.ctx.Err() != nil {
+			return &Error{Code: "stopped", Message: "the call was cancelled"}
+		}
+		if acts && c.ready != nil {
+			return c.ready(given)
+		}
+		return nil
+	}
 	deadline := time.Now().Add(callTimeout)
-	l := h.current()
-	if l == nil {
-		return h.errNoExtension()
+	at := given
+	at.TabID = id
+	args, err := arguments(at, extra)
+	if err != nil {
+		return err
+	}
+	if err := stop(); err != nil {
+		return err
 	}
 	l.mu.Lock()
 	if l.closed {
@@ -221,39 +361,189 @@ func (h *Hub) call(command string, args, result any) error {
 		return &Error{Code: "no_extension", Message: "the browser extension disconnected"}
 	}
 	l.next++
-	id := l.token + "-" + strconv.Itoa(l.next)
+	reqID := l.token + "-" + strconv.Itoa(l.next)
 	ch := make(chan reply, 1)
-	l.pending[id] = ch
+	l.pending[reqID] = ch
 	l.mu.Unlock()
 
-	line, err := json.Marshal(request{ID: id, Command: command, Args: args})
+	line, err := json.Marshal(request{ID: reqID, Command: command, Args: args})
 	if err == nil {
 		err = l.send(append(line, '\n'), deadline)
 	}
 	if err != nil {
-		l.forget(id)
+		l.forget(reqID)
 		return &Error{Code: "no_extension", Message: "sending to the browser extension failed: " + err.Error()}
 	}
+	// An action nobody waits for goes no further in the browser; what it did by then is done.
+	cancel := func() {
+		l.forget(reqID)
+		if !acts {
+			return
+		}
+		line, _ := json.Marshal(request{ID: reqID + "-x", Command: "cancel", Args: map[string]string{"call": reqID}})
+		go func() { _ = l.send(append(line, '\n'), time.Now().Add(time.Second)) }()
+	}
+	giveUp := func(why error) error {
+		cancel()
+		if !acts {
+			return why
+		}
+		return &Error{Code: "unknown", Message: fmt.Sprintf("%v, after the browser had been told to %s: whether that was still done is not known. Look at the page before doing it again", why, command)}
+	}
 
+	sent := time.Now()
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
-	select {
-	case r := <-ch:
-		if !r.OK {
-			if r.Error == "" {
-				r.Error = "the browser extension failed"
+	look := time.NewTicker(stallLook)
+	defer look.Stop()
+	for {
+		select {
+		case r := <-ch:
+			return r.read(command, result)
+		case <-c.ctx.Done():
+			return giveUp(stop())
+		case <-look.C:
+			if err := stop(); err != nil {
+				return giveUp(err)
 			}
-			return &Error{Code: r.Code, Message: r.Error}
+			if c.stalled == nil || !pageCommands[command] {
+				continue
+			}
+			if why := c.stalled(given, command, time.Since(sent)); why != nil {
+				if gone := (*Error)(nil); errors.As(why, &gone) {
+					cancel()
+					return why
+				}
+				return &Held{Cause: why, command: command, session: session, reply: ch, hub: c.hub, link: l, forgotten: make(chan struct{}), forget: sync.OnceFunc(cancel)}
+			}
+		case <-timer.C:
+			cancel()
+			return &Error{Code: "timeout", Message: fmt.Sprintf("the browser extension did not answer %s in %s", command, callTimeout)}
 		}
-		if result == nil || len(r.Result) == 0 {
-			return nil
-		}
-		if err := json.Unmarshal(r.Result, result); err != nil {
-			return fmt.Errorf("the browser extension's answer to %s does not read: %w", command, err)
-		}
-		return nil
-	case <-timer.C:
-		l.forget(id)
-		return &Error{Code: "timeout", Message: fmt.Sprintf("the browser extension did not answer %s in %s", command, callTimeout)}
 	}
+}
+
+// withGroup are arguments with the group a tab the action opens goes into.
+type withGroup struct {
+	extra any
+	group Group
+}
+
+func arguments(at At, extra any) (json.RawMessage, error) {
+	if w, ok := extra.(withGroup); ok {
+		rest, err := joined(at, w.extra)
+		if err != nil {
+			return nil, err
+		}
+		return joined(rest, struct {
+			Group Group `json:"group"`
+		}{w.group})
+	}
+	return joined(at, extra)
+}
+
+// joined is one JSON object of two, or of one and nil.
+func joined(a, b any) (json.RawMessage, error) {
+	x, err := json.Marshal(a)
+	if err != nil {
+		return nil, err
+	}
+	y, err := json.Marshal(b)
+	if err != nil || string(y) == "null" || string(y) == "{}" {
+		return x, err
+	}
+	if string(x) == "{}" {
+		return y, nil
+	}
+	return append(append(x[:len(x)-1], ','), y[1:]...), nil
+}
+
+// actCommands do something in the browser.
+var actCommands = map[string]bool{"open": true, "click": true, "type": true, "press": true, "scroll": true, "navigate": true, "close": true, "show": true}
+
+// stallLook is how often a command without an answer is looked into.
+const stallLook = 300 * time.Millisecond
+
+// pageCommands wait for the page: a dialog it has open holds them up.
+var pageCommands = map[string]bool{"snapshot": true, "elements": true, "rows": true, "state": true, "name": true, "point": true,
+	"spots": true, "probe": true, "changes": true, "press": true, "click": true, "type": true, "scroll": true, "navigate": true, "close": true}
+
+// Held is a command that was sent and waits for something other than the extension: Cause.
+// It goes on once that is out of the way, and its answer still comes (Wait).
+type Held struct {
+	Cause   error
+	command string
+	session string // whose tabs it opens
+	reply   chan reply
+	hub     *Hub
+	link    *link
+
+	forget    func()
+	once      sync.Once
+	forgotten chan struct{}
+}
+
+func (h *Held) Error() string { return h.Cause.Error() }
+func (h *Held) Unwrap() error { return h.Cause }
+
+// Wait reads the command's answer into result; done is
+// false when it has not come within d, and may be waited for again.
+func (h *Held) Wait(d time.Duration, result *Answer) (done bool, err error) {
+	select {
+	case <-h.forgotten:
+		return true, &Error{Code: "stopped", Message: "it was cancelled meanwhile"}
+	case r := <-h.reply:
+		err := r.read(h.command, result)
+		for i := range result.Opened {
+			h.hub.giveOpened(h.link, h.session, &result.Opened[i])
+		}
+		return true, err
+	case <-time.After(d):
+		return false, nil
+	}
+}
+
+// Forget gives the answer up, and has an action go no further once what holds it up is gone.
+func (h *Held) Forget() {
+	h.once.Do(func() { close(h.forgotten) })
+	h.forget()
+}
+
+// ForgetWhen forgets the command as soon as over says so while it is held up: the user may
+// answer the dialog themselves long after they stopped the agent.
+func (h *Held) ForgetWhen(over func() bool) {
+	go func() {
+		for tick := time.NewTicker(stallLook); ; {
+			select {
+			case <-h.forgotten:
+				tick.Stop()
+				return
+			case <-tick.C:
+				if len(h.reply) > 0 || over() {
+					tick.Stop()
+					if len(h.reply) == 0 {
+						h.Forget()
+					}
+					return
+				}
+			}
+		}
+	}()
+}
+
+// read decodes the reply to a command into result, which may be nil.
+func (r reply) read(command string, result any) error {
+	if !r.OK {
+		if r.Error == "" {
+			r.Error = "the browser extension failed"
+		}
+		return &Error{Code: r.Code, Message: r.Error}
+	}
+	if result == nil || len(r.Result) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(r.Result, result); err != nil {
+		return fmt.Errorf("the browser extension's answer to %s does not read: %w", command, err)
+	}
+	return nil
 }

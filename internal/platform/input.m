@@ -137,8 +137,13 @@ static const CFTimeInterval kKeyHold = 30;
 static void ucu_key_end(NSNumber *wid) {
     UCUKeyHold *h = gKeyHolds[wid];
     if (!h) return;
-    if (ucu_frontmost_pid() != h.pid) ucu_tell_key(h.psn.bytes, wid.unsignedIntValue, NO);
     [gKeyHolds removeObjectForKey:wid];
+    // Told of any of its windows, an app takes itself for inactive: 30 s after the agent went
+    // from one Finder window to another, shortcuts in the second did nothing (4 of 10 runs,
+    // macOS 27.2, 2026-12-14). The window that came after has taken the focus from this one.
+    for (UCUKeyHold *other in gKeyHolds.allValues)
+        if (other.pid == h.pid) return;
+    if (ucu_frontmost_pid() != h.pid) ucu_tell_key(h.psn.bytes, wid.unsignedIntValue, NO);
 }
 
 static void ucu_key_start_sweeping(void) {
@@ -269,7 +274,7 @@ static void ucu_primer(int pid, uint32_t wid, CGEventSourceRef src, int64_t grou
 }
 
 int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double wy,
-                    int button, int count, int primer, int key, char **err) {
+                    int button, int count, int primer, int key, uintptr_t guard, char **err) {
     UCU_POOL;
     if (!ucu_begin_gesture(err)) return 0;
     CGPoint screen = CGPointMake(x, y), local = CGPointMake(wx, wy);
@@ -291,9 +296,10 @@ int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double
     if (move) CFRelease(move);
     usleep(15000);
 
-    if (primer && !right) ucu_primer(pid, wid, src, group, n > 1);
+    if (primer && !right && ucu_before_send(guard, 0)) ucu_primer(pid, wid, src, group, n > 1);
 
     for (int i = 1; i <= n; i++) {
+        if (!ucu_before_send(guard, i)) break;
         CGEventRef d = ucu_mouse(src, down, screen, mb);
         CGEventRef u = ucu_mouse(src, up, screen, mb);
         ucu_post_stamped(d, pid, wid, local, 3, i, right ? 1 : 0, group);
@@ -309,7 +315,7 @@ int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double
 }
 
 int ucu_scroll(int pid, uint32_t wid, double x, double y, double wx, double wy,
-               int dx, int dy, char **err) {
+               int dx, int dy, uintptr_t guard, char **err) {
     UCU_POOL;
     if (!ucu_begin_gesture(err)) return 0;
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
@@ -317,6 +323,7 @@ int ucu_scroll(int pid, uint32_t wid, double x, double y, double wx, double wy,
     wid = ucu_input_window(pid, wid, &local);
     int steps = ucu_scroll_steps(dx, dy);
     for (int i = 0; i < steps; i++) {
+        if (!ucu_before_send(guard, i)) break;
         CGEventRef e = CGEventCreateScrollWheelEvent2(src, kCGScrollEventUnitPixel, 2,
                                                       ucu_scroll_part(dy, steps, i), ucu_scroll_part(dx, steps, i), 0);
         if (!e) continue;
@@ -344,7 +351,7 @@ void ucu_sleep_until(uint64_t t0, double at) {
 }
 
 int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, const double *ts, int n,
-                   double up, double win_x, double win_y, int button, uint64_t flags, int primer, int key, char **err) {
+                   double up, double win_x, double win_y, int button, uint64_t flags, int primer, int key, uintptr_t guard, char **err) {
     UCU_POOL;
     if (n < 1) { ucu_set_err(err, @"no points"); return 0; }
     if (!ucu_begin_gesture(err)) return 0;
@@ -367,16 +374,22 @@ int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, co
     };
     post(kCGEventMouseMoved, xs[0], ys[0], 1);
     usleep(15000);
-    if (primer && !right) ucu_primer(pid, wid, src, group, YES);
+    if (primer && !right && ucu_before_send(guard, 0)) ucu_primer(pid, wid, src, group, YES);
+    if (!ucu_before_send(guard, 0)) {
+        if (src) CFRelease(src);
+        ucu_end_gesture();
+        return 0;
+    }
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     post(right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, xs[0], ys[0], 1);
     for (int i = 1; i < n; i++) {
         ucu_sleep_until(t0, ts[i]);
+        if (!ucu_before_send(guard, i)) { n = i; up = 0; break; }
         post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[i], ys[i], 1);
     }
     ucu_sleep_until(t0, up);
     post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[n - 1], ys[n - 1], 1);
-    usleep(60000);
+    if (n > 1) usleep(60000); // what is dropped is taken before anything else comes
     if (src) CFRelease(src);
     ucu_end_gesture();
     return 1;
@@ -396,14 +409,15 @@ static void ucu_post_key(pid_t pid, CGEventRef e) {
 
 // Where keys for the app go now (ucu_keys_pid). Looked up for a press, not for its release,
 // and again after a while, as a key may open a panel or close it.
-static int ucu_keys_to(int pid, BOOL press) {
+int ucu_prepare_key(int pid) {
+    UCU_POOL;
     static NSLock *lock;
     static int app, to;
     static CFTimeInterval at;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ lock = [NSLock new]; });
     [lock lock];
-    if (app != pid || (press && CACurrentMediaTime() - at > 0.02)) {
+    if (app != pid || CACurrentMediaTime() - at > 0.02) {
         app = pid;
         uint32_t panel = 0;
         to = ucu_keys_pid(pid, &panel);
@@ -416,19 +430,21 @@ static int ucu_keys_to(int pid, BOOL press) {
     return found;
 }
 
-void ucu_key_event(int pid, int keycode, uint64_t flags, int down) {
+// types is the character the key types, 0 for none. Said outright, the input method the user
+// has on leaves it alone; a key alone began a word of Pinyin in an app in front (WeChat's
+// input method, macOS 27.2, 2026-12-13).
+void ucu_key_event(int pid, int keycode, uint64_t flags, int down, uint16_t types) {
     UCU_POOL;
-    pid = ucu_keys_to(pid, down != 0);
     CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)keycode, down != 0);
     if (!e) return;
     CGEventSetFlags(e, (CGEventFlags)flags);
+    if (types) CGEventKeyboardSetUnicodeString(e, 1, &types);
     ucu_post_key(pid, e);
     CFRelease(e);
 }
 
 void ucu_unicode_event(int pid, const uint16_t *chars, int len) {
     UCU_POOL;
-    pid = ucu_keys_to(pid, YES);
     for (int down = 1; down >= 0; down--) {
         CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down != 0);
         if (!e) return;

@@ -20,11 +20,7 @@ type match struct {
 
 // labelAndValue is what a query is compared with: label, then value.
 func labelAndValue(n platform.Node) (string, string) {
-	value := ""
-	if n.Value != nil {
-		value = fmt.Sprint(n.Value)
-	}
-	return n.Label, value
+	return n.Label, listedValue(n)
 }
 
 // findMatches ranks the elements that fit text (case-insensitive) and role: an exact
@@ -219,10 +215,8 @@ func (e *Engine) waitFor(session string, a waitArgs) Result {
 	start := time.Now()
 	var seen target // the window last read
 	for {
-		if e.ctl != nil { // paused, or the screen locked, while it waits
-			if err := e.ctl.Ready(); err != nil {
-				return errorResult("%v", err)
-			}
+		if err := e.ended(); err != nil { // paused, the app shut off or the screen locked while it waits
+			return errorResult("%v", err)
 		}
 		present, desc, closed := false, "", false
 		t, err := targetNoReopen(a.App, a.Window)

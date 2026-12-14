@@ -70,29 +70,52 @@ func WarpMouse(x, y float64) { C.ucu_mouse_warp(C.double(x), C.double(y)) }
 // HIDMove moves the real pointer to a global point and leaves it there.
 func HIDMove(x, y float64) { C.ucu_hid_move(C.double(x), C.double(y)) }
 
-// HIDClick clicks with the real pointer at a global point.
-func HIDClick(x, y float64, button, count int) {
-	C.ucu_hid_click(C.double(x), C.double(y), C.int(button), C.int(count))
+// HIDClick clicks once with the real pointer at a global point. nth counts the clicks made
+// there in a row: the second makes a double click.
+func WindowOf(pid int, wid uint32) bool { return C.ucu_window_of(C.int(pid), C.uint32_t(wid)) != 0 }
+func SecureEntry() bool                 { return C.ucu_secure_entry() != 0 }
+func InputInterrupted() bool            { return C.ucu_interrupted() != 0 }
+func PlacePointer(x, y float64)         { C.ucu_place_pointer(C.double(x), C.double(y)) }
+func HIDClick(x, y float64, button, nth int) {
+	if nth <= 1 {
+		PlacePointer(x, y)
+	}
+	ClickHere(x, y, button, nth)
+}
+func ClickHere(x, y float64, button, nth int) {
+	C.ucu_hid_click(C.double(x), C.double(y), C.int(button), C.int(nth))
 }
 
 // HIDScroll scrolls with real wheel events at a global point.
-func HIDScroll(x, y float64, dx, dy int) {
-	C.ucu_hid_scroll(C.double(x), C.double(y), C.int(dx), C.int(dy))
+func HIDScroll(x, y float64, dx, dy int, before func() error) error {
+	g := newGuard(func(int) error { return before() })
+	defer g.close()
+	C.ucu_hid_scroll(C.double(x), C.double(y), C.int(dx), C.int(dy), g.id)
+	return g.err
 }
 
 // HIDPress is Press with the real pointer, in whatever app is in front. Modifiers in flags
 // are held with their keys for the press and let go after it.
-func HIDPress(pts []PathPoint, up float64, button int, flags uint64) {
+func HIDPress(pts []PathPoint, up float64, button int, flags uint64, before func(int) error) error {
 	if len(pts) == 0 {
-		return
+		return nil
 	}
+	g := newGuard(before)
+	defer g.close()
 	xs, ys, ts := cPath(pts)
-	C.ucu_hid_path(&xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up), C.int(button), C.uint64_t(flags))
+	C.ucu_hid_path(&xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up), C.int(button), C.uint64_t(flags), g.id)
+	return g.err
 }
 
 // HIDCombo types a key with modifiers into whatever app is in front, pressing and
 // releasing each modifier like a keyboard does.
-func HIDCombo(keycode int, flags uint64) { C.ucu_hid_combo(C.int(keycode), C.uint64_t(flags)) }
+func HIDCombo(keycode int, flags uint64) {
+	C.ucu_hid_combo(C.int(keycode), C.uint64_t(flags), C.uint16_t(typedBy(keycode, flags)))
+}
+
+// HIDKey is HIDCombo for a key meant as itself; whether a field has the focus matters on
+// Windows only.
+func HIDKey(keycode int, flags uint64, _ bool) { HIDCombo(keycode, flags) }
 
 // HIDText is false: on macOS text goes as layout keys or a paste (see typeForeground).
 func HIDText(string, func(int) error) (bool, error) { return false, nil }

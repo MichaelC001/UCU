@@ -3,6 +3,7 @@
 // is brought forward, real HID events are posted, and the caller restores the user's
 // front app and pointer right after. Events carry a tag so ucu's own monitors skip them.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <libproc.h>
 #import "ax_internal.h"
 #import "bridge.h"
@@ -227,29 +228,36 @@ void ucu_hid_move(double x, double y) {
     }
 }
 
-void ucu_hid_click(double x, double y, int button, int count) {
+int ucu_window_of(int pid, uint32_t wid) {
+    UCU_POOL;
+    return [ucu_window_info(wid)[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid;
+}
+
+int ucu_secure_entry(void) { return IsSecureEventInputEnabled(); }
+
+void ucu_place_pointer(double x, double y) {
+    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft));
+    usleep(30000);
+}
+
+void ucu_hid_click(double x, double y, int button, int nth) {
     CGPoint p = CGPointMake(x, y);
     BOOL right = button == 1;
     CGMouseButton mb = right ? kCGMouseButtonRight : kCGMouseButtonLeft;
-    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, p, kCGMouseButtonLeft));
+    CGEventRef d = CGEventCreateMouseEvent(NULL, right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, p, mb);
+    CGEventRef u = CGEventCreateMouseEvent(NULL, right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, p, mb);
+    if (d) CGEventSetIntegerValueField(d, kCGMouseEventClickState, MAX(1, nth));
+    if (u) CGEventSetIntegerValueField(u, kCGMouseEventClickState, MAX(1, nth));
+    ucu_hid_post(d);
     usleep(30000);
-    for (int i = 1; i <= MAX(1, MIN(count, 3)); i++) {
-        CGEventRef d = CGEventCreateMouseEvent(NULL, right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, p, mb);
-        CGEventRef u = CGEventCreateMouseEvent(NULL, right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, p, mb);
-        if (d) CGEventSetIntegerValueField(d, kCGMouseEventClickState, i);
-        if (u) CGEventSetIntegerValueField(u, kCGMouseEventClickState, i);
-        ucu_hid_post(d);
-        usleep(30000);
-        ucu_hid_post(u);
-        usleep(60000);
-    }
+    ucu_hid_post(u);
+    usleep(60000);
 }
 
-void ucu_hid_scroll(double x, double y, int dx, int dy) {
-    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft));
-    usleep(30000);
+void ucu_hid_scroll(double x, double y, int dx, int dy, uintptr_t guard) {
     int steps = ucu_scroll_steps(dx, dy);
     for (int i = 0; i < steps; i++) {
+        if (!ucu_before_send(guard, i)) return;
         ucu_hid_post(CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitPixel, 2,
                                                     ucu_scroll_part(dy, steps, i), ucu_scroll_part(dx, steps, i), 0));
         usleep(16000);
@@ -285,7 +293,7 @@ static void ucu_hid_release(CGEventFlags held) {
 // A press with the real pointer: down at the first point, through the others at their
 // times (seconds after the press), up at `up`. Modifiers are pressed before the button and
 // let go after it, each by its own key, as a hand does.
-void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, double up, int button, uint64_t flags) {
+void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, double up, int button, uint64_t flags, uintptr_t guard) {
     if (n < 1) return;
     BOOL right = button == 1;
     CGMouseButton mb = right ? kCGMouseButtonRight : kCGMouseButtonLeft;
@@ -298,14 +306,14 @@ void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, d
         }
         ucu_hid_post(e);
     };
-    ucu_hid_post(CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(xs[0], ys[0]), kCGMouseButtonLeft));
-    usleep(30000);
     for (int i = 0; i < kUcuModCount; i++)
         if (flags & kUcuMods[i].flag) { held |= kUcuMods[i].flag; ucu_hid_flags(kUcuMods[i].key, held); }
+    if (!ucu_before_send(guard, 0)) { ucu_hid_release(held); return; }
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     post(right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, xs[0], ys[0]);
     for (int i = 1; i < n; i++) {
         ucu_sleep_until(t0, ts[i]);
+        if (!ucu_before_send(guard, i)) { n = i; up = 0; break; }
         post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[i], ys[i]);
     }
     ucu_sleep_until(t0, up);
@@ -317,13 +325,15 @@ void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, d
 // released. A key event that merely carries modifier flags leaves the system believing
 // those modifiers are still held (every later key, the user's too, then arrives with
 // them: Esc became ⌘Esc).
-void ucu_hid_combo(int keycode, uint64_t flags) {
+// types is the character the key types, or 0 (see ucu_key_event).
+void ucu_hid_combo(int keycode, uint64_t flags, uint16_t types) {
     CGEventFlags held = 0;
     for (int i = 0; i < kUcuModCount; i++)
         if (flags & kUcuMods[i].flag) { held |= kUcuMods[i].flag; ucu_hid_flags(kUcuMods[i].key, held); }
     for (int down = 1; down >= 0; down--) {
         CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)keycode, down);
         if (e) CGEventSetFlags(e, held);
+        if (e && types) CGEventKeyboardSetUnicodeString(e, 1, &types);
         ucu_hid_post(e);
         usleep(12000);
     }
@@ -335,7 +345,8 @@ void ucu_hid_combo(int keycode, uint64_t flags) {
 // it, one or two characters reached their window (3 of 20 times, 2026-12-13). The system
 // marks each event with the process it is about to be given to, and a key of ours marked for
 // another app is kept back there.
-static _Atomic int gKeysFor, gKeysKept;
+static _Atomic int gKeysFor, gKeysKept, gInterrupted;
+int ucu_interrupted(void) { return gInterrupted; }
 static CFMachPortRef gKeyTap;
 
 static CGEventRef ucu_key_tap(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *info) {
@@ -343,7 +354,12 @@ static CGEventRef ucu_key_tap(CGEventTapProxy proxy, CGEventType type, CGEventRe
         if (gKeyTap) CGEventTapEnable(gKeyTap, true);
         return e;
     }
-    if (CGEventGetIntegerValueField(e, kCGEventSourceUserData) != kUCUForegroundEventTag) return e;
+    if (CGEventGetIntegerValueField(e, kCGEventSourceUserData) != kUCUForegroundEventTag) {
+        // The user's, not what UCU sends another app in the background meanwhile.
+        if (CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID) != getpid()) gInterrupted = 1;
+        return e;
+    }
+    if (type != kCGEventKeyDown && type != kCGEventKeyUp) return e;
     int to = (int)CGEventGetIntegerValueField(e, kCGEventTargetUnixProcessID);
     if (ucu_same_app(gKeysFor, to)) return e;
     if (type == kCGEventKeyDown) gKeysKept++;
@@ -352,9 +368,11 @@ static CGEventRef ucu_key_tap(CGEventTapProxy proxy, CGEventType type, CGEventRe
 
 void ucu_keys_only_to(int pid) {
     gKeysFor = pid;
-    gKeysKept = 0;
+    gKeysKept = gInterrupted = 0;
     CFMachPortRef tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
-                                         CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp), ucu_key_tap, NULL);
+                                         CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+                                         CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown) |
+                                         CGEventMaskBit(kCGEventScrollWheel), ucu_key_tap, NULL);
     if (!tap) return; // the check before each key remains
     gKeyTap = tap;
     dispatch_semaphore_t ready = dispatch_semaphore_create(0);

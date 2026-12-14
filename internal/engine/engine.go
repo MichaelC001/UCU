@@ -4,6 +4,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -25,6 +26,11 @@ type Result struct {
 	Text    string   `json:"text"`
 	Images  [][]byte `json:"images,omitempty"`
 	IsError bool     `json:"is_error,omitempty"`
+
+	secure  bool   // a password field took input during the call
+	changed *bool  // whether the call visibly did something, when it tells
+	partial string // what was not done, or is not known to be; a program or batch ends there
+	log     string // what the action log keeps of it, when not its gist
 }
 
 func errorResult(format string, a ...any) Result {
@@ -52,7 +58,16 @@ type Engine struct {
 	// ctx is the call's (For): it ends when the agent stops waiting for the call, which
 	// takes back what the call asks the user.
 	ctx context.Context
+	// prog is the program whose step the call is (program.go), nil for a call of the agent.
+	prog *program
+	// lasting is set when the session ends with the agent's connection. The command line's
+	// does not: all its calls share one, from any terminal.
+	lasting bool
+	// using is the app the call has been let into, or a program's last call.
+	using atomic.Pointer[appUse]
 }
+
+type appUse struct{ session, id, name string }
 
 // core is what every call shares.
 type core struct {
@@ -62,7 +77,7 @@ type core struct {
 	menus   menuWatch                  // closes menus agents leave open
 	ctl     *control.Controller        // the user's approvals, pause and confirmations; nil in tests
 	apps    sync.Map                   // lock key -> *appTurn, one per app
-	fg      sync.Mutex                 // foreground mode takes the real keyboard and mouse
+	fg      chan struct{}              // holds one thing while a call has the real keyboard and mouse (lockFront)
 	clients sync.Map                   // session -> client
 
 	// Journal records every call; set by the daemon.
@@ -71,24 +86,61 @@ type core struct {
 	Browser *browser.Hub
 	rec     atomic.Pointer[recorder] // non-nil while recording
 	hinted  sync.Map                 // session|app -> shown the app's usage note
+	stores  sync.Map                 // session -> json.RawMessage, what its last program kept for the next
 }
 
 // QuietApps watch for automation and act against it (WeChat logs out and blocks screen
 // capture): UCU never reaches them through accessibility, only with screenshots and events
-// sent to them alone (platform.SetQuietApps; docs/apps.md). Their helpers count too.
-var QuietApps = []string{"com.tencent.xinWeChat"}
+// sent to them alone (platform.SetQuietApps; docs/apps.md). Their helpers count too: on
+// macOS by their bundle ids, on Windows each program file is named.
+var QuietApps = []string{"com.tencent.xinWeChat",
+	"weixin.exe", "wechat.exe", "wechatappex.exe"} // WeChat 4, WeChat 3, its mini programs
 
 // New creates an engine. The agent cursor is on unless UCU_CURSOR=0.
 func New(ctl *control.Controller) *Engine {
-	e := &Engine{core: &core{cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}, ctx: context.Background()}
+	e := &Engine{core: &core{fg: make(chan struct{}, 1), cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}, ctx: context.Background(), lasting: true}
+	e.Browser.Name = func(pid int) string { app, _ := platform.AppByPID(pid); return app.Name }
 	if ctl != nil {
 		ctl.OnPause(e.menus.closeAll)
 	}
 	return e
 }
 
-// For is the engine for one call, whose agent waits for it until ctx ends.
-func (e *Engine) For(ctx context.Context) *Engine { return &Engine{core: e.core, ctx: ctx} }
+// For is the engine for one call, whose agent waits for it until ctx ends; lasting says
+// that its session ends with its connection.
+func (e *Engine) For(ctx context.Context, lasting bool) *Engine {
+	return &Engine{core: e.core, ctx: ctx, lasting: lasting}
+}
+
+// ended tells why a call has to stop where it is: its agent gave it up, the user paused or
+// shut agents out of the app, or the program it is a step of has run out of time.
+func (e *Engine) ended() error {
+	if e.prog != nil {
+		if why := e.prog.over(); why != "" {
+			return errors.New(why)
+		}
+		return nil
+	}
+	if e.ctx.Err() != nil {
+		return errors.New("the call was cancelled")
+	}
+	return e.stillLet()
+}
+
+// stillLet is whether the user still lets the call go on: agents are not paused, and may use
+// the app it is in.
+func (e *Engine) stillLet() error {
+	if e.ctl == nil {
+		return nil
+	}
+	if err := e.ctl.Ready(); err != nil {
+		return err
+	}
+	if u := e.using.Load(); u != nil {
+		return e.stillAllowed(u.session, u.id, u.name)
+	}
+	return nil
+}
 
 // CursorEnabled reports whether the overlay is used.
 func (e *Engine) CursorEnabled() bool { return e.cursor }
@@ -97,6 +149,9 @@ func (e *Engine) CursorEnabled() bool { return e.cursor }
 // program the user approves apps for).
 func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Result) {
 	spec, ok := toolsByName[tool]
+	if s, own := programTools[tool]; own && e.prog != nil {
+		spec, ok = s, true
+	}
 	if !ok {
 		return errorResult("unknown tool %q", tool)
 	}
@@ -105,8 +160,12 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 	}
 	start := time.Now()
 	defer func() {
+		gist := r.log
+		if gist == "" {
+			gist = Gist(r.Text, false)
+		}
 		e.Journal.Add(journal.Entry{Time: start, Session: session, Client: client, Tool: tool,
-			Args: journal.Redact(args), OK: !r.IsError, Summary: journal.Summarize(Gist(r.Text, false)),
+			Args: journal.Redact(args), OK: !r.IsError, Summary: journal.Summarize(gist),
 			Millis: time.Since(start).Milliseconds()})
 	}()
 	e.clients.Store(session, client)
@@ -115,13 +174,11 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 		return errorResult("%v", err)
 	}
 	if key != "" && !spec.waits {
-		unlock := e.lockApp(key, session)
-		defer unlock()
-		if e.ctl != nil { // paused while it waited for the app's turn
-			if err := e.ctl.Ready(); err != nil {
-				return errorResult("%v", err)
-			}
+		unlock, err := e.lockApp(key, session)
+		if err != nil {
+			return errorResult("%v", err)
 		}
+		defer unlock()
 	}
 	if rec := e.rec.Load(); rec != nil && spec.record {
 		var m *Mark
@@ -130,7 +187,13 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 		}
 		defer func() { rec.save(tool, args, m, r) }()
 	}
+	if err := e.shownKept(session, key); err != nil {
+		return errorResult("%v", err)
+	}
 	r = spec.run(e, session, run)
+	if err := e.shownKept(session, key); err != nil { // it has just loaded
+		r = errorResult("What the window shows is not passed on: %v", err)
+	}
 	if e.ctx.Err() != nil { // the agent gave the call up, and may not come back to what it opened
 		e.menus.closeOf(session)
 	}
@@ -139,37 +202,54 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 
 // appTurn is one app's turn: calls on the app take it one at a time.
 type appTurn struct {
-	sync.Mutex            // the turn
-	mu         sync.Mutex // guards holder and taken
-	holder     string     // the session whose call has the turn
-	taken      uint64     // how often the turn was taken
+	turn   chan struct{} // holds one thing while a call has the turn
+	mu     sync.Mutex    // guards holder and taken
+	holder string        // the session whose call has the turn
+	taken  uint64        // how often the turn was taken
 }
 
-func (t *appTurn) take(session string) {
-	t.Lock()
+// take waits for the turn, and reports false when ctx ended first.
+func (t *appTurn) take(ctx context.Context, session string) bool {
+	select {
+	case t.turn <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
 	t.mu.Lock()
 	t.holder = session
 	t.taken++
 	t.mu.Unlock()
+	return true
 }
 
 func (t *appTurn) give() {
 	t.mu.Lock()
 	t.holder = ""
 	t.mu.Unlock()
-	t.Unlock()
+	<-t.turn
 }
 
 func (e *Engine) turnOf(key string) *appTurn {
-	t, _ := e.apps.LoadOrStore(key, &appTurn{})
+	t, _ := e.apps.LoadOrStore(key, &appTurn{turn: make(chan struct{}, 1)})
 	return t.(*appTurn)
 }
 
-// lockApp takes the turn of one app (appKey, or "desktop") for a call of a session.
-func (e *Engine) lockApp(key, session string) func() {
+// lockApp takes the turn of one app (appKey, or "desktop") for a call of a session. Other
+// calls may have had it for long, so whether this one is still wanted, and the user still
+// lets agents use the app, is looked at again; the user is asked nothing.
+func (e *Engine) lockApp(key, session string) (give func(), err error) {
 	t := e.turnOf(key)
-	t.take(session)
-	return t.give
+	got := t.take(e.ctx, session)
+	if err = e.ended(); err == nil && !got { // a program's own time may have run out unnoticed
+		err = errors.New("the call was cancelled")
+	}
+	if err == nil {
+		err = e.stillAllowed(session, key, "this app")
+	}
+	if err != nil && got {
+		t.give()
+	}
+	return t.give, err
 }
 
 func (e *Engine) clientOf(session string) string {
@@ -195,14 +275,32 @@ func yieldToUser(pid int, name string) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	return wordFinished(pid, deadline)
+}
+
+// wordFinished waits until the user's field holds no word their input method still composes:
+// a key or a change of focus would end up in it, or cut it off.
+func wordFinished(pid int, deadline time.Time) error {
+	for composing(pid) {
+		if time.Now().After(deadline) {
+			return errors.New("the user is in the middle of a word with their input method, so nothing was sent; retry when they have finished it")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	return nil
 }
+
+var composing = platform.Composing // a variable for tests
 
 // moveCursor glides the session's cursor to a global point, stacked right above window
 // wid, and waits for it to land.
 func (e *Engine) moveCursor(session string, gx, gy float64, wid uint32) {
 	if e.cursor {
-		platform.OverlayMove(session, gx, gy, 900, wid)
+		wait := 900
+		if e.prog != nil { // a program does not wait for the cursor between its steps
+			wait = 0
+		}
+		platform.OverlayMove(session, gx, gy, wait, wid)
 	}
 }
 
@@ -225,12 +323,33 @@ func (e *Engine) cursorFail(session string) {
 	}
 }
 
+// acting notes that a call begins to act: an error after this may have left a part done.
+func (e *Engine) acting() {
+	if e.prog != nil {
+		e.prog.acted = true
+	}
+}
+
+// stillAllowed is asked before an app, given by its identity, is read or worked again after a
+// while: the user may have shut it out meanwhile. That ends a program.
+func (e *Engine) stillAllowed(session, id, name string) error {
+	if e.ctl == nil || e.ctl.Allowed(session, id) {
+		return nil
+	}
+	err := fmt.Errorf("the user no longer lets agents use %s", name)
+	if e.prog != nil {
+		e.prog.stop = err.Error()
+	}
+	return err
+}
+
 // begin prepares an action on t: it keeps a menu the agent opened from closing under it
 // and records the window so the result can say whether the action did anything.
 func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
+	e.acting()
 	e.menus.touch(t.app.PID)
 	platform.KeysFor(t.app.PID, t.win.ID)
-	if !opt.takesFocus {
+	if !opt.takesFocus && !opt.keepsFront {
 		guardFocus(t)
 	}
 	if opt.shot == shotIfUnchanged && e.rec.Load() != nil {
@@ -243,7 +362,15 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	// is sent anyway, or when the action goes to bare coordinates the elements cannot confirm.
 	compare := opt.shot == shotAlways || opt.shot == shotIfUnchanged && opt.blind
 	user := userFront(t.app.PID)
-	opt.probe = e.takeProbe(t, gx, gy, point, compare)
+	if opt.quiet = opt.quiet && e.prog != nil && e.rec.Load() == nil; opt.quiet {
+		opt.probe = &probe{pid: t.app.PID, windows: appWindows(t.app.PID, windowsBefore)}
+	} else {
+		if e.prog != nil && e.prog.early {
+			e.prog.settled() // what the last action still changes is not this one's doing
+		}
+		opt.probe = e.takeProbe(t, gx, gy, point, compare, e.prog.justRead(t))
+	}
 	opt.probe.user = user
 	opt.putBacks = platform.PutBacks(t.app.PID)
+	forgetWindows()
 }

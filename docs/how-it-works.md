@@ -2,7 +2,9 @@
 
 English | [简体中文](how-it-works.zh-CN.md)
 
-UCU is one program, `ucu`, inside UCU.app. Agents start `ucu mcp`; scripts run `ucu call`. Both talk to one daemon per user, which runs as UCU.app so that the macOS permissions belong to UCU, not to whichever terminal or agent started it.
+Mac and Windows share the tools, approvals and one daemon per user. Agents start `ucu mcp`. The command line can use `ucu call` and `ucu script`. On Windows, `UCU.exe` runs the daemon and `bin\ucu.exe` connects agents. See [Windows](windows.md) for the system tray, window reading and input (in Chinese).
+
+The diagram and system techniques below describe the Mac. Its daemon runs as UCU.app, which holds the macOS permissions.
 
 Everything below happens only in apps and sites you have approved, with the agent cursor showing where, and stops when you pause; see [Safety and privacy](../README.md#safety-and-privacy).
 
@@ -15,7 +17,7 @@ scripts                                ──command───▶  ucu call ─�
                        ucu daemon (one per user, started on demand)
                        ├─ control: app approval, pause, confirming risky actions, handing steps to the user, menu bar settings
                        ├─ engine: tool logic, resolving apps and windows, yielding to the user
-                       └─ platform (cgo + Objective-C)
+                       └─ platform (on macOS: cgo + Objective-C)
                           ├─ accessibility tree snapshots and actions
                           ├─ window capture (read straight from WindowServer, ScreenCaptureKit as fallback)
                           ├─ mouse events routed through SkyLight, keyboard events sent per process
@@ -43,6 +45,7 @@ What each file does is in [DETAILS.md](../DETAILS.md) (in Chinese).
 - **Focus protection:** some apps jump to the front after an action (to ask whether to save, for example). For 3 seconds after each background action, if the target app takes the keyboard, ucu gives it straight back to your app; if you touched the keyboard or mouse in that time, the switch is taken as yours and left alone. The same watch follows a foreground step, and the result says so when the app stays in front.
 - **Checked results:** the element tree is compared before and after each action; for actions the tree cannot show (scrolls, drags, clicks at a coordinate) the screenshots are compared too. The result says "took effect, N elements changed", "the picture changed" or "no visible change", and lists the windows the action opened or closed. A window, sheet or popover the action opened comes with its elements, and when the window closed, the one that is left does.
 - **Fewer tokens:** after an action only the elements that changed are returned, and the other elements' numbers and positions stay valid; a screenshot comes along only when the elements show no change. Measured on Calculator, one read and six clicks went from 8098 to 2256 characters of text, from 7 screenshots to 1, and from about 2.9 to about 1 second.
+- **Web pages:** the Chrome extension reads and operates tabs in the background, page by page: a page embedded from another site is checked against the approval of its own site. Chrome shows a page's dialogs outside the page, so UCU reads and answers them in Chrome's window. What the extension cannot do goes on through that window, in the same tab.
 - **Windows on other Spaces:** windows behind a full-screen app or on another desktop can be read, captured and operated just the same.
 - **Foreground fallback (opt-in):** a few interfaces only take foreground input (games, some rich text editors, menu items unavailable in the background). With `foreground:true`, ucu waits for you to pause, brings the target forward for a moment, does the step with real input, then restores your app, mouse position and clipboard. Before sending anything it makes sure the target has the keyboard and the click lands in the target window; otherwise it sends nothing.
 - **Virtual cursor:** a small tailless arrow, a translucent body with a white edge, in a translucent blue haze. The haze looks darker on white, a blue glow on dark interfaces, and keeps the underlying color on colored backgrounds. It moves along a Bézier arc with spring-driven speed, turns toward where it is heading, and the haze trails behind; clicks ripple; while the agent thinks, the arrow turns back and forth in place. The cursor sits just above the target window: when your window covers the target, the cursor is under your window too; when the target is on another desktop or full-screen app, so is the cursor, and you see it when you switch there. It flies to web page elements as well when an agent uses the browser. Each session's cursor has its own haze color.

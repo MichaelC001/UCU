@@ -8,7 +8,7 @@
 
 - **哪些版本检查。** 只有发版脚本构建的版本：`scripts/release.sh` 在链接时把 GitHub“最新版”接口 `https://api.github.com/repos/<UCU_RELEASES>/releases/latest` 写进 `update.Feed`。从源码构建的（`make build`、`make install`）没有这个地址，不检查。环境变量 `UCU_UPDATE_FEED` 可以指定别的地址，只给本机测试用；`UCU_UPDATE_IDLE`（时长）缩短自动安装前要等的空闲时间。
 - **多久查一次。** 后台服务启动一分钟后看一次，之后每小时看一次；距上次联网检查不满 24 小时就不联网。上次检查的时间是数据目录 `update/checked` 的修改时间。后台服务不运行时不检查（没有智能体调用、用户也没打开 UCU 时它会退出），下次启动时补上。
-- **发版信息。** 直接读 GitHub 的“最新版”接口：版本取标签（去掉开头的 v），下载 `UCU.zip` 这个附件，核对接口给的大小和 SHA-256 摘要。不另外维护更新清单。草稿和预发布版本不算最新版。
+- **发版信息。** 直接读 GitHub 的“最新版”接口：版本取标签（去掉开头的 v），只下载名称恰好为 `UCU.zip` 的附件，核对接口给的大小和 SHA-256 摘要。不另外维护更新清单。草稿和预发布版本不算最新版。发布页上的 Windows 安装包不参与 Mac 的自动更新，见[发布说明](release.md#windows-安装包和自动更新)。
 - **校验**（`internal/update/verify.go`），任何一条不符就删掉下载，日志写明是哪一条：
   1. 包标识是 `com.infinite-explorations.UCU`；
   2. 版本号和发版标签一致（防止拿旧的正式版冒充新版）；

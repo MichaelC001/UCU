@@ -211,7 +211,7 @@ func (c *Controller) Approve(ctx context.Context, session, client string, s Subj
 // withoutIt tells an agent how to go on after a refusal.
 func withoutIt(s Subject) string {
 	if s.ID == WindowTitles.ID { // refused once, or it asks for every app in turn
-		return "do not ask again or go through the apps one by one; list_apps gives how many windows each has open"
+		return "do not ask again or go through the apps one by one; list_apps gives how many windows each has open. If it may be a web page, there are still the tab the user is looking at (browser_tabs with active=true asks for its site only), a site you can name (site=...) and an address you know (browser_open); or ask the user where it is"
 	}
 	return "do not ask again, work without it"
 }
@@ -347,6 +347,15 @@ func (c *Controller) Denied(id string) bool {
 	defer c.mu.Unlock()
 	c.reload()
 	return c.cfg.denied(id)
+}
+
+// Refused reports whether the user keeps a session out of an app: for good, or with the no
+// they just gave it.
+func (c *Controller) Refused(session, id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reload()
+	return c.cfg.denied(id) || !c.cfg.allowed(id) && time.Since(c.declined[session+"|"+id]) < 10*time.Minute
 }
 
 // Aside lets other calls have the app while a call waits for the user. The function it

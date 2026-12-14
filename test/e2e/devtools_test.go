@@ -20,6 +20,7 @@ type devtools struct {
 	out    *bufio.Reader
 	next   int
 	worker string // the DevTools session attached to the extension's worker
+	target string // that worker
 }
 
 // pipeDevtools gives cmd the pipe for --remote-debugging-pipe, as its fds 3 and 4.
@@ -106,7 +107,7 @@ func (d *devtools) eval(t *testing.T, expr string, into any) {
 					SessionID string `json:"sessionId"`
 				}
 				_ = json.Unmarshal(r, &attached)
-				d.worker = attached.SessionID
+				d.worker, d.target = attached.SessionID, target.TargetID
 			}
 		}
 		if d.worker == "" {
@@ -135,5 +136,25 @@ func (d *devtools) eval(t *testing.T, expr string, into any) {
 		if err := json.Unmarshal(result.Result.Value, into); err != nil {
 			t.Fatalf("%s returned %s: %v", expr, result.Result.Value, err)
 		}
+	}
+}
+
+// restartWorker ends the extension's worker, which Chrome does, too, when it has been idle or
+// the extension is loaded anew, and waits until a new one, that remembers nothing, has linked.
+func (d *devtools) restartWorker(t *testing.T) {
+	t.Helper()
+	d.eval(t, "globalThis.before = true", nil)
+	if _, err := d.send("", "Target.closeTarget", map[string]any{"targetId": d.target}); err != nil {
+		t.Fatal(err)
+	}
+	d.worker = ""
+	// A tab that comes wakes it; by itself it is back with the next alarm, in half a minute.
+	if _, err := d.send("", "Target.createTarget", map[string]any{"url": "about:blank"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the extension linked again", func() bool { _, ok := callMaybe(t, "browser_tabs", map[string]any{}); return ok })
+	var same bool
+	if d.eval(t, "!!globalThis.before", &same); same {
+		t.Fatal("the worker was not ended")
 	}
 }

@@ -3,6 +3,8 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"ucu/internal/browser"
@@ -23,8 +25,15 @@ func (e *Engine) webPage(session string, at browser.At, maxChars int, changesOnl
 		maxChars = webChars
 	}
 	maxChars = min(max(maxChars, 1000), webCharsMax)
+	return e.webReading(session, at, browser.Reading{Session: session, MaxChars: maxChars, ChangesOnly: changesOnly})
+}
+
+func (e *Engine) webReading(session string, at browser.At, how browser.Reading) (browser.Page, error) {
 	for try := 1; ; try++ {
-		page, err := e.Browser.Snapshot(at, session, maxChars, changesOnly)
+		page, err := e.web(session).Snapshot(at, how)
+		if err == nil {
+			err = e.readShut(session, at)
+		}
 		if browser.Code(err) != browser.OriginChanged {
 			return page, err
 		}
@@ -37,6 +46,19 @@ func (e *Engine) webPage(session string, at browser.At, maxChars int, changesOnl
 	}
 }
 
+// readShut is why what was just read at at is not passed on: the user shut agents out of one of
+// its sites meanwhile. As after a move to another site, it is read again with the sites there
+// are now.
+func (e *Engine) readShut(session string, at browser.At) error {
+	shut := at.ExpectOrigin != "" && !e.siteAllowed(session, at.ExpectOrigin)
+	if shut || slices.ContainsFunc(at.Frames, func(site string) bool { return e.siteRefused(session, site) }) {
+		return &browser.Error{Code: browser.OriginChanged, Message: "the user no longer lets agents use a site of this page"}
+	}
+	return nil
+}
+
+const pageUnchanged = "Page unchanged since the last read"
+
 // pageText renders a page for the agent.
 func pageText(tab int, page browser.Page, note string) string {
 	var b strings.Builder
@@ -47,7 +69,7 @@ func pageText(tab int, page browser.Page, note string) string {
 	if page.Mode == "changes" {
 		switch {
 		case page.Text == "" && page.Gone == 0:
-			b.WriteString("Page unchanged since the last read; element numbers are the same.\n")
+			b.WriteString(pageUnchanged + "; element numbers are the same.\n")
 			return b.String()
 		case page.Text == "":
 			fmt.Fprintf(&b, "%d line(s) went away; nothing else changed. Element numbers are the same.\n", page.Gone)
@@ -67,5 +89,15 @@ func pageText(tab int, page browser.Page, note string) string {
 	if page.Truncated {
 		b.WriteString("… cut off here; scroll down and read again, or raise max_chars.\n")
 	}
+	if page.Truncated || page.Above > 0 || moreBelow.MatchString(page.Text) {
+		b.WriteString(collectHint)
+	}
 	return b.String()
 }
+
+// moreBelow is a region with more below it, as listing.js writes it.
+var moreBelow = regexp.MustCompile(`\(scrolls by itself; more [a-z, ]*below`)
+
+// collectHint saves the turns an agent spends on scrolling and reading a long list by hand:
+// one of 240 rows that loaded more as it was scrolled took three rounds (2026-12-14).
+const collectHint = "For all of a long list, one run_script can do it: take t.rows(), t.scroll(\"down\", 10, {role: \"scrollarea\"}) (without the region for the page itself), again until its moved is false, and keep the rows by name; by 1 screen where rows out of view leave the page.\n"

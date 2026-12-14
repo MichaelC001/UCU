@@ -1,257 +1,29 @@
-// Functions injected into pages. Each is serialized on its own, so none may reference
-// anything outside itself. Elements an agent can act on get a number that stays the same
-// while the element exists; the numbers live in the page's isolated world. Each first
-// checks that the page is still on the site the daemon approved: the tab may have moved
-// between that check and this script.
+// What an agent does in a document. Actions take `ask` and have it checked at the moment they
+// act, and again after every wait (action in collect.js): that the call was not cancelled and
+// the element is still what was judged.
+// These functions are injected: each is serialized on its
+// own, so none may reference anything outside itself. The numbers of the elements live in
+// the extension's isolated world of the document (collect.js). Each first checks that the
+// page is still on the site the daemon approved, as the tab may have moved between that check
+// and this script; for an embedded document, named by its id, expectOrigin is null.
 
-/**
- * The page as text: body text by paragraph, and each actionable element as
- * `[number] role "name"`; the actionable elements inside one are listed after it. A page
- * longer than maxChars is given from the top of the viewport down. With changesOnly, and
- * when little changed since what this session was last shown of this document, only the
- * lines that are new or different are returned.
- */
-export function snapshotPage(expectOrigin, session, maxChars, changesOnly) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  const INTERACTIVE =
-    'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],' +
-    '[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="combobox"],[role="checkbox"],' +
-    '[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="option"]';
-  const SKIPPED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "VIDEO", "AUDIO", "IFRAME", "OBJECT", "EMBED"]);
-  const ROLES = { link: "link", tab: "tab", menuitem: "menuitem", option: "option", checkbox: "checkbox", radio: "radio", switch: "switch", textbox: "textfield", searchbox: "textfield", combobox: "popup" };
-
-  // Element numbers are shared by every session; what each was shown is its own
-  // (session -> line -> how many times it was shown).
-  const store = (globalThis.__ucu ??= { ids: new WeakMap(), byId: new Map(), next: 1, shown: new Map() });
-  for (const [id, el] of store.byId) {
-    if (!el.isConnected) store.byId.delete(id);
-  }
-  const numberOf = (el) => {
-    let id = store.ids.get(el);
-    if (!id) {
-      id = store.next++;
-      store.ids.set(el, id);
-    }
-    store.byId.set(id, el);
-    return id;
-  };
-
-  const clean = (text) => (text ?? "").replace(/\s+/g, " ").trim();
-  const quote = (text) => JSON.stringify(text);
-
-  const nameOf = (el) =>
-    clean(
-      el.getAttribute("aria-label") ||
-        el.innerText ||
-        el.getAttribute("title") ||
-        el.querySelector?.("img[alt]")?.getAttribute("alt") ||
-        "",
-    ).slice(0, 100);
-
-  const fieldName = (el) =>
-    clean(el.getAttribute("aria-label") || el.placeholder || el.labels?.[0]?.innerText || el.name || "").slice(0, 100);
-
-  const describe = (el) => {
-    const id = numberOf(el);
-    const tag = el.tagName;
-    const role = el.getAttribute("role");
-    const value = (text) => (text ? ` = ${quote(clean(text).slice(0, 80))}` : "");
-    if (tag === "INPUT") {
-      const type = (el.getAttribute("type") || "text").toLowerCase();
-      if (type === "checkbox" || type === "radio") return `[${id}] ${type} ${quote(fieldName(el))} = ${el.checked ? "on" : "off"}`;
-      if (type === "submit" || type === "button" || type === "reset") return `[${id}] button ${quote(clean(el.value) || fieldName(el))}`;
-      // What a password field holds is never sent.
-      if (type === "password") return `[${id}] securefield ${quote(fieldName(el))}`;
-      return `[${id}] textfield ${quote(fieldName(el))}${value(el.value)}`;
-    }
-    if (tag === "TEXTAREA") return `[${id}] textarea ${quote(fieldName(el))}${value(el.value)}`;
-    if (tag === "SELECT") return `[${id}] popup ${quote(fieldName(el))}${value(el.selectedOptions[0]?.text)}`;
-    if (el.isContentEditable) {
-      const label = clean(el.getAttribute("aria-label") || el.getAttribute("title") || "").slice(0, 100);
-      return `[${id}] textarea ${quote(label)}${value(el.innerText)}`;
-    }
-    if (role === "checkbox" || role === "radio" || role === "switch") {
-      return `[${id}] ${ROLES[role]} ${quote(nameOf(el))} = ${el.getAttribute("aria-checked") === "true" ? "on" : "off"}`;
-    }
-    if (tag === "A") return `[${id}] link ${quote(nameOf(el))}`;
-    return `[${id}] ${ROLES[role] ?? "button"} ${quote(nameOf(el))}`;
-  };
-
-  /** The page's lines, { text, at }: at is the node the line starts with, to tell where it is. */
-  const pageLines = () => {
-    const lines = [];
-    let inline = "";
-    let start = null;
-
-    const flush = () => {
-      const text = clean(inline);
-      inline = "";
-      // A heading mark with no text after it says nothing.
-      if (text && !/^#+$/.test(text)) lines.push({ text, at: start });
-      start = null;
-    };
-
-    // Inside an actionable element (quiet) the text is its name; only the actionable
-    // elements in it, such as the buttons of a card that is a link, get lines of their own.
-    const walk = (node, quiet) => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        if (quiet) return;
-        if (!start && /\S/.test(node.nodeValue)) start = node;
-        inline += node.nodeValue;
-        return;
-      }
-      if (node.nodeType !== Node.ELEMENT_NODE) return;
-      const tag = node.tagName.toUpperCase();
-      if (SKIPPED.has(tag) || node.hidden || node.getAttribute("aria-hidden") === "true") return;
-      const style = getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden") return;
-
-      if (node.matches(INTERACTIVE)) {
-        flush();
-        const rect = node.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) return;
-        lines.push({ text: describe(node), at: node });
-        quiet = true;
-      } else if (tag === "IMG") {
-        const alt = clean(node.getAttribute("alt"));
-        if (alt && !quiet) {
-          start ??= node;
-          inline += ` [image: ${alt}] `;
-        }
-        return;
-      }
-
-      const block = !style.display.startsWith("inline") && style.display !== "contents";
-      if (block) flush();
-      if (/^H[1-6]$/.test(tag) && !quiet) inline += "#".repeat(Number(tag[1])) + " ";
-      for (const child of node.childNodes) walk(child, quiet);
-      if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child, quiet);
-      if (block) flush();
-    };
-
-    // A document with no body, such as an image opened by itself, is walked from its root.
-    const root = document.body ?? document.documentElement;
-    if (root) walk(root, false);
-    flush();
-    return lines;
-  };
-
-  /**
-   * The lines that fit in maxChars (cut: some did not). A page that does not fit leaves
-   * out what is above the viewport (above: how many lines), so that scrolling down and
-   * reading again goes on where the last read stopped.
-   */
-  const fit = (lines) => {
-    let view = lines;
-    if (lines.reduce((size, line) => size + line.text.length + 1, 0) > maxChars) {
-      const bottomOf = (node) => {
-        if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect().bottom;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        return range.getBoundingClientRect().bottom;
-      };
-      view = lines.filter((line) => !line.at || bottomOf(line.at) > 0);
-    }
-    const slice = [];
-    let size = 0;
-    let cut = false;
-    for (const line of view) {
-      if (size + line.text.length > maxChars) {
-        cut = true;
-        // A passage longer than all that may be returned is given as far as it fits.
-        if (slice.length === 0) slice.push({ text: line.text.slice(0, maxChars), at: line.at });
-        break;
-      }
-      slice.push(line);
-      size += line.text.length + 1;
-    }
-    return { slice, cut, above: lines.length - view.length };
-  };
-
-  // Lines are compared by how many times each occurs, so a repeated line that appears
-  // once more is a change.
-  const counts = (list) => {
-    const map = new Map();
-    for (const line of list) map.set(line.text, (map.get(line.text) ?? 0) + 1);
-    return map;
-  };
-
-  /**
-   * What is given of the lines that fit (slice of all the page's lines): with
-   * changesOnly, and when little changed since what the session was shown, only the new
-   * lines (mode "changes", gone: how many it saw went away). What the session is given
-   * is kept as what it was shown.
-   */
-  const compare = (lines, slice) => {
-    const shown = store.shown.get(session);
-    if (changesOnly && shown) {
-      const left = new Map(shown);
-      const fresh = slice.filter((line) => {
-        const times = left.get(line.text) ?? 0;
-        left.set(line.text, times - 1);
-        return times <= 0;
-      });
-      if (fresh.length <= 40 && fresh.length * 2 <= slice.length) {
-        // What the session saw and is still on the page stays seen.
-        const now = counts(lines);
-        const next = new Map();
-        let gone = 0;
-        for (const [text, times] of shown) {
-          const kept = Math.min(times, now.get(text) ?? 0);
-          gone += times - kept;
-          if (kept > 0) next.set(text, kept);
-        }
-        for (const line of fresh) next.set(line.text, (next.get(line.text) ?? 0) + 1);
-        store.shown.set(session, next);
-        return { listed: fresh, mode: "changes", gone };
-      }
-    }
-    store.shown.set(session, counts(slice));
-    return { listed: slice, mode: "full", gone: 0 };
-  };
-
-  const lines = pageLines();
-  const { slice, cut, above } = fit(lines);
-  const { listed, mode, gone } = compare(lines, slice);
-  return {
-    url: location.href,
-    title: document.title,
-    text: listed.map((line) => line.text).join("\n"),
-    mode,
-    gone,
-    truncated: mode === "full" && cut,
-    above,
-    scrollY: Math.round(scrollY),
-    pageHeight: document.documentElement.scrollHeight,
-    viewportHeight: innerHeight,
-  };
-}
-
-/** The name of the element with this number, as a click on it reads: its label or text. */
-export function nameOf(expectOrigin, number) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+/** What the element with this number is, as the user is asked about it (subject in collect.js). */
+export function subjectOf(expectOrigin, number) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
   const el = globalThis.__ucu?.byId.get(number);
   if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
-  const button = el.tagName === "INPUT" && ["submit", "button", "reset"].includes(el.type);
-  const name =
-    el.getAttribute("aria-label") ||
-    (button ? el.value : el.innerText) ||
-    el.labels?.[0]?.innerText ||
-    el.getAttribute("title") ||
-    el.querySelector?.("img[alt]")?.getAttribute("alt") ||
-    "";
-  return { name: name.replace(/\s+/g, " ").trim().slice(0, 100) };
+  return __ucu.subject(el);
 }
 
 /** The middle of an element scrolled into view, or of the page for 0, in CSS pixels of the viewport. */
 export function pointOf(expectOrigin, number) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
   let x = innerWidth / 2;
   let y = innerHeight / 2;
   if (number) {
     const el = globalThis.__ucu?.byId.get(number);
     if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
-    el.scrollIntoView({ block: "center", inline: "center" });
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     const rect = el.getBoundingClientRect();
     x = rect.left + rect.width / 2;
     y = rect.top + rect.height / 2;
@@ -265,10 +37,11 @@ export function pointOf(expectOrigin, number) {
  * (opens) for the extension to open in the background. A form that posts is left to the
  * page, as its request cannot be made again from here.
  */
-export function clickElement(expectOrigin, number) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  const el = globalThis.__ucu?.byId.get(number);
-  if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+export async function clickElement(expectOrigin, number, ask) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const action = globalThis.__ucu?.action(number, ask) ?? { error: "stale_element", message: `element ${number} is gone; read the page again` };
+  if (action.error) return action;
+  const { el, still } = action;
 
   // A target opens a new tab when it is _blank or names no frame of this page.
   const newTab = (target) => {
@@ -307,7 +80,8 @@ export function clickElement(expectOrigin, number) {
     }
   };
 
-  el.scrollIntoView({ block: "center", inline: "center" });
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  __ucu.watch();
   const rect = el.getBoundingClientRect();
   const point = {
     bubbles: true,
@@ -319,11 +93,21 @@ export function clickElement(expectOrigin, number) {
     clientY: rect.top + rect.height / 2,
   };
   const pointer = { ...point, pointerId: 1, pointerType: "mouse", isPrimary: true };
+  const [address, start] = [location.href, performance.now()];
   el.dispatchEvent(new PointerEvent("pointerdown", pointer));
   el.dispatchEvent(new MouseEvent("mousedown", point));
   el.focus?.({ preventScroll: true });
   el.dispatchEvent(new PointerEvent("pointerup", pointer));
   el.dispatchEvent(new MouseEvent("mouseup", point));
+  // A dialog the page opened over the press kept a cancellation from coming in.
+  if (performance.now() - start > 100) {
+    const { port1, port2 } = new MessageChannel();
+    for (const end = performance.now() + 25; performance.now() < end; ) await new Promise((resolve) => ((port1.onmessage = resolve), port2.postMessage(0)));
+  }
+  const why = still("click");
+  if (why?.error === "stopped") return why;
+  if (location.href !== address) return { done: true, opens: null }; // a page that goes on at the press has
+  if (why?.error === "changed") return { error: "turned", message: `${why.message}: it was pressed, and not clicked` };
   addEventListener("click", intercept);
   addEventListener("submit", intercept);
   try {
@@ -335,25 +119,73 @@ export function clickElement(expectOrigin, number) {
   return { done: true, opens };
 }
 
-/** Replaces the text of a field, or picks a popup's option by its text; submit presses Return after. */
-export function typeIntoElement(expectOrigin, number, text, submit) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  const el = globalThis.__ucu?.byId.get(number);
-  if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+/**
+ * Replaces the text of a field, or picks a popup's option by its text, and reads it back a
+ * moment later, when the page's own script has had its say: holds is what it holds then (not
+ * told of a field that is or was a password's), was what it held before. same is whether that
+ * is what was written, and nothing else decides it. submit presses Return after, only then:
+ * submitted tells whether it did, unsent why it did not.
+ */
+export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const action = globalThis.__ucu?.action(number, ask, submit) ?? { error: "stale_element", message: `element ${number} is gone; read the page again` };
+  if (action.error) return action;
+  const { el, still } = action;
   // Only text fields take text: a checkbox's or a button's value is not what it shows.
   const kind = el.tagName === "INPUT" ? el.type : "";
   if (kind === "checkbox" || kind === "radio") return { error: "not_editable", message: `element ${number} is a ${kind}; click it to switch it` };
-  if (["button", "submit", "reset", "image", "file"].includes(kind)) return { error: "not_editable", message: `element ${number} does not take text` };
+  if (kind === "file") return { error: "not_editable", message: `element ${number} chooses a file, which needs the window's file panel` };
+  if (["button", "submit", "reset", "image"].includes(kind)) return { error: "not_editable", message: `element ${number} does not take text` };
+  if (el.matches(":disabled")) return { error: "disabled", message: `element ${number} is disabled; something else on the page may have to be done first` };
+  const read = () => {
+    if (el.tagName === "SELECT") return el.selectedOptions[0]?.text.trim() ?? "";
+    return el.isContentEditable ? el.innerText : el.value;
+  };
+  const was = read();
+  let hidden = ask.expect?.kind === "password" || __ucu.isSecret(el);
+  const secret = () => { // once a password's, for good, and what is written with it
+    hidden ||= __ucu.isSecret(el);
+    if (hidden && text) __ucu.secrets.texts.add(text);
+    return hidden;
+  };
+  // A hidden tab's timers run once a second; a message channel is not held back.
+  const { port1, port2 } = new MessageChannel();
+  const pause = async (ms, over = () => false) => {
+    for (const end = performance.now() + ms; performance.now() < end && !over(); ) await new Promise((resolve) => ((port1.onmessage = resolve), port2.postMessage(0)));
+  };
 
-  el.scrollIntoView({ block: "center", inline: "center" });
+  __ucu.watch();
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const start = performance.now();
   el.focus?.({ preventScroll: true });
+  if (performance.now() - start > 100) await pause(25); // a dialog the page opened kept a cancellation out
+  const unfit = still("write");
+  if (unfit) return unfit;
+  secret();
 
+  let picked = text;
+  let wanted = null; // the option of a popup
   if (el.tagName === "SELECT") {
-    const option = [...el.options].find((item) => item.text.trim() === text.trim() || item.value === text);
-    if (!option) return { error: "no_option", message: `the popup has no option ${JSON.stringify(text)}` };
-    el.value = option.value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    const same = (a, b) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+    const options = [...el.options];
+    // By what they show before by the values behind them, which an agent does not see.
+    const fits = [(item) => item.text.trim() === text.trim(), (item) => same(item.text, text), (item) => item.value === text]
+      .map((test) => options.filter(test)).find((found) => found.length > 0) ?? [];
+    if (fits.length > 1) {
+      return { error: "no_option", message: `the popup has ${fits.length} options that read ${JSON.stringify(text)}; their values tell them apart: ${fits.slice(0, 10).map((item) => JSON.stringify(item.value.slice(0, 60))).join(", ")}` };
+    }
+    const [option] = fits;
+    if (!option) {
+      const names = options.slice(0, 40).map((item) => JSON.stringify(item.text.trim().slice(0, 60))).join(", ");
+      return { error: "no_option", message: `the popup has no option ${JSON.stringify(text)}. It has ${names}${options.length > 40 ? `, and ${options.length - 40} more` : ""}` };
+    }
+    picked = option.text.trim();
+    wanted = { value: option.value, text: option.text };
+    if (!option.selected) {
+      option.selected = true;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
   } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
     // Written through the native setter so the page's framework notices the change.
     const prototype = el.tagName === "INPUT" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
@@ -362,48 +194,274 @@ export function typeIntoElement(expectOrigin, number, text, submit) {
     el.dispatchEvent(new Event("change", { bubbles: true }));
   } else if (el.isContentEditable) {
     getSelection().selectAllChildren(el);
-    document.execCommand("insertText", false, text);
+    document.execCommand(text ? "insertText" : "delete", false, text);
   } else {
-    return { error: "not_editable", message: `element ${number} does not take text` };
+    return { error: "not_editable", message: `element ${number} does not take text; if it opens a list, click it and then the option` };
   }
 
-  if (submit) {
-    const key = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
-    const proceed = el.dispatchEvent(new KeyboardEvent("keydown", key));
-    el.dispatchEvent(new KeyboardEvent("keypress", key));
-    el.dispatchEvent(new KeyboardEvent("keyup", key));
-    // Return in a text area starts a new line; it does not send the form.
-    if (proceed && el.form && el.tagName !== "TEXTAREA") el.form.requestSubmit();
-  }
-  return { done: true };
-}
+  secret();
+  await pause(25);
+  secret();
+  if (!el.isConnected) return { done: true, kind, replaced: true, same: false, submitted: false };
 
-/** Scrolls the page by screens. */
-export function scrollPage(expectOrigin, direction, pages) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  scrollBy({ top: innerHeight * 0.85 * pages * (direction === "up" ? -1 : 1), behavior: "instant" });
-  return { done: true };
+  // Whether a field holds what was written, in its own way of writing it: a number with other
+  // digits after the point or marks between its thousands, a date with other marks, a phone or
+  // card number in groups, all letters in one case. Anything else is another text.
+  const written = (shown, want) => {
+    const plain = (value) => value.replace(/\r\n?/g, "\n").replaceAll("\u00a0", " ").trim();
+    [shown, want] = [plain(shown), plain(want)];
+    if (el.isContentEditable) [shown, want] = [shown, want].map((value) => value.replace(/\s+/g, " "));
+    if (shown === want) return true;
+    if (!want || !shown) return false;
+    if (shown === want.toUpperCase() || shown === want.toLowerCase()) return true;
+    const number = (value) => {
+      const found = /^(-?)([$¥€£￥]?)\s?(\d+|\d{1,3}(?:[ ,]\d{3})+)(?:\.(\d+))?\s?([$¥€£￥元]?)$/.exec(value);
+      return found && { mark: found[2] + found[5], is: `${found[1]}${found[3].replace(/[ ,]/g, "")}.${(found[4] ?? "").replace(/0+$/, "")}` };
+    };
+    const [a, b] = [number(shown), number(want)];
+    if (a && b && a.is === b.is && (!b.mark || a.mark === b.mark)) return true;
+    const date = (value) => (/^\d+([-/.])\d+\1\d+$/.test(value) ? value.split(/\D/).map(Number).join() : null);
+    if (date(want) !== null && date(shown) === date(want)) return true;
+    const digits = (value) => (/^\+?[\d\s()-]+$/.test(value) && value[0] !== "-" ? value.replace(/[\s()-]/g, "") : "");
+    return digits(want).length >= 7 && digits(shown) === digits(want);
+  };
+  // An option by its value too, as several may read alike; a page may make its options anew, or
+  // have the same ones stand for others.
+  const holdsIt = () => {
+    if (wanted) return [...el.selectedOptions].some((option) => option.value === wanted.value && option.text === wanted.text);
+    return el.type === "password" ? read() === text : written(read(), picked);
+  };
+  const result = () => ({ done: true, kind: secret() ? "password" : kind, same: holdsIt(), submitted: false, ...(hidden ? {} : { holds: read(), was }) });
+  if (!submit || !holdsIt()) return result();
+  const unsent = (why) => (why.error === "stopped" ? why : { ...result(), unsent: why.message });
+
+  // Return, as the browser has it: the key, and unless the page takes that itself, the form's
+  // first button, the one the user was told of.
+  const key = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
+  let why = still("send", holdsIt);
+  if (why) return unsent(why);
+  const pressed = performance.now();
+  const proceed = el.dispatchEvent(new KeyboardEvent("keydown", key));
+  el.dispatchEvent(new KeyboardEvent("keypress", key));
+  el.dispatchEvent(new KeyboardEvent("keyup", key));
+  if (performance.now() - pressed > 100) await pause(25);
+  // Return in a text area starts a new line; it does not send the form.
+  if (!proceed || !el.isConnected || !el.form || el.tagName === "TEXTAREA") return { ...result(), submitted: true };
+  await pause(300, () => !__ucu.sender(el)?.matches(":disabled")); // some pages look at the field first
+  why = still("send", holdsIt);
+  if (why) return unsent(why);
+  const button = __ucu.sender(el);
+  if (button?.matches(":disabled")) return { ...result(), unsent: `the button that sends the form, ${JSON.stringify(ask.expect?.submit || "Submit")}, is disabled` };
+  let wrong = null; // the field that keeps the browser from sending the form
+  const refused = (event) => (wrong ??= event.target);
+  addEventListener("invalid", refused, true);
+  try {
+    if (button) button.click();
+    else el.form.requestSubmit();
+  } finally {
+    removeEventListener("invalid", refused, true);
+  }
+  if (wrong) return { ...result(), unsent: `the form asks for something first: ${JSON.stringify(wrong.validationMessage.slice(0, 200))}` };
+  return { ...result(), submitted: true };
 }
 
 /**
- * Where a press goes, in CSS pixels of the viewport: the middle of element `from` (scrolled
- * into view), and the middle of element `to` or, without one, `from`, moved by dx, dy.
+ * Scrolls the page by screens, or element `number`: the region that scrolls by itself it is
+ * or is in. A page that does not scroll as a whole has its largest region scrolled instead.
+ * Tells whether anything moved and which way there is more.
  */
-export function spotsOf(expectOrigin, from, to, dx, dy) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  const middle = (number) => {
-    const el = globalThis.__ucu?.byId.get(number);
-    if (!el || !el.isConnected) return null;
-    const rect = el.getBoundingClientRect();
-    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+export function scrollPage(expectOrigin, direction, pages, number) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const across = direction === "left" || direction === "right";
+  const room = (el) => (across ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight);
+  const scrolls = (el) => {
+    const style = getComputedStyle(el);
+    return room(el) > 8 && /auto|scroll|overlay/.test(across ? style.overflowX : style.overflowY);
   };
-  const start = globalThis.__ucu?.byId.get(from);
-  if (!start || !start.isConnected) return { error: "stale_element", message: `element ${from} is gone; read the page again` };
-  start.scrollIntoView({ block: "center", inline: "center" });
-  const a = middle(from);
-  const b = to ? middle(to) : { ...a };
-  if (!b) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
-  return { from: a, to: { x: b.x + dx, y: b.y + dy }, width: innerWidth, height: innerHeight };
+  const page = document.scrollingElement ?? document.documentElement;
+  let region = page;
+  if (number) {
+    const el = globalThis.__ucu?.byId.get(number);
+    if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+    region = el;
+    while (region && region !== page && !(scrolls(region) && region !== document.body)) region = region.assignedSlot ?? region.parentElement ?? region.getRootNode().host;
+    region ??= page;
+  } else if (room(page) <= 8) {
+    let most = 0;
+    for (const el of document.querySelectorAll("body *")) {
+      const size = el.clientWidth * el.clientHeight;
+      if (size > most && size * 4 > innerWidth * innerHeight && scrolls(el)) [region, most] = [el, size];
+    }
+  }
+  if (region !== page) region.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  const before = across ? region.scrollLeft : region.scrollTop;
+  const size = region === page ? (across ? innerWidth : innerHeight) : across ? region.clientWidth : region.clientHeight;
+  const by = size * 0.85 * pages * (direction === "up" || direction === "left" ? -1 : 1);
+  if (by) globalThis.__ucu?.watch?.();
+  if (by) region.scrollBy({ [across ? "left" : "top"]: by, behavior: "instant" });
+  // Chrome tells a page of its scrolling when it draws it, which it does not while the tab is
+  // hidden: a list that loads more at its end would stay as it is.
+  if (by && document.hidden) (region === page ? document : region).dispatchEvent(new Event("scroll", { bubbles: region === page }));
+  return {
+    done: true,
+    hidden: document.hidden,
+    region: region !== page,
+    moved: Math.abs((across ? region.scrollLeft : region.scrollTop) - before) > 1,
+    up: region.scrollTop > 1,
+    down: region.scrollTop + region.clientHeight < region.scrollHeight - 1,
+    left: Math.abs(region.scrollLeft) > 1,
+    right: Math.abs(region.scrollLeft) + region.clientWidth < region.scrollWidth - 1,
+  };
+}
+
+/**
+ * What keeps a click from element `number`, looked at as a person would: { cover } names
+ * what lies over it, { state } is "disabled" or "hidden"; both empty when it can be clicked.
+ * Without a number it is about the point { x, y } of frame `index`, and what lies over that.
+ *
+ * A click made by script reaches an element whatever is over it, and pages are built so that
+ * it looks covered when it is not: only what would stop a person counts. A cover is something
+ * painted, placed over the page (positioned, or a modal dialog) and larger than the element
+ * itself, over every spot of it that is tried. A label, a custom check box drawn over the real
+ * one, a transparent layer and a badge on a corner are none.
+ *
+ * Real input goes to whatever is under its point, though: spot is the best place to press,
+ * in parts of the element's width and height (or of 0 for a point), and other names what else
+ * would get a press even there.
+ */
+export function coverOf(expectOrigin, number, index, at) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const up = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null;
+  const holds = (outer, node) => {
+    for (; node; node = up(node)) if (node === outer) return true;
+    return false;
+  };
+  const deepest = (x, y) => {
+    let hit = document.elementFromPoint(x, y);
+    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(x, y)) && inner !== hit; ) hit = inner;
+    return hit;
+  };
+  let el;
+  if (number) {
+    el = globalThis.__ucu?.byId.get(number);
+    if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+  } else {
+    el = [...document.querySelectorAll("iframe,frame")].find((frame) => frame.contentWindow === window[index]);
+    if (!el) return { done: true, x: 0, y: 0 };
+  }
+  const labels = [...(el.labels ?? [])];
+  if (number) {
+    if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return { done: true, state: "disabled" };
+    const seen = (one) => one.checkVisibility({ visibilityProperty: true }) && one.getBoundingClientRect().width > 0;
+    if (!seen(el) && !labels.some(seen) && ![...el.querySelectorAll("*")].slice(0, 50).some(seen)) return { done: true, state: "hidden" };
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  }
+  const rect = el.getBoundingClientRect();
+  let spots;
+  let edges = [];
+  let point = null;
+  if (number) {
+    const spot = (fx, fy) => [rect.left + rect.width * fx, rect.top + rect.height * fy];
+    const at = ([fx, fy]) => Object.assign(spot(fx, fy), { part: { x: fx, y: fy } });
+    spots = [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.2, 0.7], [0.8, 0.7]].map(at);
+    edges = [[0.5, 0.1], [0.5, 0.9], [0.05, 0.5], [0.95, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]].map(at);
+  } else {
+    const style = getComputedStyle(el);
+    const scaleX = rect.width / (el.offsetWidth || rect.width);
+    const scaleY = rect.height / (el.offsetHeight || rect.height);
+    point = {
+      x: rect.left + (el.clientLeft + parseFloat(style.paddingLeft) + at.x) * scaleX,
+      y: rect.top + (el.clientTop + parseFloat(style.paddingTop) + at.y) * scaleY,
+    };
+    spots = [[point.x, point.y]];
+  }
+
+  const coverAt = ([x, y]) => {
+    const hit = deepest(x, y);
+    if (!hit || holds(el, hit) || holds(hit, el) || labels.some((label) => holds(label, hit))) return null;
+    const chain = []; // from what is hit up to the outermost element that does not hold el
+    for (let node = hit; node && !holds(node, el); node = up(node)) if (node.nodeType === Node.ELEMENT_NODE) chain.push(node);
+    const layer = chain.at(-1);
+    if (chain.some((node) => node.matches(":modal"))) return hit;
+    if (!chain.some((node) => getComputedStyle(node).position !== "static")) return null;
+    let opacity = 1;
+    let painted = false;
+    for (const node of chain) {
+      const style = getComputedStyle(node);
+      opacity *= Number(style.opacity);
+      const alpha = /^rgba\(.*, ([\d.]+)\)$/.exec(style.backgroundColor)?.[1] ?? (style.backgroundColor === "transparent" ? 0 : 1);
+      painted ||= Number(alpha) > 0.03 || style.backgroundImage !== "none" || style.backdropFilter !== "none" ||
+        ["IMG", "CANVAS", "VIDEO", "IFRAME", "SVG"].includes(node.tagName.toUpperCase());
+    }
+    painted ||= /\S/.test(hit.innerText ?? "");
+    if (!painted || opacity < 0.05) return null;
+    const over = layer.getBoundingClientRect();
+    if (over.width <= rect.width + 24 && over.height <= rect.height + 24) return null;
+    return hit;
+  };
+  // What a press at a spot would go to: 0 when it is the element's own, 1 for the page around
+  // it, 2 for a control inside it, as a card's "Delete", 3 for another that does something.
+  const strays = ([x, y]) => {
+    const hit = deepest(x, y);
+    if (hit && holds(el, hit)) {
+      const inner = hit.closest("a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=menuitem],[role=checkbox],[role=switch]");
+      return inner && inner !== el && holds(el, inner) ? 2 : 0;
+    }
+    if (hit && labels.some((label) => holds(label, hit))) return 0;
+    const own = hit?.closest("a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=menuitem],[onclick],[tabindex]");
+    return own && !holds(own, el) ? 3 : 1;
+  };
+  let cover = null;
+  let best = null;
+  for (const spot of spots) {
+    const found = coverAt(spot);
+    if (found) {
+      cover ??= found;
+      continue;
+    }
+    const stray = strays(spot);
+    if (!best || stray < best.stray) best = { stray, spot };
+    if (stray === 0) break;
+  }
+  if (best?.stray === 2) best.spot = edges.find((spot) => !coverAt(spot) && strays(spot) === 0) ?? spots[0];
+  if (best) {
+    const inner = best.stray === 2 && strays(best.spot) === 2;
+    const hit = best.stray === 3 ? deepest(...best.spot) : null;
+    const other = hit && `another element ${JSON.stringify((hit.innerText || hit.getAttribute("aria-label") || hit.tagName.toLowerCase()).replace(/\s+/g, " ").trim().slice(0, 80))}`;
+    return { done: true, spot: best.spot.part, other, inner, ...(point ?? {}) };
+  }
+
+  const clean = (text) => (text ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  let named = cover;
+  for (let node = cover; node && !holds(node, el); node = up(node)) {
+    if (node.nodeType === Node.ELEMENT_NODE && (node.matches('dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]') || (named === cover && node.getAttribute("aria-label")))) named = node;
+  }
+  if (named === cover) named = cover.querySelector('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]') ?? named;
+  const heading = named.querySelector?.("h1,h2,h3,h4,[role=heading]")?.innerText;
+  const dialog = named.matches('dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
+  const name = clean(named.getAttribute("aria-label") || heading || named.innerText || cover.innerText);
+  return { done: true, cover: `${dialog ? "the dialog" : cover.tagName === "IFRAME" ? "an embedded page" : "another element"}${name ? ` ${JSON.stringify(name)}` : ` <${cover.tagName.toLowerCase()}>`}`, ...(point ?? {}) };
+}
+
+/**
+ * Where a press goes, in CSS pixels of the viewport: the place `part` (of its width and
+ * height) of element `from`, scrolled into view, and the middle of element `to` or, without
+ * one, the same place, moved by dx, dy.
+ */
+export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const first = globalThis.__ucu?.action(from, ask) ?? { error: "stale_element", message: `element ${from} is gone; read the page again` };
+  if (first.error) return first;
+  const place = (el, { x, y }) => {
+    const rect = el.getBoundingClientRect();
+    return { x: rect.left + rect.width * x, y: rect.top + rect.height * y };
+  };
+  first.el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const start = place(first.el, part);
+  const end = to ? __ucu.byId.get(to) : null;
+  if (to && !end?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+  const b = end ? place(end, { x: 0.5, y: 0.5 }) : start;
+  return { from: start, to: { x: b.x + dx, y: b.y + dy }, width: innerWidth, height: innerHeight };
 }
 
 /**
@@ -412,12 +470,20 @@ export function spotsOf(expectOrigin, from, to, dx, dy) {
  * mouse events at the element under each point (or the one that captured the pointer), and,
  * when what is pressed is draggable, a drag and drop as Chrome starts one once the pointer
  * has moved a few pixels. A press that does not move ends with a click. These events are
- * not trusted: a page that checks for that ignores them.
+ * not trusted: a page that checks for that ignores them. A call cancelled meanwhile lets go
+ * without a click or a drop. end is { to, x, y }, the element the path was laid to and its
+ * middle then: with that elsewhere by now nothing is pressed.
  */
-export async function pressAlong(expectOrigin, number, path, up) {
-  if (location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  const el = globalThis.__ucu?.byId.get(number);
-  if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+export async function pressAlong(expectOrigin, number, path, up, end, ask) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const begun = globalThis.__ucu?.action(number, ask) ?? { error: "stale_element", message: `element ${number} is gone; read the page again` };
+  if (begun.error) return begun;
+  const { el, still } = begun;
+  if (end?.to) {
+    const rect = __ucu.byId.get(end.to)?.getBoundingClientRect();
+    if (!rect || Math.hypot(rect.left + rect.width / 2 - end.x, rect.top + rect.height / 2 - end.y) > 2) return { error: "changed", message: `element ${end.to}, where the drag was to end, has moved or is gone` };
+  }
+  __ucu.watch();
 
   // Chrome runs a hidden tab's timers at most once a second, so the wait yields through a
   // message channel instead, which it does not hold back; the page's own timers still run.
@@ -461,8 +527,19 @@ export async function pressAlong(expectOrigin, number, path, up) {
   let moved = false;
   let last = first;
 
+  const cancelled = () => still("release")?.error === "stopped";
+  const letGo = () => {
+    if (dragging) {
+      if (over) fire(over, DragEvent, "dragleave", drag(last));
+      fire(source, DragEvent, "dragend", drag(last));
+    }
+    fire(captor() ?? target, PointerEvent, "pointercancel", pointer(last, 0));
+    fire(document, MouseEvent, "mouseup", mouse(first, 0)); // not on the element, which would take it for a tap
+    return { error: "stopped", message: "the call was cancelled, and the press let go without a click" };
+  };
   for (const p of path.slice(1)) {
     await until(p.at);
+    if (cancelled()) return letGo();
     last = p;
     if (Math.hypot(p.x - first.x, p.y - first.y) > 4) moved = true;
     if (moved && source && !dragging) {
@@ -488,16 +565,23 @@ export async function pressAlong(expectOrigin, number, path, up) {
     fire(at, MouseEvent, "mousemove", mouse(p, 1));
   }
   await until(up);
+  await yieldOnce(); // a cancellation that came in under a dialog
+  if (cancelled()) return letGo();
 
   if (dragging) {
     if (accepted) fire(over, DragEvent, "drop", drag(last));
     else if (over) fire(over, DragEvent, "dragleave", drag(last));
     fire(source, DragEvent, "dragend", drag(last));
-    return { done: true, dragAndDrop: true, dropped: accepted };
+    await yieldOnce(); // what the page does with it shows
+    return { done: true, dragAndDrop: true, dropped: accepted, changed: __ucu.seen.last > 0 };
   }
-  const end = captor() ?? under(last);
-  fire(end, PointerEvent, "pointerup", pointer(last, 0));
-  fire(end, MouseEvent, "mouseup", mouse(last, 0));
-  if (!moved && (end === target || target.contains(end))) fire(target, MouseEvent, "click", mouse(last, 0));
+  const at = captor() ?? under(last);
+  fire(at, PointerEvent, "pointerup", pointer(last, 0));
+  fire(at, MouseEvent, "mouseup", mouse(last, 0));
+  if (!moved && (at === target || target.contains(at))) {
+    const why = still(up < 0.3 ? "click" : "release");
+    if (why?.error === "changed") return { error: "turned", message: `${why.message}: it was pressed, and not clicked` };
+    fire(target, MouseEvent, "click", mouse(last, 0));
+  }
   return { done: true, dragAndDrop: false };
 }

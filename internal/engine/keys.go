@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 
 	"ucu/internal/platform"
@@ -23,18 +23,19 @@ type KeyCombo struct {
 
 // ParseKey resolves specs such as "Return", "cmd+a", "ctrl+shift+tab" or "cmd+=".
 // Characters are looked up in the current layout via keymap, so shortcuts keep their
-// meaning on non-US layouts.
+// meaning on non-US layouts. The error repeats nothing of spec: an agent had passed a whole
+// password as one key (review of 2026-12-14).
 func ParseKey(spec string, keymap map[string]KeyStroke) (KeyCombo, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
-		return KeyCombo{}, fmt.Errorf("empty key")
+		return KeyCombo{}, errors.New("it is empty")
 	}
 	parts := splitKeySpec(spec)
 	var flags uint64
 	for _, m := range parts[:len(parts)-1] {
 		f, ok := modifierNames[strings.ToLower(strings.TrimSpace(m))]
 		if !ok {
-			return KeyCombo{}, fmt.Errorf("unknown modifier %q in %q (use cmd, shift, ctrl, option, fn)", m, spec)
+			return KeyCombo{}, errors.New("what stands before the + is no modifier (cmd, shift, ctrl, option, fn)")
 		}
 		flags |= f
 	}
@@ -43,7 +44,7 @@ func ParseKey(spec string, keymap map[string]KeyStroke) (KeyCombo, error) {
 		return KeyCombo{Code: code, Flags: flags | platform.KeyImpliedFlags[code]}, nil
 	}
 	if len([]rune(key)) != 1 {
-		return KeyCombo{}, fmt.Errorf("unknown key %q in %q", key, spec)
+		return KeyCombo{}, errors.New("no key has that name. Keys are single characters and names such as Return, Tab, Escape, Delete, Left or F5, with a space between them; type_text types text")
 	}
 	// Letters in shortcuts mean the key, not the case: "cmd+A" is cmd+a unless shift is given.
 	lookup := key
@@ -52,7 +53,7 @@ func ParseKey(spec string, keymap map[string]KeyStroke) (KeyCombo, error) {
 	}
 	ks, ok := keymap[lookup]
 	if !ok {
-		return KeyCombo{}, fmt.Errorf("the current keyboard layout cannot type %q", key)
+		return KeyCombo{}, errors.New("the current keyboard layout has no key for that character; type_text types it")
 	}
 	return KeyCombo{Code: ks.Code, Flags: flags | ks.Flags}, nil
 }

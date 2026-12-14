@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>仓库订单</title><link rel="stylesheet" href="style.css">
+<style>#box { height: 320px; overflow-y: auto; border: 1px solid #ccc; }</style></head><body>
+<h1>仓库订单</h1><p>共 240 单，往下滚动时继续加载。</p>
+<div id="box" aria-label="订单列表"><table><thead><tr><th>单号</th><th>客户</th><th>城市</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="picked" role="status"></p>
+<script src="common.js"></script>
+<script>
+const people = ["王芳", "李强", "张敏", "刘洋", "陈静", "杨帆", "赵磊", "黄婷"], cities = ["杭州", "成都", "青岛", "西安", "厦门"], states = ["已发货", "待付款", "缺货", "已签收", "已发货", "已签收", "待发货"];
+const body = document.getElementById("rows"), box = document.getElementById("box");
+let shown = 0;
+function more() {
+  for (const end = Math.min(shown + 60, 240); shown < end; shown++) {
+    const i = shown, id = "D" + (1001 + i), tr = document.createElement("tr");
+    for (const text of [id, people[i * 3 % 8], cities[i * 7 % 5], (i * 37 % 900 + 100) + " 元", states[i * 5 % 7]]) tr.insertCell().textContent = text;
+    const button = document.createElement("button");
+    button.textContent = "标记";
+    button.onclick = (e) => { document.getElementById("picked").textContent = `已标记 ${id}`; log("mark", { id }, e); };
+    tr.insertCell().append(button);
+    body.append(tr);
+  }
+}
+more();
+box.addEventListener("scroll", () => { if (box.scrollTop + box.clientHeight > box.scrollHeight - 80) more(); });
+</script></body></html>

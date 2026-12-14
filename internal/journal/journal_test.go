@@ -76,3 +76,14 @@ func tools(t *testing.T, r *Reader) string {
 	}
 	return strings.Join(names, " ")
 }
+
+func TestNoTypedKeysInBatchLog(t *testing.T) {
+	a := Redact(json.RawMessage(`{"steps":[{"args":{"key":"1 2 3 4"}}]}`))
+	b, _ := json.Marshal(a)
+	if strings.Contains(string(b), "1 2 3 4") {
+		t.Fatal("key sequence in log")
+	}
+	if got := Keys("cmd+a Delete 1 shift+A Return"); got != "cmd+a Delete <2 characters> Return" {
+		t.Errorf("%q", got)
+	}
+}

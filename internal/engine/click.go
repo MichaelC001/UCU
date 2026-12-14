@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -22,13 +23,16 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	if isDesktop(a.App) {
 		return e.desktopPress(session, int(a.Element), "", a.AllowFocusChange)
 	}
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
 	gx, gy, node, err := resolvePoint(t, a.pointArgs, true)
 	if err != nil {
 		return errorResult("%v", err)
+	}
+	if a.Count > maxClicks {
+		return errorResult("count is at most %d, a triple click, so nothing was clicked; for more, click again", maxClicks)
 	}
 	holding := a.Hold != nil && *a.Hold > 0
 	flags, err := parseModifiers(a.Modifiers)
@@ -40,12 +44,15 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	}
 	opening := !a.Foreground && (a.Button == "right" || (opensMenu(node) && a.Count <= 1))
 	if opening {
-		if err := focusGate(a.AllowFocusChange, "this click opens a menu, which"); err != nil {
+		if err := e.focusGate(a.AllowFocusChange, "this click opens a menu, which"); err != nil {
 			if !a.AllowFocusChange && node != nil && node.Role == "AXPopUpButton" {
 				return errorResult("%v. For a drop-down list, set_value with the option's name may do it in one step", err)
 			}
 			return errorResult("%v", err)
 		}
+	}
+	if node != nil && a.Button != "right" {
+		node = platform.AXItemOf(t.app.PID, t.win.ID, node)
 	}
 	named := node
 	if a.X != nil { // a point on the window's picture, which shows no dialog over it
@@ -62,14 +69,24 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	if err := e.confirmPayment(session, t, node); err != nil {
 		return errorResult("%v", err)
 	}
-	spot := node == nil
+	onPoint := node == nil
 	if node != nil && takesPointer(t, node, a, gx, gy) {
 		plain := *node
 		plain.Actions = nil
-		node, spot = &plain, true
+		node, onPoint = &plain, true
+	}
+	webModifiers := false
+	if !a.Foreground && a.Button != "right" && flags != 0 {
+		if err := t.beforeAction(node); err != nil {
+			return errorResult("%v", err)
+		}
+		webModifiers, err = platform.ModifiedPagePress(t.win.ID, node, gx, gy, flags)
+		if err != nil {
+			return errorResult("%v", err)
+		}
 	}
 	beside := ""
-	if holding || flags != 0 || a.Button == "right" || a.Count > 1 || spot || !node.Web && !node.HasAction("Press") {
+	if !webModifiers && (holding || flags != 0 || a.Button == "right" || a.Count > 1 || onPoint || !node.Web && !node.HasAction("Press")) {
 		need := focusNeed{what: "This click"}
 		if (node == nil || node.Web) && a.Button != "right" && a.Count <= 1 && flags == 0 {
 			need.web = "browser_click"
@@ -83,34 +100,50 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	}
 	opt := a.optsFor(session, true)
 	opt.blind = node == nil
+	opt.keepsFront = webModifiers
 	if !a.Foreground && platform.PressNeedsPointer(t.win.ID) {
 		opt.ignored = "A button of this app takes a press only while the real pointer is over its window, and the keyboard focus may still be where it was: " +
 			"pass foreground=true, which waits for the user to pause and uses the real pointer."
 	}
 	e.begin(t, gx, gy, true, &opt)
-	if holding || flags != 0 {
-		return e.holdAt(session, t, gx, gy, node, a, flags, opt, beside)
+	if node != nil {
+		opt.probe.clicked = node.ID
 	}
-	start := time.Now()
-	e.moveCursor(session, gx, gy, t.win.ID)
-	trace("cursor glide", start)
-	start = time.Now()
+	opt.probe.twice = a.Count > 1 && !a.Foreground
+	opt.probe.pointer = holding && !a.Foreground && (node == nil || !node.Web) && platform.PointerOver(t.win.ID)
+	if holding || flags != 0 {
+		return e.holdAt(session, t, gx, gy, node, a, flags, opt, beside, webModifiers)
+	}
 	var method string
 	awaitMenu := func() {}
 	if a.Button == "right" {
 		awaitMenu = platform.AwaitPopup(t.win.ID)
 	}
-	if a.Foreground {
-		button := 0
-		if a.Button == "right" {
-			button = 1
-		}
-		count := max(a.Count, 1)
-		method, err = foregroundMethod, e.inForeground(t, [][2]float64{{gx, gy}}, func() error { platform.HIDClick(gx, gy, button, count); return nil })
-	} else {
-		method, err = deliverClick(t, gx, gy, node, a.Button == "right", a.Count, a.X != nil)
+	at := spotOf(t, node, a.pointArgs, gx, gy)
+	if at != nil {
+		at.twice = a.Count > 1
 	}
-	trace("deliver click", start)
+	err = e.atSpots(&t, []*spot{at}, func() (err error) {
+		if at != nil {
+			gx, gy = at.x, at.y
+		}
+		start := time.Now()
+		e.moveCursor(session, gx, gy, t.win.ID)
+		trace("cursor glide", start)
+		start = time.Now()
+		if a.Foreground {
+			button := 0
+			if a.Button == "right" {
+				button = 1
+			}
+			count := max(a.Count, 1)
+			method, err = foregroundMethod, e.inForeground(t, [][2]float64{{gx, gy}}, func() error { return e.frontClick(t, gx, gy, button, count) })
+		} else {
+			method, err = deliverClick(t, gx, gy, node, a.Button == "right", a.Count, a.X != nil)
+		}
+		trace("deliver click", start)
+		return err
+	})
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("click failed: %v", err)
@@ -124,7 +157,7 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	if strings.HasPrefix(method, "accessibility") {
 		settleDirect(&opt)
 	} else {
-		settle()
+		e.settleInput(&opt)
 	}
 	return e.state(t, fmt.Sprintf("Clicked %s via %s.%s", describe(node, t, gx, gy), method, beside), opt)
 }
@@ -132,32 +165,93 @@ func (e *Engine) click(session string, a clickArgs) Result {
 // holdAt presses at a point for a.Hold seconds and lets go, a long press, or presses there
 // with modifier keys held. It is a pointer press, but for adding to what is selected in a
 // list where the system has an action for that (platform.AXToggleSelected).
-func (e *Engine) holdAt(session string, t target, gx, gy float64, node *platform.Node, a clickArgs, flags uint64, opt stateOpts, beside string) Result {
+func (e *Engine) holdAt(session string, t target, gx, gy float64, node *platform.Node, a clickArgs, flags uint64, opt stateOpts, beside string, webModifiers bool) Result {
 	button := 0
 	if a.Button == "right" {
 		button = 1
 	}
-	if node != nil && a.Hold == nil && button == 0 && flags == platform.ShortcutFlag && !a.Foreground {
-		if err := platform.AXToggleSelected(t.app.PID, t.win.ID, node.ID); err == nil {
+	if webModifiers {
+		if err := t.beforeAction(node); err != nil {
+			return errorResult("%v", err)
+		}
+		if _, err := platform.ModifiedPagePress(t.win.ID, node, gx, gy, flags); err != nil {
+			e.cursorFail(session)
+			return errorResult("%v", err)
+		}
+	} else if (a.Hold == nil || *a.Hold <= 0) && button == 0 && flags == platform.ShortcutFlag && !a.Foreground {
+		var id int
+		if node != nil {
+			id = node.ID
+		}
+		handled, verified, selected, err := t.inputFor(node).AXToggleSelected(id, gx, gy, a.X != nil)
+		if err != nil {
+			e.cursorFail(session)
+			return errorResult("could not verify a selection change: %v", err)
+		}
+		if handled {
 			e.moveCursor(session, gx, gy, t.win.ID)
 			e.cursorClick(session)
 			settleDirect(&opt)
+			if verified {
+				opt.verdict = "Result: the item was removed from the selection."
+				opt.did = told(true)
+				if selected {
+					opt.verdict = "Result: the item was added to the selection."
+				}
+			}
 			return e.state(t, fmt.Sprintf("Clicked %s with %s held, via accessibility selection.", describe(node, t, gx, gy), a.Modifiers), opt)
 		}
+	}
+	if (a.Hold == nil || *a.Hold <= 0) && button == 0 && flags == platform.FlagShift && !a.Foreground && !webModifiers && (node == nil || !node.Web) {
+		id := 0
+		if node != nil {
+			id = node.ID
+		}
+		n, handled, err := t.inputFor(node).AXSelectRange(id, gx, gy, a.X != nil)
+		if err != nil {
+			e.cursorFail(session)
+			return errorResult("%v", err)
+		}
+		if handled {
+			e.moveCursor(session, gx, gy, t.win.ID)
+			e.cursorClick(session)
+			settleDirect(&opt)
+			opt.verdict = fmt.Sprintf("Result: confirmed, the %d items from the one selected before to this one are selected.", n)
+			opt.did = told(true)
+			return e.state(t, fmt.Sprintf("Clicked %s with %s held, via accessibility selection.", describe(node, t, gx, gy), a.Modifiers), opt)
+		}
+	}
+	at := spotOf(t, node, a.pointArgs, gx, gy)
+	if webModifiers { // it finds the element itself
+		at = nil
 	}
 	hold := 0.06
 	if a.Hold != nil {
 		hold = *a.Hold
 	}
-	p := makePress(gx, gy, gx, gy, pathOpts{hold: hold, jitter: a.Jitter}, windowBounds(t), newRand())
-	method, err := e.sendPress(session, t, p, button, flags, a.Foreground)
+	if (a.Hold == nil || *a.Hold <= 0) && !a.Jitter { // a click, as long as one without modifiers
+		hold = 0.03
+		if webModifiers {
+			hold = 0
+		}
+	}
+	var p press
+	var method string
+	err := e.atSpots(&t, []*spot{at}, func() (err error) {
+		if at != nil {
+			gx, gy, at.once = at.x, at.y, true
+		}
+		p = makePress(gx, gy, gx, gy, pathOpts{hold: hold, jitter: a.Jitter}, windowBounds(t), newRand())
+		method, err = e.sendPress(session, t, p, button, flags, a.Foreground)
+		return err
+	})
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("press failed: %v", err)
 	}
 	opt.blind = true
 	opt.ignored = pressIgnored(a.Foreground)
-	settle()
+	e.settleInput(&opt)
 	if flags != 0 {
 		return e.state(t, fmt.Sprintf("Clicked %s with %s held, via %s.%s", describe(node, t, gx, gy), a.Modifiers, method, beside), opt)
 	}
@@ -212,11 +306,11 @@ func needsPointer(n *platform.Node, right bool, count int) bool {
 // which case the first of a few other points where it gives the element. The center
 // stands when none does, or when the app does not answer.
 func uncoveredPoint(t target, n *platform.Node, cx, cy float64) (float64, float64) {
-	if platform.AXHits(t.app.PID, t.win.ID, n.ID, cx, cy) != 0 {
+	if hitsOf(t.app.PID, t.win.ID, n.ID, cx, cy) != 0 {
 		return cx, cy
 	}
 	for _, f := range [][2]float64{{0.8, 0.5}, {0.2, 0.5}, {0.5, 0.8}, {0.5, 0.2}} {
-		if x, y := n.X+n.W*f[0], n.Y+n.H*f[1]; platform.AXHits(t.app.PID, t.win.ID, n.ID, x, y) == 1 {
+		if x, y := n.X+n.W*f[0], n.Y+n.H*f[1]; hitsOf(t.app.PID, t.win.ID, n.ID, x, y) == 1 {
 			return x, y
 		}
 	}
@@ -231,13 +325,16 @@ func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count 
 	}
 	pid, wid := t.app.PID, t.win.ID
 	if n != nil && !right && platform.AXForeign(pid, wid, n.ID) {
-		return foreignClick(pid, wid, n, count)
+		if err := t.beforeAction(n); err != nil {
+			return "", err
+		}
+		return foreignClick(t, n, count)
 	}
 	if n != nil && count == 1 {
 		switch {
 		case right && n.HasAction("ShowMenu"):
-			if err := platform.AXPerform(pid, wid, n.ID, "AXShowMenu"); err == nil {
-				return "accessibility ShowMenu", nil
+			if took, err := performed(axPerform(t.inputFor(n), n.ID, "AXShowMenu")); err == nil {
+				return "accessibility ShowMenu" + took, nil
 			}
 		case !right && n.TextInput && n.Web:
 			// Chromium's web inputs ignore AX focus and presses while their app is
@@ -246,21 +343,24 @@ func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count 
 			// A point in a text means the caret goes there: focus alone left Notepad's
 			// caret where it was, and the text typed next went in at the top (2026-12-12).
 		case !right && n.TextInput:
-			if err := platform.AXFocus(pid, wid, n.ID); err == nil {
+			if err := t.inputFor(n).AXFocus(n.ID); err == nil {
 				return "accessibility focus", nil
 			}
 		case !right && n.HasAction("Press"):
 			if n.Web {
 				platform.PageTakesKeys(wid)
 			}
-			if err := platform.AXPerform(pid, wid, n.ID, "AXPress"); err == nil {
-				return "accessibility Press", nil
+			if took, err := performed(axPerform(t.inputFor(n), n.ID, "AXPress")); err == nil {
+				return "accessibility Press" + took, nil
 			}
 		}
 	}
 	if platform.BesideUser(wid) { // only a plain click comes here then: click has settled the rest
 		if n == nil || !n.Web {
 			return "", errBeside
+		}
+		if err := t.beforeAction(n); err != nil {
+			return "", err
 		}
 		if err := platform.AXClick(wid, n, gx, gy); err != nil {
 			return "", fmt.Errorf("%w; the user is in another window of this browser, so only this way to click was tried: pass foreground=true once they pause", err)
@@ -273,29 +373,48 @@ func deliverClick(t target, gx, gy float64, n *platform.Node, right bool, count 
 	}
 	web := n != nil && n.Web
 	key := !web && !right && !platform.Chromium(pid) && !platform.Quiet(pid)
-	if err := platform.Click(t.input(), gx, gy, button, count, web, key); err != nil {
+	t.atPoint()
+	if err := clickAt(t.input(), gx, gy, button, count, web, key); err != nil {
 		return "", err
 	}
 	return "a background pointer event", nil
 }
 
+// What clicks; variables for tests.
+var (
+	axPerform = platform.Target.AXPerform
+	clickAt   = platform.Click
+	hitsOf    = platform.AXHits
+)
+
+// performed is whether an action was carried out, as far as the app tells. One it does not
+// answer is not tried in another way, which could do it twice (platform.ErrNoAnswer).
+func performed(err error) (note string, failed error) {
+	if errors.Is(err, platform.ErrNoAnswer) {
+		return " (the app has not answered yet and may still be at it: look before doing it again)", nil
+	}
+	return "", err
+}
+
 // foreignClick clicks in a panel another process draws in the window (System Settings'
 // open panel), which no event from the background reaches: a button is pressed, a row
 // is selected, and a double click opens what it is on.
-func foreignClick(pid int, wid uint32, n *platform.Node, count int) (string, error) {
+func foreignClick(t target, n *platform.Node, count int) (string, error) {
+	pid, wid := t.app.PID, t.win.ID
 	switch {
 	case count == 1 && n.HasAction("Press"):
-		if err := platform.AXPerform(pid, wid, n.ID, "AXPress"); err != nil {
+		took, err := performed(axPerform(t.inputFor(n), n.ID, "AXPress"))
+		if err != nil {
 			return "", err
 		}
-		return "accessibility Press", nil
+		return "accessibility Press" + took, nil
 	case count == 1:
 		if err := platform.AXSelectRow(pid, wid, n.ID); err != nil {
 			return "", fmt.Errorf("this panel takes no events from the background, and the element is not in a row to select (%v); use its actions or foreground=true", err)
 		}
 		return "accessibility selection (this panel takes no events from the background)", nil
 	}
-	if err := platform.AXPerform(pid, wid, n.ID, "AXOpen"); err != nil {
+	if err := t.inputFor(n).AXPerform(n.ID, "AXOpen"); err != nil {
 		return "", fmt.Errorf("this panel takes no events from the background, and the element cannot be opened (%v); use foreground=true", err)
 	}
 	return "accessibility Open (this panel takes no events from the background)", nil

@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>网站预览</title><link rel="stylesheet" href="style.css"></head><body>
+<label>排除的区域<select id="region"><option>不排除</option><option>页头</option><option>侧栏</option><option>页脚</option></select></label>
+<label><input type="checkbox" id="phones"> 手机上也排除</label>
+<p><button id="apply">应用到网站</button></p><p id="state" role="status"></p>
+<script src="common.js"></script>
+<script>
+document.getElementById("apply").onclick = (e) => {
+  const region = document.getElementById("region").value;
+  document.getElementById("state").textContent = `已应用：${region}`;
+  parent.postMessage(region, "*");
+  log("apply", { region, phones: document.getElementById("phones").checked }, e);
+};
+</script></body></html>

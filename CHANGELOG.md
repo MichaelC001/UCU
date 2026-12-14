@@ -2,6 +2,72 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.3.0
+
+Windows updates are installed by hand: download and run the new installer from the releases page.
+
+- Added Windows support, with an installer for 64-bit Intel and AMD PCs. Tested on Windows 11.
+- Added `run_script` on Mac and Windows. Agents can run several steps in one call, with loops, waits and checks.
+- Added web pages to `run_script`. A program works in a tab you already have open, with what you filled in, or in a new one in the background.
+- Added pages embedded from other sites. An agent reads them with the page, and asks you for their site before it clicks or types there.
+- Added alerts, confirmations, prompts and leave questions of web pages: an agent reads them and answers from the background.
+- Added `browser_show`, which goes on in Chrome's window where the page tools cannot, such as in a file panel.
+- Improved the tab list: the tab you are looking at comes first, then the ones you used last.
+- Improved work with several browsers: the tabs of every browser and profile with the extension are listed together, each with its browser, and a new page opens in the one you used last.
+- Improved clicks in web pages: an agent is told what covers a button instead of clicking through it, and scrolls regions inside a page.
+- Improved confirmation in web pages: Return in a form whose button sends or deletes asks like a click on it, and what changed while you were asked is left alone. A form is sent only if its field holds what was written.
+- Improved speed on Mac and Windows: an agent opens the app you named in its first step, and UCU waits less between the steps of a program.
+- Fixed disabled input fields being reported as filled when they had refused the input.
+- Fixed single letter keys being intercepted by a Chinese input method on Mac.
+- Fixed agent keys interrupting a word you are composing with Pinyin on Mac.
+- Fixed clicks and text being sent again when a Mac app did not answer in time.
+- Fixed an agent being able to reach an app set to Always Deny through permission for the whole screen.
+- Fixed passwords that went on being typed after the focus left the password field, and characters pressed one key at a time being kept in the action log.
+- Fixed double clicks and text with the real pointer and keyboard that went on after the window or the user's pointer had moved.
+- Fixed clicks that hit another row when a list sorted itself just then, such as after renaming a folder in Finder.
+- Fixed clicks and drags being reported as confirmed when they selected another row than the one meant, only moved the focus, or left dragged files where they were.
+- Fixed opening a folder in Finder being reported as failed after it had opened.
+- Fixed shortcuts that did nothing in a window on Mac about 30 seconds after the agent had left another window of the same app.
+- Fixed send and delete buttons pressed by a later key of one series without the countdown.
+- Fixed a misspelled key name, which may be a password, being repeated in the answer, the action log and recordings.
+- Fixed typed keys, possibly a password, staying in action logs and recordings made by earlier versions. The first start removes them; a replay asks you to press them yourself.
+- Fixed the name of an app you did not approve being told to an agent that looked for it by a window's title.
+- Fixed operations that kept waiting after you set the app to Always Deny. They now stop as soon as the denial takes effect.
+- Improved setting a control's value. UCU reads it back and reports when the app did not take it.
+- Improved key press results. UCU reports which element had focus, or says that the app did not report one.
+
+Windows 版需要手动更新，请从发布页下载并运行新版安装包。
+
+- 添加了 Windows 版，提供适用于 64 位英特尔和 AMD 电脑的安装包。已在 Windows 11 上测试。
+- 添加了运行程序工具。智能体能在 Mac 和 Windows 上一次执行多步操作，可以循环、等待和核对结果。
+- 添加了在程序里操作网页。程序可以在你已经打开的标签页里接着做，保留你填好的内容，也可以在后台新开一个。
+- 添加了对嵌入页面的支持。智能体能把它们和网页一起读取，要在里面点击、填写时，会先为那个网站询问你。
+- 添加了对网页提示框、确认框、输入框和离开确认的支持，智能体能在后台读取并回答。
+- 添加了换到 Chrome 窗口继续操作的工具，用于网页工具做不了的部分，例如选择文件的面板。
+- 提升了标签页列表：你正在看的排第一，其余按你最近使用的时间排列。
+- 提升了多个浏览器同时使用：所有装了扩展的浏览器和用户资料的标签页一起列出，并写明在哪个浏览器；新网页在你最近用的浏览器里打开。
+- 提升了网页里的点击：按钮被挡住时，智能体会得知挡住的是什么，不会直接点过去；也能滚动网页里的一块区域。
+- 提升了网页操作的确认：表单的按钮是发送、删除时，按回车提交也会像点击一样询问；等待期间有变化就不再操作。输入框里的内容和填入的一致才会提交。
+- 提升了 Mac 和 Windows 上的操作速度：智能体第一步就能读取你说的应用，程序各步之间等待更短。
+- 修复了停用的输入框拒绝输入时，仍报告已填入的问题。
+- 修复了 Mac 上开着中文输入法时，按单个字母被输入法截住的问题。
+- 修复了 Mac 上你正在打拼音时，智能体的按键插进组字的问题。
+- 修复了 Mac 应用没有及时回应时，重复点击或输入的问题。
+- 修复了智能体能借整个屏幕的授权操作已设为始终拒绝的应用的问题。
+- 修复了焦点离开密码框后仍继续输入密码，以及逐个按下的字符记进操作记录的问题。
+- 修复了使用真实鼠标和键盘时，窗口变了或你移动了鼠标，双击和打字仍继续的问题。
+- 修复了列表正好在重新排序时点到别的行的问题，例如刚在访达里给文件夹改名之后。
+- 修复了点击选中了别的行、拖动后只有焦点变化或文件仍在原处时，仍报告操作成功的问题。
+- 修复了访达里文件夹已经打开，却报告打开失败的问题。
+- 修复了 Mac 上智能体换到同一应用的另一个窗口约 30 秒后，快捷键失效的问题。
+- 修复了一串按键里靠后的一次按下发送、删除按钮时，没有倒计时的问题。
+- 修复了按键名写错时，回答、操作记录和录制里重复原文的问题；原文可能是密码。
+- 修复了旧版本的操作记录和录制里留有逐个按下的字符的问题，其中可能有密码。新版第一次启动时会去掉；回放到这些步骤时，会请你自己按。
+- 修复了智能体按窗口标题寻找应用时，你没有同意，回答仍说出应用名称的问题。
+- 修复了把应用设为始终拒绝后，正在等待的操作仍继续等待的问题。拒绝生效后会立即停下。
+- 提升了设值结果的准确性。UCU 会读回核对，并在应用没有接受新值时说明。
+- 提升了按键反馈。UCU 会说明当时哪个元素有焦点，或说明应用没有报告焦点。
+
 ## 0.2.5
 
 - Improved connecting to Codex: in new conversations, Codex allows UCU tools by default after connecting through UCU. Your own tool settings and UCU’s app and website permission prompts still apply.

@@ -8,7 +8,7 @@ import (
 	"ucu/internal/platform"
 )
 
-// A window the engine has read keeps an element registry in the platform package and, per
+// A window the engine has read keeps an element registry in the macos package and, per
 // session, the listing last sent. Both are dropped once the window is gone: closed, or
 // its app quit. The system still lists a window on another desktop, minimized or hidden,
 // and that one is kept.

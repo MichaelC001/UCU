@@ -46,6 +46,35 @@ func TestLoginPage(t *testing.T) {
 	})
 }
 
+// On Windows, text for a field whose page moved the focus on went in with the labels around
+// it, and text for a disabled field was "typed" while nothing was (2026-12-13).
+func TestFieldsThatRefuse(t *testing.T) {
+	bothWays(t, func(t *testing.T, way string) {
+		for engine, open := range map[string]func(*testing.T, string) int{
+			"Chromium": func(t *testing.T, url string) int { pid, _ := openElectron(t, url); return pid },
+			"WebKit":   func(t *testing.T, url string) int { pid, _ := openWebKit(t, url); return pid },
+		} {
+			t.Run(engine, func(t *testing.T) {
+				host := "refuse-" + engine + way
+				pid := open(t, strings.Replace(webURL, "index.html", "fields.html", 1)+"?host="+host)
+				eventually(t, "page loaded", func() bool { return events.count(host, "load") > 0 })
+				app := strconv.Itoa(pid)
+				out, ok := callMaybe(t, "type_text", map[string]any{"app": app, "target": "Restless", "text": "17"})
+				time.Sleep(500 * time.Millisecond)
+				if held := events.find(host, "restless", func(ev map[string]any) bool { return ev["value"] == "17" }); ok != held {
+					t.Errorf("reported as typed: %v, in the field: %v: %s", ok, held, out)
+				}
+				if events.count(host, "next") > 0 {
+					t.Errorf("the text went into the next field: %s", out)
+				}
+				if out, ok := callMaybe(t, "type_text", map[string]any{"app": app, "target": "Closed", "text": "17"}); ok || !strings.Contains(out, "is disabled") {
+					t.Errorf("a disabled field: %s", out)
+				}
+			})
+		}
+	})
+}
+
 func TestLoginPageChrome(t *testing.T) {
 	needsFocus(t)
 	bothWays(t, func(t *testing.T, way string) {
@@ -145,6 +174,129 @@ func testLogin(t *testing.T, pid int, host string) {
 		}
 	}
 	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
+// Single letters, digits and marks pressed in a field reach it as they are, whatever input
+// method the user has on: it took them for the beginning of a word (2026-12-13, WeChat's
+// Pinyin: the page got a key being composed, and its field other text). In front, the app
+// has the input method the user types with.
+func TestLetterKeysPastTheInputMethod(t *testing.T) {
+	t.Run("behind", func(t *testing.T) { testLetterKeys(t, false, false) })
+	t.Run("in front", func(t *testing.T) {
+		needsFocus(t)
+		testLetterKeys(t, true, false)
+	})
+	t.Run("foreground", func(t *testing.T) {
+		needsFocus(t)
+		testLetterKeys(t, false, true)
+	})
+}
+
+func testLetterKeys(t *testing.T, inFront, foreground bool) {
+	const keys, text, seen = "j 7 shift+k , shift+1 n i", "j7K,!ni", "j KeyJ|7 Digit7|shift+K KeyK|, Comma|shift+! Digit1|n KeyN|i KeyI"
+	press := func(t *testing.T, pid int, win uint32, field string) string {
+		app := strconv.Itoa(pid)
+		call(t, "click", map[string]any{"app": app, "target": field})
+		if inFront {
+			time.Sleep(6 * time.Second) // while the click is watched, the app is sent back
+			_, before := frontApp()
+			t.Cleanup(func() { _ = exec.Command("open", "-a", before).Run() })
+			if err := platform.Activate(pid, win); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the app is in front", func() bool { return platform.KeyboardPID() == pid })
+		}
+		out := callWhenIdle(t, "press_key", map[string]any{"app": app, "key": keys, "foreground": foreground})
+		time.Sleep(500 * time.Millisecond)
+		return out
+	}
+	for engine, open := range map[string]func(*testing.T, string) (int, platform.Window){
+		"Chromium": func(t *testing.T, page string) (int, platform.Window) { return openElectron(t, page) },
+		"WebKit":   openWebKit,
+	} {
+		t.Run(engine, func(t *testing.T) {
+			host := strings.ReplaceAll(t.Name(), "/", "-")
+			pid, win := open(t, strings.Replace(webURL, "index.html", "fields.html", 1)+"?host="+host)
+			eventually(t, "page loaded", func() bool { return events.count(host, "load") > 0 })
+			out := press(t, pid, win.ID, "Notes")
+			if got := strings.ReplaceAll(strings.Join(events.values(host, "keydown", "key"), "|"), " (trusted true)", ""); strings.ReplaceAll(got, "shift+Shift ShiftLeft|", "") != seen { // in front Shift is pressed too
+				t.Errorf("the page got the keys %s; %s", got, out)
+			}
+			if got := events.values(host, "notes", "value"); len(got) == 0 || got[len(got)-1] != text+" (trusted true)" {
+				t.Errorf("the field held %q; %s", got, out)
+			}
+		})
+	}
+	t.Run("AppKit", func(t *testing.T) {
+		statePath, pid, win := launchNotes(t)
+		out := press(t, pid, win.ID, "Body")
+		if got := fmt.Sprint(readJSON(statePath)["text"]); got != text {
+			t.Errorf("the text is %q; %s", got, out)
+		}
+	})
+}
+
+// A word the user has half typed in their input method is left alone: a key sent then ended up
+// in it (2026-12-13). Needs an input method that composes letters, Pinyin for one, to be on.
+func TestHalfTypedWordIsLeftAlone(t *testing.T) {
+	needsFocus(t)
+	if on, _ := exec.Command("defaults", "read", "com.apple.HIToolbox", "AppleSelectedInputSources").Output(); !strings.Contains(string(on), "Input Mode") {
+		t.Skip("no input method is on")
+	}
+	leaves := func(t *testing.T, pid int, win uint32, field string) {
+		app := strconv.Itoa(pid)
+		call(t, "click", map[string]any{"app": app, "target": field})
+		time.Sleep(6 * time.Second) // while the click is watched, the app is sent back
+		_, before := frontApp()
+		t.Cleanup(func() { _ = exec.Command("open", "-a", before).Run() })
+		if err := platform.Activate(pid, win); err != nil {
+			t.Fatal(err)
+		}
+		end := platform.KeysOnlyTo(pid)
+		defer end()
+		time.Sleep(700 * time.Millisecond)
+		hold := func(key int) {
+			if platform.KeyboardPID() != pid || platform.KeysKept() > 0 {
+				t.Fatal("the app is not in front: no key is sent")
+			}
+			platform.HIDCombo(key, 0) // without Keymap read, a key alone, as a keyboard's
+			time.Sleep(200 * time.Millisecond)
+		}
+		const n, i, escape = 45, 34, 53
+		holds := func() string {
+			if f := platform.AXFocused(pid, win); f != nil {
+				return fmt.Sprint(f.Value)
+			}
+			return ""
+		}
+		hold(n)
+		hold(i)
+		defer hold(escape)
+		if got := holds(); got != "ni" {
+			t.Fatalf("no word begun: the field holds %q", got)
+		}
+		if out, err := exec.Command(ucuBin, "call", "press_key", fmt.Sprintf(`{"app":%q,"key":"j"}`, app)).CombinedOutput(); err == nil || !strings.Contains(string(out), "middle of a word") {
+			t.Errorf("a key was sent into the word: %s", out)
+		}
+		if got := holds(); got != "ni" {
+			t.Errorf("the word became %q", got)
+		}
+	}
+	for engine, open := range map[string]func(*testing.T, string) (int, platform.Window){
+		"Chromium": func(t *testing.T, page string) (int, platform.Window) { return openElectron(t, page) },
+		"WebKit":   openWebKit,
+	} {
+		t.Run(engine, func(t *testing.T) {
+			host := strings.ReplaceAll(t.Name(), "/", "-")
+			pid, win := open(t, strings.Replace(webURL, "index.html", "fields.html", 1)+"?host="+host)
+			eventually(t, "page loaded", func() bool { return events.count(host, "load") > 0 })
+			leaves(t, pid, win.ID, "Notes")
+		})
+	}
+	t.Run("AppKit", func(t *testing.T) {
+		_, pid, win := launchNotes(t)
+		leaves(t, pid, win.ID, "Body")
+	})
 }
 
 // Keys for a window go into that window, wherever the app has its focus: they went into

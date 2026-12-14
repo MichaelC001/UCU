@@ -24,6 +24,7 @@ var (
 	wechatWindow = windowAt{ID: 3, PID: wechatPID, Level: 0, Alpha: 1}
 	editorWindow = windowAt{ID: 4, PID: editorPID, Level: 0, Alpha: 1}
 	cursorWindow = windowAt{ID: 5, PID: ourPID, Level: 0, Alpha: 1}
+	pointer      = windowAt{ID: 9, PID: 70, Level: cursorLevel, Alpha: 1, W: 28, H: 40} // the window server's
 	dialogWindow = windowAt{ID: 6, PID: dialogsPID, Level: 8, Alpha: 1}
 )
 
@@ -36,6 +37,7 @@ func TestFrontPassesOverDisplayWideWindows(t *testing.T) {
 		{"under Notification Center", []windowAt{centerWindow, wechatWindow}, wechatPID},
 		{"under the Dock and Notification Center", []windowAt{centerWindow, dockWindow, wechatWindow}, wechatPID},
 		{"under ucu's cursor", []windowAt{cursorWindow, editorWindow}, editorPID},
+		{"with the pointer there", []windowAt{pointer, centerWindow, editorWindow}, editorPID},
 		{"covered by another app", []windowAt{centerWindow, editorWindow, wechatWindow}, editorPID},
 		{"under the Dock's own tiles", []windowAt{centerWindow, dockTiles, editorWindow}, dockPID},
 		{"under another app's panel", []windowAt{dialogWindow, editorWindow}, dialogsPID},
@@ -57,6 +59,7 @@ func TestDialogTakesPoint(t *testing.T) {
 	}{
 		{"under the Dock and Notification Center", []windowAt{centerWindow, dockWindow, dialogWindow, editorWindow}, true},
 		{"under ucu's cursor", []windowAt{cursorWindow, dialogWindow}, true},
+		{"with the pointer there", []windowAt{pointer, dialogWindow}, true},
 		{"under the Dock's own tiles", []windowAt{centerWindow, dockTiles, dialogWindow}, false},
 		{"under another app's floating window", []windowAt{floating, dialogWindow}, false},
 		{"covered at its level", []windowAt{{ID: 9, PID: editorPID, Level: 8, Alpha: 1}, dialogWindow}, false},

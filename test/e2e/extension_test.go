@@ -45,22 +45,20 @@ func tabOf(t *testing.T, host string) int {
 	return n
 }
 
-// The browser extension end to end: a headless Chrome for Testing with the extension
-// loaded and this build as its native messaging host. Nothing here takes focus. The
-// browser starts on a page of the user's; popups are allowed, as on a site the user
-// allowed them on (Chrome blocks a script's popup from a click that is not the user's).
-// What the user does by hand, the test does through DevTools.
-func TestBrowserExtension(t *testing.T) {
+// linkExtension starts a Chrome for Testing with the extension loaded and this build as its
+// native messaging host, on a profile named name, and waits until it reaches the daemon.
+// What the user does by hand, the test does through the DevTools it returns.
+func linkExtension(t *testing.T, name string, args ...string) *devtools {
+	t.Helper()
 	appPath := chromePath(t)
 	// A browser started with its own data folder reads the host registration from there.
-	profile := filepath.Join(work, "extension-profile")
+	profile := filepath.Join(work, name)
 	if err := browser.WriteHostManifest(filepath.Join(profile, "NativeMessagingHosts"), ucuBin); err != nil {
 		t.Fatal(err)
 	}
-	links := strings.Replace(webURL, "index.html", "links.html", 1)
-	chrome := exec.Command(filepath.Join(appPath, "Contents/MacOS/Google Chrome for Testing"),
-		"--user-data-dir="+profile, "--load-extension="+filepath.Join(root, "bin/chrome-extension"),
-		"--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking", links+"?host=user")
+	chrome := exec.Command(filepath.Join(appPath, "Contents/MacOS/Google Chrome for Testing"), append([]string{
+		"--user-data-dir=" + profile, "--load-extension=" + filepath.Join(root, "bin/chrome-extension"),
+		"--no-first-run", "--no-default-browser-check"}, args...)...)
 	user := pipeDevtools(t, chrome)
 	if err := chrome.Start(); err != nil {
 		t.Fatal(err)
@@ -69,13 +67,21 @@ func TestBrowserExtension(t *testing.T) {
 	t.Cleanup(func() { endProcesses(profile); _ = chrome.Wait() })
 
 	// Chrome has to start, the extension's worker to connect, and the host to find the daemon.
-	linked := false
-	for deadline := time.Now().Add(30 * time.Second); !linked && time.Now().Before(deadline); {
-		_, linked = callMaybe(t, "browser_tabs", map[string]any{})
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
+		if _, linked := callMaybe(t, "browser_tabs", map[string]any{}); linked {
+			return user
+		}
 	}
-	if !linked {
-		t.Fatal("the extension did not link to the daemon")
-	}
+	t.Fatal("the extension did not link to the daemon")
+	return nil
+}
+
+// The browser extension end to end, in a headless browser: nothing here takes focus. The
+// browser starts on a page of the user's; popups are allowed, as on a site the user
+// allowed them on (Chrome blocks a script's popup from a click that is not the user's).
+func TestBrowserExtension(t *testing.T) {
+	links := strings.Replace(webURL, "index.html", "links.html", 1)
+	user := linkExtension(t, "extension-profile", "--headless=new", "--disable-popup-blocking", links+"?host=user")
 	newTabsStayBehind(t, links)
 
 	page := call(t, "browser_open", map[string]any{"url": webURL + "?host=extension"})

@@ -105,6 +105,9 @@ func InstallExtension() (string, error) {
 // LogPath is the action log: one line per tool call.
 func LogPath() string { return filepath.Join(Dir(), "actions.jsonl") }
 
+// recordings is the folder recordings are saved in.
+func recordings() string { return filepath.Join(control.Home(), "recordings") }
+
 // ErrRunning: another daemon holds the lock for this directory.
 var ErrRunning = errors.New("another ucu daemon is already running")
 
@@ -177,6 +180,10 @@ func Serve(app bool) error {
 			d.stop()
 		},
 	})
+	// Before any call is answered: nothing else writes these files.
+	if err := journal.RemoveOldKeys(journal.LogFiles(LogPath()), recordings(), filepath.Join(Dir(), "keys-removed")); err != nil {
+		log.Printf("typed keys are still in older logs or recordings, and the next start tries again: %v", err)
+	}
 	d.eng.Journal = journal.Open(LogPath())
 	if d.eng.CursorEnabled() {
 		platform.OverlayStart()
@@ -204,6 +211,7 @@ func Serve(app bool) error {
 	if p := packageName(); p != "" {
 		log.Printf("running as part of the packaged app %s: what it writes to the registry stays in that app", p)
 	}
+	go tellFront(d.eng.Browser)
 	d.startUpdates()
 	platform.RunApp() // returns only through stop, which exits the process
 	return nil

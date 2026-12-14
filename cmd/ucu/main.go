@@ -1,4 +1,4 @@
-// Command ucu operates macOS apps in the background for AI agents, with a visible
+// Command ucu operates macOS and Windows apps in the background for AI agents, with a visible
 // agent cursor. It serves MCP over stdio (ucu mcp) and a one-shot CLI (ucu call).
 package main
 
@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"ucu/internal/journal"
 	"ucu/internal/mcp"
 	"ucu/internal/platform"
+	"ucu/internal/script"
 	"ucu/internal/version"
 )
 
@@ -31,6 +33,7 @@ var usage = `ucu — background computer use for ` + platform.SystemName + ` age
 Usage:
   ucu mcp                      Serve MCP over stdio (Claude Code, Codex, Antigravity, pi, …)
   ucu call <tool> ['<json>']   Run one tool; screenshots are saved as PNG files
+  ucu script <file>|-          Run a JavaScript program that works apps (run_script)
   ucu tools [--json]           List tools
 ` + permissionUsage + `  ucu open                     Show the UCU window (` + windowHolds + `)
   ucu log [-n N] [-f]          Show what agents did (the last N calls; -f keeps following)
@@ -65,6 +68,9 @@ func main() {
 		browser.RunHost(daemon.SocketPath(), hello, os.Stdin, os.Stdout)
 		return
 	}
+	if systemCommand(os.Args[1:]) {
+		return
+	}
 	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
 	case "extension":
 		dir, err := daemon.InstallExtension()
@@ -82,8 +88,12 @@ func main() {
 		if err := daemon.Serve(false); !errors.Is(err, daemon.ErrRunning) { // another one serves: nothing failed
 			exitOn(err)
 		}
+	case script.WorkerCommand: // started by the daemon for an agent's program
+		exitOn(script.Work(os.Stdin, os.Stdout))
 	case "call":
 		os.Exit(call(args))
+	case "script":
+		os.Exit(runScript(args))
 	case "tools":
 		listTools(len(args) > 0 && args[0] == "--json")
 	case "doctor":
@@ -122,6 +132,9 @@ func main() {
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:
+		if runPlatformCommand(cmd) {
+			return
+		}
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
 	}
@@ -184,6 +197,24 @@ func call(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// runScript runs the program in a file, or on standard input.
+func runScript(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: ucu script <file>|-")
+		return 2
+	}
+	code, err := os.ReadFile(args[0])
+	if args[0] == "-" {
+		code, err = io.ReadAll(os.Stdin)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ucu:", err)
+		return 2
+	}
+	raw, _ := json.Marshal(map[string]string{"code": string(code)})
+	return call([]string{"run_script", string(raw)})
 }
 
 // saveImage writes a screenshot under the temp dir, named by tool and process so calls

@@ -15,13 +15,20 @@ type urlArgs struct {
 	appArgs
 	URL    string `json:"url"`
 	NewTab bool   `json:"new_tab"`
+	// Through is set when the call was let through without an approval of the browser, to
+	// open the address with the extension and in no other way.
+	Through bool `json:"through_extension"`
 }
 
-// openURL opens a page. In a running browser the front tab is navigated by writing its
+// openURL opens a page: through the extension where it is connected, in a background tab
+// with the user asked for the site (throughExtension). Otherwise, in a running browser the front tab is navigated by writing its
 // address bar through accessibility, entirely in the background. A new tab (the browser's
 // own button) and launching a browser make the browser activate itself, so those wait
 // for the user to pause and then put the user's app back in front.
 func (e *Engine) openURL(session string, a urlArgs) Result {
+	if a.Through {
+		return e.webOpen(session, webOpenArgs{URL: withScheme(a.URL), NewTab: a.NewTab, Browser: a.App})
+	}
 	a.URL = withScheme(a.URL)
 	if a.App != "" {
 		if t, err := resolveTarget(a.App, a.Window); err == nil {
@@ -51,13 +58,13 @@ func (e *Engine) openURL(session string, a urlArgs) Result {
 // inUserPause runs a step that may make another app activate itself: it waits for the
 // user to pause, and afterwards gives the keyboard back to the app that had it.
 func (e *Engine) inUserPause(step func() error) error {
-	e.fg.Lock() // like foreground mode, this moves the user's keyboard for a moment
-	defer e.fg.Unlock()
-	if err := waitUserIdle(); err != nil {
+	letGo, err := e.lockFront() // like foreground mode, this moves the user's keyboard for a moment
+	if err != nil {
 		return err
 	}
+	defer letGo()
 	prev := frontNow()
-	err := step()
+	err = step()
 	if frontNow() != prev {
 		prev.restore()
 	}
@@ -85,7 +92,7 @@ func newTab(t target) error {
 				continue
 			}
 			if n.Role == "AXButton" && n.HasAction("Press") {
-				if err := platform.AXPerform(t.app.PID, t.win.ID, n.ID, "AXPress"); err != nil {
+				if err := t.inputFor(&n).AXPerform(n.ID, "AXPress"); err != nil {
 					return err
 				}
 				time.Sleep(500 * time.Millisecond)
@@ -97,9 +104,13 @@ func newTab(t target) error {
 	return fmt.Errorf("could not find the new-tab button of %s; leave out new_tab to reuse the front tab", t.app.Name)
 }
 
+// browserPage reports an address of the browser's own, such as about:blank, which only a
+// browser that is named can be taken to.
+func browserPage(u string) bool { return len(u) > 6 && strings.EqualFold(u[:6], "about:") }
+
 // withScheme adds http:// for local addresses and https:// elsewhere.
 func withScheme(u string) string {
-	if strings.Contains(u, "://") {
+	if strings.Contains(u, "://") || browserPage(u) {
 		return u
 	}
 	host := strings.SplitN(u, "/", 2)[0]
@@ -113,6 +124,8 @@ func withScheme(u string) string {
 // What forbids that is settled before the tab is opened: beside the user, a tab was opened
 // and then left empty (Edge and Chrome on Windows, 2026-12-12).
 func (e *Engine) navigate(session string, a urlArgs, t target) Result {
+	t = e.bindInput(t)
+	t.presses = e.guardPresses(session, t, nil)
 	if err := t.yield(nil); err != nil {
 		return errorResult("%v", err)
 	}
@@ -152,17 +165,22 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 		if err := focusElement(t, field); err != nil {
 			return fmt.Errorf("could not focus the address field: %w", err)
 		}
-		if err := platform.AXSetValue(t.app.PID, t.win.ID, field.ID, a.URL); err != nil {
+		t.field = field
+		if err := t.inputFor(field).AXSetValue(field.ID, a.URL); err != nil {
 			return fmt.Errorf("could not write the address: %w", err)
 		}
 		time.Sleep(80 * time.Millisecond)
 		if a.Foreground {
-			if err := t.keysHere(); err != nil {
+			if err := t.beforeKey(platform.KeyReturn, true); err != nil {
 				return fmt.Errorf("%w; the address is in the address field, and Return was not pressed", err)
 			}
 			platform.HIDCombo(platform.KeyReturn, 0)
 		} else {
-			pressCombo(t.app.PID, KeyCombo{Code: platform.KeyReturn})
+			to, err := t.keyRoute(platform.KeyReturn, false)
+			if err != nil {
+				return fmt.Errorf("%w; the address is in the address field, and Return was not pressed", err)
+			}
+			pressCombo(to, KeyCombo{Code: platform.KeyReturn})
 		}
 		return nil
 	}
@@ -189,6 +207,7 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 			seen = "the browser does not tell whether it shows another page now"
 		}
 		opt.verdict = "Result: not confirmed: " + seen + ". It may be slow to load, or the address a download: look again before going on. If nothing comes of it, click in the page and open the address once more."
+		opt.did = told(false)
 	}
 	time.Sleep(700 * time.Millisecond)
 	return e.state(t, fmt.Sprintf(did, t.app.Name, a.URL)+beside, opt)

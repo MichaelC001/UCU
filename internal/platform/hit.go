@@ -24,12 +24,12 @@ func windowsAt(x, y float64) []windowAt {
 	return out
 }
 
-// WindowTakesPoint reports whether a click at a global point lands on the window: it is the
-// front window there, by the same rule as WindowOwnerAt.
-func WindowTakesPoint(wid uint32, x, y float64) bool {
+// WindowAt is the window a click at a global point lands on, or 0, by the same rule as
+// WindowOwnerAt.
+func WindowAt(x, y float64) uint32 {
 	screens, _ := Screens()
-	w, ok := front(windowsAt(x, y), screens, os.Getpid())
-	return ok && w.ID == wid
+	w, _ := front(windowsAt(x, y), screens, os.Getpid())
+	return w.ID
 }
 
 // WindowOwnerAt returns the pid owning the window a click at a global point lands on, or 0.
@@ -44,15 +44,19 @@ func WindowOwnerAt(x, y float64) int {
 // overlayLevel is the Dock's window level; app windows stay below it.
 const overlayLevel = 20
 
+// cursorLevel is that of the window the system draws the pointer in (kCGCursorWindowLevel),
+// which is under every real click once the pointer has moved there (macOS 27.2, 2026-12-14).
+const cursorLevel = 2147483630
+
 // front is the window a click at a point lands on, among the windows there (front to back).
-// Passed over are ucu's own and fully transparent windows, and the system's display-wide
+// Passed over are ucu's own and fully transparent windows, the pointer's, and the system's display-wide
 // overlays: the Dock and Notification Center each keep a window as large as the display
 // above every app, which the pointer goes through. Any other window counts, though it may
 // let the pointer through: a real click is then refused rather than sent where it is not
 // meant. ok is false when no window is there.
 func front(ws []windowAt, screens []Screen, self int) (windowAt, bool) {
 	for _, w := range ws {
-		if w.PID == self || w.Alpha <= 0 || w.Level >= overlayLevel && coversScreen(w, screens) {
+		if w.PID == self || w.Alpha <= 0 || w.Level == cursorLevel || w.Level >= overlayLevel && coversScreen(w, screens) {
 			continue
 		}
 		return w, true

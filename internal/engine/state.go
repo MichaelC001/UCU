@@ -34,6 +34,28 @@ func sigOf(n platform.Node) nodeSig {
 // last, or the window just before an action.
 type listing map[int]nodeSig
 
+// unread is in a listing in place of the elements that were not read, when the window has more.
+const unread = -1
+
+func listingFrom(s *platform.Snapshot) listing {
+	l := listingOf(s.Nodes)
+	if s.Truncated {
+		l[unread] = nodeSig{value: "<nil>"}
+	}
+	return l
+}
+
+// tells is whether the window has elements with something to say, which sparse ones have not.
+func (l listing) tells() bool {
+	useful := 0
+	for _, s := range l {
+		if s.label != "" || s.value != "<nil>" {
+			useful++
+		}
+	}
+	return useful >= 4
+}
+
 func listingOf(nodes []platform.Node) listing {
 	l := make(listing, len(nodes))
 	for _, n := range nodes {
@@ -42,10 +64,17 @@ func listingOf(nodes []platform.Node) listing {
 	return l
 }
 
-// diff is how the elements now differ from the listing.
+// diff is how the elements now differ from the listing. With either cut off nothing is known to
+// be gone: a notice at the top pushes the last element out of what is read.
 func (l listing) diff(now listing) uiDiff {
 	d := uiDiff{touched: map[int]bool{}}
+	_, before := l[unread]
+	_, after := now[unread]
+	d.partial = before || after
 	for id, s := range now {
+		if id == unread {
+			continue
+		}
 		if p, ok := l[id]; !ok {
 			d.appeared++
 			d.touched[id] = true
@@ -55,11 +84,28 @@ func (l listing) diff(now listing) uiDiff {
 		}
 	}
 	for id := range l {
-		if _, ok := now[id]; !ok {
+		if _, ok := now[id]; !ok && !d.partial {
 			d.gone = append(d.gone, id)
 		}
 	}
 	return d
+}
+
+// moves is whether the elements changed by more than one action's own mark on the element it
+// was for, such as a field's new text, or a button or row that has the focus now.
+func (d uiDiff) moves(was, now listing) bool {
+	if !d.partial && d.appeared+len(d.gone) > 0 {
+		return true
+	}
+	changed := 0
+	for id := range d.touched {
+		a, b := was[id], now[id]
+		a.focused, b.focused, a.selected, b.selected = false, false, false, false
+		if a != b && a.role != "" {
+			changed++
+		}
+	}
+	return changed > 1
 }
 
 var roleNames = map[string]string{
@@ -102,6 +148,25 @@ func isContainer(role string) bool {
 	return false
 }
 
+// turnsOn is a check box, radio button or switch.
+func turnsOn(n platform.Node) bool {
+	return n.Role == "AXCheckBox" || n.Role == "AXRadioButton" || n.Sub == "AXSwitch" || n.Sub == "AXToggle"
+}
+
+// listedValue is an element's value in the words of the listings, also wherever an agent or
+// its program asks for one or gets one: a program read 1 where the listing said "on", and
+// its own check stopped it half way, three times of three (2026-12-13).
+func listedValue(n platform.Node) string {
+	if n.Value == nil {
+		return ""
+	}
+	v := fmt.Sprint(n.Value)
+	if turnsOn(n) {
+		return map[string]string{"0": "off", "1": "on", "2": "mixed", "false": "off", "true": "on"}[v]
+	}
+	return v
+}
+
 func formatNode(n platform.Node, v View) string {
 	var b strings.Builder
 	depth := n.Depth
@@ -112,15 +177,9 @@ func formatNode(n platform.Node, v View) string {
 	b.WriteString(strconv.Itoa(n.ID))
 	b.WriteByte(' ')
 	b.WriteString(roleName(n))
-	value := ""
-	if n.Value != nil {
-		value = fmt.Sprint(n.Value)
-	}
+	value := listedValue(n)
 	if n.Role == "AXStaticText" && n.Label == "" {
 		n.Label, value = value, ""
-	}
-	if n.Role == "AXCheckBox" || n.Role == "AXRadioButton" || n.Sub == "AXSwitch" {
-		value = map[string]string{"0": "off", "1": "on", "2": "mixed"}[value]
 	}
 	if n.Label != "" {
 		b.WriteString(" " + strconv.Quote(clip(n.Label, 120)))
@@ -255,7 +314,9 @@ func changedLines(shown []platform.Node, v View, extra stateExtra) string {
 	if b.Len() == 0 && len(extra.gone) == 0 {
 		b.WriteString("(only containers, which are not listed)\n")
 	}
-	if len(extra.gone) > 0 {
+	if len(extra.gone) > 0 && extra.count {
+		fmt.Fprintf(&b, "Gone: %d elements\n", len(extra.gone))
+	} else if len(extra.gone) > 0 {
 		b.WriteString("Gone: " + idRanges(extra.gone) + "\n")
 	}
 	return b.String()
@@ -287,6 +348,16 @@ type uiDiff struct {
 	touched           map[int]bool // updated or new
 	updated, appeared int
 	gone              []int
+	partial           bool // a listing was cut off
+}
+
+// certain counts the elements that did change: of a listing that was cut off, others may only
+// have come into what is read.
+func (d uiDiff) certain() int {
+	if d.partial {
+		return d.updated
+	}
+	return len(d.touched) + len(d.gone)
 }
 
 func (d uiDiff) empty() bool { return len(d.touched)+len(d.gone) == 0 }
@@ -336,7 +407,7 @@ func (e *Engine) setSeen(session string, was map[string]listing) {
 // time and remembers the new one. known is false on the session's first look at the
 // window, though another session may have read it: element ids are shared, what each
 // session saw is its own.
-func (e *Engine) diffSince(session, window string, nodes []platform.Node) (d uiDiff, known bool) {
+func (e *Engine) diffSince(session, window string, snap *platform.Snapshot) (d uiDiff, known bool) {
 	e.seenMu.Lock()
 	defer e.seenMu.Unlock()
 	if e.seen == nil {
@@ -346,7 +417,7 @@ func (e *Engine) diffSince(session, window string, nodes []platform.Node) (d uiD
 		e.seen[window] = sessionListings{}
 	}
 	prev, known := e.seen[window][session]
-	cur := listingOf(nodes)
+	cur := listingFrom(snap)
 	e.seen[window][session] = cur
 	if !known {
 		return d, false

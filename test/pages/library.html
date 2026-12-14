@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>城南图书馆</title><link rel="stylesheet" href="style.css"></head><body>
+<h1>城南图书馆</h1>
+<form id="form"><label>查找图书<input name="q" type="search"></label><button>查找</button></form><ul id="found" aria-label="查找结果"></ul>
+<script src="common.js"></script>
+<script>
+const books = [["山中笔记", "三楼 B12", "在馆"], ["海边的灯塔", "二楼 A03", "借出，6 月 18 日归还"], ["灯塔守护人", "一楼 C27", "在馆"], ["城市水系图册", "四楼 参考室", "仅限馆内阅读"]];
+document.getElementById("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = new FormData(e.target).get("q").trim();
+  log("search", { q }, e);
+  const found = books.filter(([name]) => q && name.includes(q));
+  document.getElementById("found").replaceChildren(...(found.length ? found.map((b) => b.join(" · ")) : ["没有找到"]).map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+});
+</script></body></html>

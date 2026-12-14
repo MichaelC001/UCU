@@ -3,8 +3,9 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
+	"time"
 
 	"ucu/internal/browser"
 	"ucu/internal/platform"
@@ -15,8 +16,41 @@ import (
 // The user approves sites, not the browser as a whole: a site is a scheme, host and
 // port, approved like an app (website.go). Every command checks the site the tab is on
 // right now, and the extension refuses when the tab has moved since: the page script
-// itself compares its page's site before it reads or acts. Tabs of sites without an
-// approval are not listed.
+// itself compares its page's site before it reads or acts.
+//
+// A page embedded from another site is read along with the page around it, unless the user
+// keeps agents out of its site; to click or type in it takes the approval of its own site
+// (webFrame), so that an approved page cannot have an agent work a site the user never
+// agreed to.
+//
+// What the page tools cannot do can still be done in the browser's window, with the tools
+// for apps: browser_show shows a tab there. The checks here are of the page tools alone.
+
+// web is how a call reaches the browser. Right before anything is done there, and while it
+// is, the call has to go on still and the user to let agents use the sites it is for: reading
+// the page, asking and moving the cursor take time before it.
+func (e *Engine) web(session string) browser.Calls { return e.webWatching(session, nil) }
+
+// webWatching is web, with the windows the browser had before an action (stalled).
+func (e *Engine) webWatching(session string, before *browserWindows) browser.Calls {
+	ready := func(at browser.At) error {
+		if err := e.ended(); err != nil {
+			return err
+		}
+		for _, raw := range append([]string{at.ExpectOrigin}, at.Sites...) {
+			if s, ok := siteOf(raw); ok && !e.siteAllowed(session, s.origin) {
+				return errors.New("the user no longer lets agents use this site")
+			}
+		}
+		return nil
+	}
+	return e.Browser.For(e.ctx, ready, func(at browser.At, command string, waited time.Duration) error {
+		if open := e.stalled(session, at, before); open != nil {
+			return open
+		}
+		return e.unanswered(at, command, waited, before)
+	})
+}
 
 // webReady applies pausing and the locked screen, which admit only checks for app calls.
 func (e *Engine) webReady() error {
@@ -28,12 +62,12 @@ func (e *Engine) webReady() error {
 
 // webTab readies a command in a tab: agents may act now, the call names a tab, and the
 // site the tab is on is approved (tabAt).
-func (e *Engine) webTab(session string, id flexInt) (browser.At, browser.Tab, error) {
+func (e *Engine) webTab(session string, id flexInt) (browser.At, browser.TabNow, error) {
 	if err := e.webReady(); err != nil {
-		return browser.At{}, browser.Tab{}, err
+		return browser.At{}, browser.TabNow{}, err
 	}
 	if id == 0 {
-		return browser.At{}, browser.Tab{}, errors.New("pass tab_id (from browser_tabs or browser_open)")
+		return browser.At{}, browser.TabNow{}, errors.New("pass tab_id (from browser_tabs or browser_open)")
 	}
 	return e.tabAt(session, int(id))
 }
@@ -41,124 +75,56 @@ func (e *Engine) webTab(session string, id flexInt) (browser.At, browser.Tab, er
 // tabAt approves the site a tab is on now, asking the user if they have not decided
 // yet, and returns where a command may act (in the tab while it stays on that site)
 // with the tab as it is.
-func (e *Engine) tabAt(session string, id int) (browser.At, browser.Tab, error) {
-	tab, err := e.Browser.Tab(id)
+func (e *Engine) tabAt(session string, id int) (browser.At, browser.TabNow, error) {
+	tab, err := e.web(session).Tab(id)
 	if err != nil {
 		return browser.At{}, tab, err
 	}
-	origin, err := e.approveSite(session, tab.Origin)
-	return browser.At{TabID: id, ExpectOrigin: origin}, tab, err
-}
-
-type webTabsArgs struct {
-	Site   string `json:"site"`
-	Active bool   `json:"active"`
-}
-
-// webTabs lists the tabs of sites this client may use. site or active asks the user for
-// one more site first: the one named, or the one the user is looking at.
-func (e *Engine) webTabs(session string, a webTabsArgs) Result {
-	if err := e.webReady(); err != nil {
-		return errorResult("%v", err)
-	}
-	tabs, err := e.Browser.Tabs(session, knownGroup(session))
+	origin, err := e.approveFound(session, tab.Origin)
 	if err != nil {
-		return errorResult("%v", err)
+		return browser.At{TabID: id}, tab, err
 	}
+	at := browser.At{TabID: id, ExpectOrigin: origin}
+	for _, site := range tab.Frames {
+		if e.siteRefused(session, site) {
+			at.Kept = append(at.Kept, site)
+		} else {
+			at.Frames = append(at.Frames, site)
+		}
+	}
+	if d := e.dialogStillOpen(session, tab); d != nil {
+		return at, tab, &dialogError{tab: id, dialog: *d, session: session}
+	}
+	return at, tab, nil
+}
 
-	wanted := map[string]bool{}
-	missing := ""
-	if host := hostOfFilter(a.Site); host != "" {
-		for _, tab := range tabs {
-			if s, ok := siteOf(tab.Origin); ok && s.host == host {
-				wanted[s.origin] = true
-			}
-		}
-		if len(wanted) == 0 {
-			missing = host
-		}
+// webFrame is where a command on an element acts: the document it is in. One embedded from
+// another site needs that site's approval.
+func (e *Engine) webFrame(session string, at browser.At, element int) (browser.At, error) {
+	if element < browser.FrameSlot {
+		return at, nil
 	}
-	if a.Active {
-		for _, tab := range tabs {
-			if tab.Focused && tab.Origin != "" {
-				wanted[tab.Origin] = true
-			}
-		}
+	f, err := e.web(session).Frame(at, element)
+	if err != nil {
+		return at, err
 	}
-	origins := make([]string, 0, len(wanted))
-	for origin := range wanted {
-		origins = append(origins, origin)
-	}
-	sort.Strings(origins)
-	for _, origin := range origins {
-		if _, err := e.approveSite(session, origin); err != nil {
-			return errorResult("%v", err)
-		}
-	}
-
-	var b strings.Builder
-	shown := 0
-	for _, tab := range tabs {
-		if tab.Origin == "" || !e.siteAllowed(session, tab.Origin) {
+	for _, site := range f.Chain {
+		if site == at.ExpectOrigin {
 			continue
 		}
-		shown++
-		var marks []string
-		if tab.OwnGroup {
-			marks = append(marks, "opened by you, in your tab group")
-		} else if tab.Group != "" {
-			marks = append(marks, fmt.Sprintf("in the tab group %q", clip(tab.Group, 40)))
+		if _, err := e.approveSite(session, site); err != nil {
+			why := fmt.Errorf("element %d is in a page embedded in this one from another site: %w", element, err)
+			if e.siteRefused(session, site) {
+				why = fmt.Errorf("%w. The rest of the page can be used as before", why)
+			}
+			return at, why
 		}
-		if tab.Focused {
-			marks = append(marks, "the tab the user is looking at")
+		if !slices.Contains(at.Frames, site) {
+			at.Frames = append(at.Frames, site)
 		}
-		mark := ""
-		if len(marks) > 0 {
-			mark = " (" + strings.Join(marks, "; ") + ")"
-		}
-		fmt.Fprintf(&b, "tab %d: %q — %s%s\n", tab.ID, clip(tab.Title, 80), tab.URL, mark)
 	}
-	if shown == 0 {
-		b.WriteString("No tabs on sites this client may use.\n")
-	}
-	if missing != "" {
-		fmt.Fprintf(&b, "No tab is open on %s; browser_open opens one.\n", missing)
-	}
-	if hidden := len(tabs) - shown; hidden > 0 {
-		fmt.Fprintf(&b, "%d more tab(s) are on sites not approved for this client. To use one, name its site (site=\"example.com\") "+
-			"or pass active=true for the tab the user is looking at; the user is asked.\n", hidden)
-	}
-	return Result{Text: b.String()}
-}
-
-type webOpenArgs struct {
-	URL string `json:"url"`
-}
-
-func (e *Engine) webOpen(session string, a webOpenArgs) Result {
-	if err := e.webReady(); err != nil {
-		return errorResult("%v", err)
-	}
-	if _, ok := siteOf(a.URL); !ok {
-		return errorResult("url must be a full http or https address")
-	}
-	if _, err := e.approveSite(session, a.URL); err != nil {
-		return errorResult("%v", err)
-	}
-	opened, err := e.Browser.Open(a.URL, e.tabGroup(session))
-	if err != nil {
-		return errorResult("%v", err)
-	}
-	note := "Opened in a background tab" + keepTab(session, opened) + "."
-	at, _, err := e.tabAt(session, opened.ID)
-	if err != nil {
-		return errorResult("%v", err)
-	}
-	page, err := e.webPage(session, at, 0, false)
-	if err != nil {
-		return errorResult("%v", err)
-	}
-	return Result{Text: pageText(at.TabID, page, note)}
+	at.DocumentID, at.Sites = f.DocumentID, f.Chain
+	return at, nil
 }
 
 type webReadArgs struct {
@@ -167,13 +133,16 @@ type webReadArgs struct {
 }
 
 func (e *Engine) webRead(session string, a webReadArgs) Result {
+	if e.prog != nil {
+		e.webSettled(session)
+	}
 	at, _, err := e.webTab(session, a.TabID)
 	if err != nil {
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
 	page, err := e.webPage(session, at, a.MaxChars, false)
 	if err != nil {
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
 	return Result{Text: pageText(at.TabID, page, "")}
 }
@@ -184,37 +153,144 @@ type webAction int
 const (
 	actScroll webAction = iota // never confirmed
 	actType                    // confirmed on a page that looks like checkout or payment
+	actSubmit                  // there too, and in a form whose button is named for something hard to undo
 	actClick                   // there too, and on an element named for something hard to undo; the cursor clicks
 )
 
-// webAct does one action in a tab the client may use, at an element (0 for the page),
-// then reports what changed and the tabs the action opened.
-func (e *Engine) webAct(session string, tab, element flexInt, kind webAction, note string, act func(browser.At) ([]browser.Opened, error)) Result {
-	at, info, err := e.webTab(session, tab)
+// webStep is one action in a tab: at element, or at the page for 0.
+type webStep struct {
+	tab, element flexInt
+	kind         webAction
+	goes         string // for webNavigate, the address
+	// act does it and says what was done. failed tells that the page did not take it, which
+	// note then says; the page is read either way.
+	act func(browser.Calls, browser.At) (done webDone, err error)
+}
+
+type webDone struct {
+	browser.Acted
+	note   string
+	failed bool
+	took   bool       // a field holds what was written into it
+	typed  bool       // it was written into a field
+	in     browser.At // where it was done
+}
+
+// webAct does one action in a tab the client may use, then reports what changed, the tabs
+// the action opened and the dialog it led to.
+func (e *Engine) webAct(session string, s webStep) Result {
+	at, tab, err := e.webTab(session, s.tab)
 	if err != nil {
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
-	if kind != actScroll {
-		if err := e.webConfirm(session, at, info.URL, int(element), kind == actClick); err != nil {
-			return errorResult("%v", err)
+	if at, err = e.webFrame(session, at, int(s.element)); err != nil {
+		return e.webFailed(err)
+	}
+	var agreed webAgreed
+	var aimed bool
+	var letBe func(pageDialog)
+	var done webDone
+	for try := 1; ; try++ {
+		if s.kind != actScroll {
+			if agreed, err = e.webConfirm(session, &at, tab, int(s.element), s.kind); err != nil {
+				return e.webFailed(err)
+			}
+		}
+		aimed = e.aim(session, at, int(s.element))
+		var before *browserWindows
+		letBe, before = e.guardBrowser(tab)
+		done, err = s.act(e.webWatching(session, before), at)
+		if !agreed.again(err, at.Expect, try) {
+			break
 		}
 	}
-	aimed := e.aim(session, at, int(element))
-	opened, err := act(at)
+	done.in = at
+	e.begun(err)
 	if err != nil {
+		if held := e.hold(session, err, at, tab, agreed); held != nil {
+			held.step = s
+			letBe(held.dialog)
+			return e.dialogResult(session, held, "It was begun, and the page")
+		}
 		if aimed {
 			e.cursorFail(session)
 		}
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
-	if aimed && kind == actClick {
+	if aimed && s.kind == actClick {
 		e.cursorClick(session)
 	}
-	page, err := e.webPage(session, at, 0, true)
-	if err != nil {
-		return errorResult("%v", err)
+	return e.webAfter(session, at, tab, done, letBe)
+}
+
+// webAfter reports an action that went through: what it did, then the page's changes.
+func (e *Engine) webAfter(session string, at browser.At, tab browser.TabNow, done webDone, letBe func(pageDialog)) Result {
+	note := done.note + unseenNote(done.Dialogs, tab.Active) + e.newTabsNote(session, done.Opened)
+	at.DocumentID, at.Expect, at.Sites = "", nil, nil
+	if p := e.prog; p != nil { // it reads what it wants itself
+		p.web.did(done)
+		return Result{Text: note, IsError: done.failed}
 	}
-	return Result{Text: pageText(at.TabID, page, note+newTabsNote(session, opened))}
+	// The user may have shut agents out of a site of the page since.
+	at, _, err := e.tabAt(session, at.TabID)
+	var page browser.Page
+	if err == nil {
+		page, err = e.webPage(session, at, 0, true)
+	}
+	if err != nil {
+		if held := e.hold(session, err, at, tab, webAgreed{}); held != nil {
+			letBe(held.dialog)
+			return e.dialogResult(session, held, note+"\nThen the page")
+		}
+		return errorResult("%s\nThe page could not be read after it: %v", note, err)
+	}
+	return Result{Text: pageText(at.TabID, page, note), IsError: done.failed}
+}
+
+// begun notes for a program whether a failed action may have done something.
+func (e *Engine) begun(err error) {
+	switch browser.Code(err) {
+	case "covered", "hidden", "disabled", "not_editable", "no_option", "stale_element", "stopped", browser.Changed, browser.OriginChanged:
+		return
+	}
+	if e.prog != nil {
+		e.prog.acted = true
+	}
+}
+
+// webInstead is said where the page tools come to their end.
+const webInstead = " The window is another way: browser_show shows the tab in its window, where click, type_text and the other app tools work, in embedded pages too."
+
+// webFailed is the result for a page command that failed, with what may help.
+func (e *Engine) webFailed(err error) Result {
+	var open *dialogError
+	if errors.As(err, &open) {
+		var held *browser.Held
+		if errors.As(err, &held) {
+			held.Forget() // it only looked: nothing is lost with its answer
+		}
+		rememberDialog(open)
+		if e.prog != nil && !open.elsewhere {
+			e.prog.web.dialog = &open.dialog
+		}
+		return errorResult("Nothing was done: %v", open)
+	}
+	text := err.Error()
+	switch browser.Code(err) {
+	case "covered":
+		text += ". It may be something to close or answer first. If it is not in the way after all, force=true clicks regardless."
+	case "hidden", "disabled":
+		text += ". Another step may have to come first; read the page again. force=true clicks regardless."
+	case "not_editable", "failed", "no_result":
+		text += "." + webInstead
+	case browser.Changed:
+		text += ". Nothing was done; read the page again."
+	case "turned":
+		text += ". What the press did is not known: look at the page before going on."
+	case "timeout":
+		text = strings.TrimSuffix(text, ".") + ". Whether the step was done is not known: look at the page before doing it again."
+	}
+	return errorResult("%s", text)
 }
 
 // aim glides the session's cursor to where a command acts in a tab: the element, or the
@@ -224,11 +300,12 @@ func (e *Engine) aim(session string, at browser.At, element int) bool {
 	if !e.cursor {
 		return false
 	}
-	spot, err := e.Browser.Point(at, element)
+	at.Expect = nil
+	spot, err := e.web(session).Point(at, element)
 	if err != nil || !spot.Visible {
 		return false
 	}
-	v := browserWindow(e.Browser.PID(), spot.Window)
+	v := browserWindow(e.Browser.PIDOf(at.TabID), spot.Window)
 	if v.win.ID == 0 {
 		return false
 	}
@@ -254,8 +331,10 @@ func (v browserView) toScreen(x, y float64) (float64, float64) {
 }
 
 // browserWindow finds the window the extension describes by its frame among the
-// browser's own windows: the one covering most of it. A full-screen window keeps its
-// toolbar in a separate, smaller window. win.ID is 0 when none is found.
+// browser's own windows: the one covering most of it, and of several that do, as two
+// maximized ones, the one titled like the tab it shows. A full-screen window keeps its
+// toolbar in a separate, smaller window. win.ID is 0 when none is found, or it cannot be told
+// which it is.
 func browserWindow(pid int, b browser.Rect) browserView {
 	if pid == 0 {
 		return browserView{}
@@ -264,17 +343,34 @@ func browserWindow(pid int, b browser.Rect) browserView {
 	if err != nil {
 		return browserView{}
 	}
-	var best browserView
-	bestArea := 0.0
+	return matchWindow(wins, b)
+}
+
+func matchWindow(wins []platform.Window, b browser.Rect) browserView {
+	type fit struct {
+		browserView
+		area float64
+	}
+	var fits []fit
+	best := 0.0
 	for _, w := range wins {
 		s := platform.BrowserScale(w.ID)
 		ow := min((b.X+b.W)*s, w.X+w.W) - max(b.X*s, w.X)
 		oh := min((b.Y+b.H)*s, w.Y+w.H) - max(b.Y*s, w.Y)
-		if ow > 0 && oh > 0 && ow*oh > bestArea {
-			best, bestArea = browserView{win: w, ext: b, scale: s}, ow*oh
+		if ow > 0 && oh > 0 {
+			fits = append(fits, fit{browserView{win: w, ext: b, scale: s}, ow * oh})
+			best = max(best, ow*oh)
 		}
 	}
-	return best
+	fits = slices.DeleteFunc(fits, func(f fit) bool { return f.area < 0.9*best })
+	if len(fits) > 1 {
+		title := plainWords(b.Title)
+		fits = slices.DeleteFunc(fits, func(f fit) bool { return title == "" || !strings.HasPrefix(plainWords(f.win.Title), title) })
+	}
+	if len(fits) != 1 {
+		return browserView{}
+	}
+	return fits[0].browserView
 }
 
 type webClickArgs struct {
@@ -283,10 +379,20 @@ type webClickArgs struct {
 	Hold    *float64 `json:"hold"`
 	Jitter  bool     `json:"jitter"`
 	Mode    string   `json:"mode"`
+	Force   bool     `json:"force"`
 }
 
 // webClickPress is a click as long as a hand's quick one, for a click through the window.
 const webClickPress = 0.03
+
+// webSettle is how long a page load may take to begin after an action, in milliseconds; a
+// program's next step waits for what it needs by itself.
+func (e *Engine) webSettle(program int) int {
+	if e.prog != nil {
+		return program
+	}
+	return 0
+}
 
 func (e *Engine) webClick(session string, a webClickArgs) Result {
 	if a.Element == 0 {
@@ -304,12 +410,12 @@ func (e *Engine) webClick(session string, a webClickArgs) Result {
 		if err != nil {
 			return errorResult("%v", err)
 		}
-		return e.webPressIn(session, a.TabID, webPress{from: int(a.Element), opts: o, mode: mode, verb: verb})
+		return e.webPressIn(session, a.TabID, webPress{from: int(a.Element), opts: o, mode: mode, verb: verb, reach: !a.Force})
 	}
-	return e.webAct(session, a.TabID, a.Element, actClick, fmt.Sprintf("Clicked element %d.", a.Element),
-		func(at browser.At) ([]browser.Opened, error) {
-			return e.Browser.Click(at, int(a.Element), e.tabGroup(session))
-		})
+	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: actClick, act: func(web browser.Calls, at browser.At) (webDone, error) {
+		done, err := web.Click(at, int(a.Element), a.Force, e.webSettle(100), e.tabGroup(session))
+		return webDone{Acted: done, note: fmt.Sprintf("Clicked element %d.", a.Element)}, err
+	}})
 }
 
 type webTypeArgs struct {
@@ -323,29 +429,116 @@ func (e *Engine) webType(session string, a webTypeArgs) Result {
 	if a.Element == 0 {
 		return errorResult("pass element (the number in brackets from the page)")
 	}
-	return e.webAct(session, a.TabID, a.Element, actType, fmt.Sprintf("Set element %d to %d character(s).", a.Element, len([]rune(a.Text))),
-		func(at browser.At) ([]browser.Opened, error) {
-			return e.Browser.Type(at, int(a.Element), a.Text, a.Submit, e.tabGroup(session))
-		})
+	kind := actType
+	if a.Submit {
+		kind = actSubmit
+	}
+	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: kind, act: func(web browser.Calls, at browser.At) (webDone, error) {
+		settle := 0
+		if !a.Submit {
+			settle = e.webSettle(30)
+		}
+		r, err := web.Type(at, int(a.Element), a.Text, a.Submit, settle, e.tabGroup(session))
+		return typed(int(a.Element), r, a.Submit), err
+	}})
 }
+
+// typed is what writing into a field came to: it took when the field holds the text and, if
+// Return was to be pressed after, that was.
+func typed(element int, r browser.Typed, submit bool) webDone {
+	note, failed := typedNote(element, r, submit)
+	return webDone{Acted: r.Acted, note: note, failed: failed, took: r.Same && !r.Replaced && (r.Submitted || !submit), typed: true}
+}
+
+// typedNote says what a field read back as. It failed when the page left it as it was, or did
+// not get the Return it was to get.
+func typedNote(element int, r browser.Typed, submit bool) (note string, failed bool) {
+	switch {
+	case r.Replaced:
+		note, failed = fmt.Sprintf("The page put another field in place of element %d once it was written to: what that holds is not known. Read the page.", element), true
+	case r.Kind == "password" && r.Same:
+		note = fmt.Sprintf("Filled the password field %d; what it holds is never returned.", element)
+	case r.Kind == "password":
+		note = fmt.Sprintf("The password field %d does not hold what was typed: the page changed it.", element)
+	case r.Same:
+		note = fmt.Sprintf("Set element %d; it holds %q.", element, clip(r.Holds, 80))
+	case r.Holds == r.Was || r.Holds == "":
+		note, failed = fmt.Sprintf("The page did not take it: element %d holds %q.", element, clip(r.Holds, 80)), true
+		if form := valueForms[r.Kind]; form != "" {
+			note += " Such a field takes " + form + "."
+		} else {
+			note += webInstead
+		}
+	default:
+		note = fmt.Sprintf("Element %d now reads %q, not exactly what was written; the page may write it its own way.", element, clip(r.Holds, 80))
+	}
+	switch {
+	case submit && r.Unsent != "":
+		note, failed = note+" The form was not sent: "+clip(r.Unsent, 300)+".", true
+	case submit && !r.Submitted:
+		note, failed = note+" Return was not pressed.", true
+	}
+	return note, failed
+}
+
+// valueForms are how the fields that take only one form want their values.
+var valueForms = map[string]string{"date": "a date as 2026-12-31", "time": "a time as 18:30", "datetime-local": "2026-12-31T18:30",
+	"month": "a month as 2026-12", "week": "a week as 2026-W52", "color": "a color as #3366ff", "number": "a number, with a point for decimals"}
 
 type webScrollArgs struct {
 	TabID     flexInt `json:"tab_id"`
+	Element   flexInt `json:"element"`
 	Direction string  `json:"direction"`
 	Pages     float64 `json:"pages"`
 }
 
 func (e *Engine) webScroll(session string, a webScrollArgs) Result {
-	direction := "down"
-	if strings.EqualFold(a.Direction, "up") {
-		direction = "up"
+	direction := strings.ToLower(strings.TrimSpace(a.Direction))
+	switch direction {
+	case "":
+		direction = "down"
+	case "up", "down", "left", "right":
+	default:
+		return errorResult("direction must be up, down, left or right")
 	}
 	pages := a.Pages
 	if pages <= 0 {
 		pages = 1
 	}
-	return e.webAct(session, a.TabID, 0, actScroll, fmt.Sprintf("Scrolled %s by %g screen(s).", direction, pages),
-		func(at browser.At) ([]browser.Opened, error) { return nil, e.Browser.Scroll(at, direction, pages) })
+	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: actScroll, act: func(web browser.Calls, at browser.At) (webDone, error) {
+		r, err := web.Scroll(at, int(a.Element), direction, pages, e.webSettle(50))
+		if err == nil && e.prog != nil {
+			e.prog.web.scrolled = &r
+		}
+		return webDone{note: scrolledNote(r, direction, pages)}, err
+	}})
+}
+
+func scrolledNote(r browser.Scrolled, direction string, pages float64) string {
+	what := "the page"
+	if r.Region {
+		what = "the region, which scrolls by itself,"
+	}
+	var more []string
+	for _, way := range []struct {
+		is   bool
+		name string
+	}{{r.Up, "above"}, {r.Down, "below"}, {r.Left, "to the left"}, {r.Right, "to the right"}} {
+		if way.is {
+			more = append(more, way.name)
+		}
+	}
+	left := " There is nothing more to scroll to."
+	if len(more) > 0 {
+		left = " There is more " + strings.Join(more, " and ") + "."
+	}
+	if r.Hidden && !r.Down && (direction == "down") {
+		left += " If the page loads more as one scrolls, it may do so only while the tab shows: browser_show."
+	}
+	if !r.Moved {
+		return fmt.Sprintf("Nothing moved: %s is at its end (%s).", strings.TrimSuffix(what, ","), direction) + left
+	}
+	return fmt.Sprintf("Scrolled %s %s by %g screen(s).", what, direction, pages) + left
 }
 
 type webNavigateArgs struct {
@@ -368,20 +561,59 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 		err = nil
 	}
 	if err != nil {
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
 	target, err := e.approveSite(session, a.URL)
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	if err := e.Browser.Navigate(at, a.URL); err != nil {
-		return errorResult("%v", err)
+	at.Sites = []string{target}
+	letBe, before := e.guardBrowser(tab)
+	went, err := e.webWatching(session, before).Navigate(at, a.URL)
+	var page browser.Page
+	note := "Navigated."
+	if err == nil {
+		if why := notThere(went, tab.URL, a.URL); why != "" {
+			if e.prog != nil {
+				e.prog.acted = true
+				e.prog.web.did(webDone{})
+			}
+			return errorResult("%s", why)
+		}
+		if e.prog != nil {
+			e.prog.web.did(webDone{})
+			return Result{Text: note}
+		}
+		if at, _, err = e.tabAt(session, at.TabID); err == nil { // it may have led elsewhere, and embeds other pages
+			page, err = e.webPage(session, at, 0, false)
+		}
 	}
-	page, err := e.webPage(session, browser.At{TabID: at.TabID, ExpectOrigin: target}, 0, false)
 	if err != nil {
-		return errorResult("%v", err)
+		if held := e.hold(session, err, at, tab, webAgreed{}); held != nil {
+			held.step.goes = a.URL
+			letBe(held.dialog)
+			return e.dialogResult(session, held, "The page")
+		}
+		return e.webFailed(err)
 	}
-	return Result{Text: pageText(at.TabID, page, "Navigated.")}
+	return Result{Text: pageText(at.TabID, page, note)}
+}
+
+// notThere is why a tab that was sent from one address to another does not show that, "" when
+// it does.
+func notThere(went browser.Went, from, to string) string {
+	const still = "The tab still shows the page it showed before"
+	switch {
+	case went.Failed != "" && went.Failed != "net::ERR_ABORTED":
+		return "The address could not be opened: " + went.Failed + "."
+	case went.Went || went.URL == "" || went.URL != from || sameURL(from, to):
+		return ""
+	case went.Loading:
+		return still + ", as the address is slow to answer. Read the tab again in a moment."
+	case went.Failed != "":
+		return still + ": the address is a download, which the browser has taken, or has no page to show."
+	}
+	return still + ": the address did not open."
 }
 
 type webCloseArgs struct {
@@ -389,12 +621,19 @@ type webCloseArgs struct {
 }
 
 func (e *Engine) webClose(session string, a webCloseArgs) Result {
-	at, _, err := e.webTab(session, a.TabID)
+	at, tab, err := e.webTab(session, a.TabID)
 	if err != nil {
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
-	if err := e.Browser.Close(at); err != nil {
-		return errorResult("%v", err)
+	e.unshow(shownBy(session, false), at.TabID)
+	e.unshow(shownBy(session, true), at.TabID)
+	letBe, before := e.guardBrowser(tab)
+	if err := e.webWatching(session, before).Close(at); err != nil {
+		if held := e.hold(session, err, at, tab, webAgreed{}); held != nil {
+			letBe(held.dialog)
+			return e.dialogResult(session, held, "The page")
+		}
+		return e.webFailed(err)
 	}
 	return Result{Text: fmt.Sprintf("Closed tab %d.", at.TabID)}
 }

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,12 +9,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"ucu/internal/control"
 	"ucu/internal/fileutil"
 	"ucu/internal/l10n"
 	"ucu/internal/platform"
 )
+
+var subjectFor = subjectOf // a variable for tests
 
 // subjectOf resolves which app (or the screen, or all window titles) a call will see or operate, and pins
 // the app the call then operates: by bundle id, or by pid when that is what the agent
@@ -28,8 +32,10 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 	_ = json.Unmarshal(args, &a)
 	spec := strings.TrimSpace(a.App)
 	switch {
-	case how == byScreen || isDesktop(spec):
+	case how == byScreen || how == byAppOrDesktop && isDesktop(spec): // for any other tool it is an app's name like another
 		return control.Desktop, "", true, nil
+	case spec == "" && how == byAppOrBrowser && browserPage(a.URL):
+		return s, "", true, fmt.Errorf("%s is a page of the browser itself: name the browser in app to show it there", a.URL)
 	case spec == "" && how == byAppOrBrowser:
 		if info, found := platform.URLHandler(withScheme(a.URL)); found {
 			return subject(info), "", true, nil
@@ -80,6 +86,78 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 	return s, "", false, rerr
 }
 
+// byWindowTitle has a call that names a window as its app name that window's app, as the user
+// speaks of either. An app of that name comes first, running or not. A part of a title will do
+// only for a look, whose answer says which window it was. named is that title, "" for a call that
+// stays as it was.
+func (e *Engine) byWindowTitle(session string, args json.RawMessage, byPart bool) (found json.RawMessage, named string) {
+	var a struct{ App, Window string }
+	if _ = json.Unmarshal(args, &a); strings.TrimSpace(a.App) == "" {
+		return args, ""
+	}
+	var several severalError
+	if _, err := resolveApp(a.App); err == nil || errors.As(err, &several) {
+		return args, ""
+	}
+	if _, err := strconv.Atoi(strings.TrimSpace(a.App)); err == nil {
+		return args, ""
+	}
+	if _, installed := platform.FindApp(a.App); installed {
+		return args, ""
+	}
+	pid, window := windowCalled(a.App, byPart, func(app platform.App) bool { return !e.ctl.Refused(session, appKey(app)) })
+	if pid == 0 {
+		return args, ""
+	}
+	args = withArg(args, "app", strconv.Itoa(pid))
+	if a.Window == "" {
+		args = withArg(args, "window", strconv.Itoa(int(window)))
+	}
+	return args, a.App
+}
+
+// windowCalled is the window of that title, or the only one with it as a part; 0 when none or
+// several apps have one. Of one app's windows it is the front one.
+func windowCalled(title string, byPart bool, allowed func(platform.App) bool) (pid int, window uint32) {
+	apps, err := titleApps()
+	if err != nil {
+		return 0, 0
+	}
+	all := map[int][]platform.Window{}
+	for _, app := range apps {
+		if allowed(app) {
+			if wins, err := windowsOf(app.PID); err == nil {
+				all[app.PID] = wins
+			}
+		}
+	}
+	title = strings.ToLower(strings.TrimSpace(title))
+	for _, fits := range []func(string) bool{
+		func(s string) bool { return s == title },
+		func(s string) bool { return byPart && len([]rune(title)) > 1 && strings.Contains(s, title) },
+	} {
+		apps := 0
+		for of, wins := range all {
+			for _, w := range wins {
+				if usableWindow(w) && fits(strings.ToLower(w.Title)) {
+					apps++
+					pid, window = of, w.ID
+					break
+				}
+			}
+		}
+		if apps > 0 {
+			if apps > 1 {
+				return 0, 0
+			}
+			return pid, window
+		}
+	}
+	return 0, 0
+}
+
+var titleApps = platform.Apps // a variable for tests
+
 // subject is an app as the user is asked about it.
 func subject(a platform.AppInfo) control.Subject {
 	s := control.Subject{ID: platform.Identity(a.BundleID, a.Path), Name: platform.UserName(a.Path, a.Name), Icon: a.Path}
@@ -101,7 +179,7 @@ func (e *Engine) admitOpened(session string, a platform.App) error {
 	if e.ctl == nil {
 		return nil
 	}
-	return e.ctl.Approve(e.ctx, session, e.clientOf(session), subject(platform.AppInfo{BundleID: a.BundleID, Name: a.Name, Path: a.Path}))
+	return e.heard(time.Now(), e.ctl.Approve(e.ctx, session, e.clientOf(session), subject(platform.AppInfo{BundleID: a.BundleID, Name: a.Name, Path: a.Path})))
 }
 
 // ownApp reports whether path is UCU's own program or app.
@@ -116,11 +194,18 @@ func ownApp(path string) bool {
 
 // withApp is the arguments with the app the call was approved for.
 func withApp(args json.RawMessage, app string) json.RawMessage {
-	var m map[string]json.RawMessage
-	if app == "" || json.Unmarshal(args, &m) != nil {
+	if app == "" {
 		return args
 	}
-	m["app"], _ = json.Marshal(app)
+	return withArg(args, "app", app)
+}
+
+func withArg(args json.RawMessage, name, value string) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(args, &m) != nil {
+		return args
+	}
+	m[name], _ = json.Marshal(value)
 	b, err := json.Marshal(m)
 	if err != nil {
 		return args
@@ -136,7 +221,19 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 	if tool.admitBy == bySelf {
 		return "", args, nil
 	}
-	s, pin, ok, err := subjectOf(tool.admitBy, args)
+	if tool.admitBy == byAppOrBrowser {
+		var a urlArgs
+		if json.Unmarshal(args, &a) == nil && e.throughExtension(a) {
+			a.Through = true
+			args, err := json.Marshal(map[string]any{"url": a.URL, "new_tab": a.NewTab, "through_extension": true})
+			return "", args, err
+		}
+	}
+	title := ""
+	if tool.admitBy == byApp && e.ctl != nil {
+		args, title = e.byWindowTitle(session, args, tool.Name == "get_app_state")
+	}
+	s, pin, ok, err := subjectFor(tool.admitBy, args)
 	if e.ctl == nil {
 		return s.ID, args, nil
 	}
@@ -146,9 +243,16 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 	if err != nil || !ok {
 		return "", args, err
 	}
-	if err := e.ctl.Approve(e.ctx, session, client, s); err != nil {
+	asked := time.Now()
+	err = e.ctl.Approve(e.ctx, session, client, s)
+	if err != nil && title != "" && !errors.Is(err, control.ErrPaused) && e.ctx.Err() == nil {
+		// Which app has a window of that title is the user's to tell, and they have not.
+		err = fmt.Errorf("no app named %q is running or installed, and the user has not let you look for a window of that name; ask them in the conversation which app it is", clip(title, 60))
+	}
+	if err := e.heard(asked, err); err != nil {
 		return s.ID, args, err
 	}
+	e.using.Store(&appUse{session, s.ID, s.Name})
 	e.ctl.Working(session, client, s, tool.Name)
 	return s.ID, withApp(args, pin), nil
 }
@@ -170,7 +274,7 @@ func (e *Engine) aside(session string, t target) control.Aside {
 		turn.mu.Unlock()
 		turn.give()
 		return func() bool {
-			turn.take(session)
+			turn.take(context.Background(), session) // its call gives it back in any case
 			turn.mu.Lock()
 			defer turn.mu.Unlock()
 			return turn.taken == taken+1
@@ -198,7 +302,15 @@ func (e *Engine) confirmRisky(session string, t target, verb, label string) erro
 	case "choose":
 		title = l10n.F("About to choose “%[2]s” in %[1]s", app, label)
 	}
-	return e.ctl.ConfirmRisky(e.ctx, session, e.clientOf(session), title, fmt.Sprintf("%s %q", verb, label), t.app.Path, e.aside(session, t))
+	return e.goAhead(session, t, time.Now(), e.ctl.ConfirmRisky(e.ctx, session, e.clientOf(session), title, fmt.Sprintf("%s %q", verb, label), t.app.Path, e.aside(session, t)))
+}
+
+// goAhead is heard for an action that had set its app aside for the answer, and has it again.
+func (e *Engine) goAhead(session string, t target, start time.Time, answer error) error {
+	if err := e.heard(start, answer); err != nil {
+		return err
+	}
+	return e.stillAllowed(session, appKey(t.app), t.app.Name)
 }
 
 // confirmPayment asks before acting inside a web page that looks like checkout or payment.
@@ -214,5 +326,5 @@ func (e *Engine) confirmPayment(session string, t target, n *platform.Node) erro
 	if u, err := url.Parse(addr); err == nil {
 		page = u.Host + u.Path
 	}
-	return e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, e.aside(session, t))
+	return e.goAhead(session, t, time.Now(), e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, e.aside(session, t)))
 }

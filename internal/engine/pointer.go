@@ -78,7 +78,7 @@ type scrollArgs struct {
 }
 
 func (e *Engine) scroll(session string, a scrollArgs) Result {
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -128,11 +128,15 @@ func (e *Engine) scroll(session string, a scrollArgs) Result {
 	scroll := func() error { return platform.Scroll(t.input(), gx, gy, dx, dy) }
 	if a.Foreground {
 		scroll = func() error {
-			return e.inForeground(t, [][2]float64{{gx, gy}}, func() error { platform.HIDScroll(gx, gy, dx, dy); return nil })
+			return e.inForeground(t, [][2]float64{{gx, gy}}, func() error {
+				placePointer(gx, gy)
+				return platform.HIDScroll(gx, gy, dx, dy, func() error { return t.beforePoint(gx, gy) })
+			})
 		}
 	}
 	if err := scroll(); err == platform.ErrAtEnd {
 		opt.verdict = "Result: nothing moved: what is there is scrolled to that end already."
+		opt.did = told(false)
 	} else if err != nil {
 		e.cursorFail(session)
 		return errorResult("scroll failed: %v", err)
@@ -154,7 +158,7 @@ type hoverArgs struct {
 // forward, and puts the user's app and pointer back afterwards. The state and the
 // screenshot are taken while the pointer is still there.
 func (e *Engine) hover(session string, a hoverArgs) Result {
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -177,6 +181,9 @@ func (e *Engine) hover(session string, a hoverArgs) Result {
 	}
 	var r Result
 	err = e.inForeground(t, [][2]float64{{gx, gy}}, func() error {
+		if err := t.beforeAction(node); err != nil {
+			return err
+		}
 		platform.HIDMove(gx, gy)
 		time.Sleep(time.Duration(dwell * float64(time.Second)))
 		r = e.state(t, fmt.Sprintf("Hovering over %s with the real pointer; this is the window while it rests there. "+
@@ -220,7 +227,7 @@ func pressIgnored(foreground bool) string {
 		return "Check the screenshot: the change may be out of sight (a file moved into a folder that is not open), " +
 			"or the app may want a longer hold or another path."
 	}
-	return "The app may take this only from the real pointer: a system drag and drop (moving files in " + platform.FileManager + ", dragging selected text), " +
+	return "The app may take this only from the real pointer: a system drag and drop (moving files in " + platform.FileManager + ", which cutting and pasting them does too, or dragging selected text), " +
 		"a canvas or a slider that checks for real input. " +
 		"Check the screenshot; to retry with the real pointer pass foreground=true, which waits for the user to pause and holds the screen for the time of the press."
 }
@@ -230,14 +237,23 @@ func pressIgnored(foreground bool) string {
 // From the background the window is made its app's key window first, except in an app that
 // watches for automation, which is sent nothing out of the ordinary.
 func (e *Engine) sendPress(session string, t target, p press, button int, flags uint64, foreground bool) (string, error) {
+	t.atPoint()
 	x1, y1 := p.start()
 	e.moveCursor(session, x1, y1, t.win.ID)
 	if foreground {
 		x2, y2 := p.end()
 		err := e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() error {
 			e.cursorPress(session, p)
-			platform.HIDPress(p.pts, p.up, button, flags)
-			return nil
+			placePointer(x1, y1)
+			return platform.HIDPress(p.pts, p.up, button, flags, func(i int) error {
+				if i == 0 {
+					return t.beforePoint(x1, y1)
+				}
+				if !keyboardStays(t.app.PID, t.win.ID) {
+					return errLeft
+				}
+				return t.beforeAction(nil)
+			})
 		})
 		return foregroundMethod, err
 	}
@@ -262,7 +278,7 @@ type dragArgs struct {
 }
 
 func (e *Engine) drag(session string, a dragArgs) Result {
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -297,9 +313,38 @@ func (e *Engine) drag(session string, a dragArgs) Result {
 	e.begin(t, 0, 0, false, &opt)
 	// A card dragged from the background was not dropped, and once of two times this was
 	// reported as confirmed (Chrome on Windows 11, 2026-12-12). A slider tells by its value.
+	opt.probe.drag = true
+	if from != nil && !from.Web && !a.Foreground && (from.Role == "AXImage" || rowWords(t.app.PID, t.win.ID, from.ID) != nil) {
+		opt.probe.dragged = from.ID
+	}
+	opt.probe.pointer = !a.Foreground && (from == nil || !from.Web) && platform.PointerOver(t.win.ID)
 	opt.probe.drop = !a.Foreground && from != nil && from.Web && from.Role != "AXSlider"
-	p := makePress(x1, y1, x2, y2, o, windowBounds(t), newRand())
-	method, err := e.sendPress(session, t, p, 0, flags, a.Foreground)
+	start := spotOf(t, from, pointArgs{X: a.FromX}, x1, y1)
+	end := spotOf(t, to, pointArgs{X: a.ToX}, x2, y2)
+	var p press
+	var method string
+	err = e.atSpots(&t, []*spot{start, end}, func() (err error) {
+		if start != nil {
+			x1, y1, start.once = start.x, start.y, true
+		}
+		if end != nil {
+			x2, y2, end.once = end.x, end.y, true
+		}
+		p = makePress(x1, y1, x2, y2, o, windowBounds(t), newRand())
+		if opt.probe.pointer && from != nil {
+			slid, err := t.inputFor(from).AXSlide(from.ID, x2, y2)
+			if err != nil {
+				return err
+			}
+			if slid {
+				e.moveCursor(session, x2, y2, t.win.ID)
+				method, opt.probe.pointer = "the slider's value, as the user's pointer is over this window and would take the thumb along", false
+				return nil
+			}
+		}
+		method, err = e.sendPress(session, t, p, 0, flags, a.Foreground)
+		return err
+	})
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("drag failed: %v", err)

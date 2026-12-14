@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"ucu/internal/browser"
@@ -48,6 +50,7 @@ type webPress struct {
 	dx, dy   float64
 	opts     pathOpts
 	mode     webMode
+	reach    bool   // only when nothing lies over it
 	verb     string // what the result says was done, e.g. "Dragged element 4 to element 9"
 }
 
@@ -64,45 +67,66 @@ var webUnchanged = map[webMode]string{
 	modeForeground: "The page shows no change. Look at it before trying again: what it did may show in no text.",
 }
 
-func (e *Engine) webPressIn(session string, tab flexInt, w webPress) Result {
-	at, info, err := e.webTab(session, tab)
+func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
+	at, tab, err := e.webTab(session, id)
 	if err != nil {
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
-	if err := e.webConfirm(session, at, info.URL, w.from, true); err != nil {
-		return errorResult("%v", err)
+	if at, err = e.webFrame(session, at, w.from); err != nil {
+		return e.webFailed(err)
 	}
+	if w.to != 0 && w.to/browser.FrameSlot != w.from/browser.FrameSlot {
+		return errorResult("elements %d and %d are in different embedded pages, which the page tools cannot drag between.%s", w.from, w.to, webInstead)
+	}
+	var agreed webAgreed
+	var letBe func(pageDialog)
 	var method string
 	var pressed browser.Pressed
 	hidden := false
-	if w.mode == modePage {
-		pressed, hidden, err = e.webPressPage(session, at, w)
-		method = "events made in the page"
-	} else {
-		method, err = e.webPressWindow(session, at, w)
+	for try := 1; ; try++ {
+		if agreed, err = e.webConfirm(session, &at, tab, w.from, actClick); err != nil {
+			return e.webFailed(err)
+		}
+		var before *browserWindows
+		letBe, before = e.guardBrowser(tab)
+		web := e.webWatching(session, before)
+		if w.mode == modePage {
+			pressed, hidden, err = e.webPressPage(web, session, at, w)
+			method = "events made in the page"
+		} else {
+			method, err = e.webPressWindow(web, session, at, w)
+		}
+		if !agreed.again(err, at.Expect, try) {
+			break
+		}
 	}
+	e.begun(err)
 	if err != nil {
+		if held := e.hold(session, err, at, tab, agreed); held != nil {
+			letBe(held.dialog)
+			return e.dialogResult(session, held, "It was begun, and the page")
+		}
 		e.cursorFail(session)
-		return errorResult("%v", err)
+		return e.webFailed(err)
 	}
 	note := fmt.Sprintf("%s via %s.", w.verb, method)
+	done := webDone{Acted: pressed.Acted, in: at}
 	switch {
 	case pressed.DragAndDrop && pressed.Dropped:
 		note += " The page took it as a drag and drop, and a drop target accepted it."
 	case pressed.DragAndDrop:
 		note += " The page took it as a drag and drop; no drop target accepted it where it ended."
+		done.failed = !pressed.Changed
 	}
 	if hidden && w.opts.hold > 0.1 {
 		note += " The tab is not showing, and the browser runs a hidden page's timers at most once a second: a long press there may need a second more."
 	}
-	page, err := e.webPage(session, at, 0, true)
-	if err != nil {
-		return errorResult("%v", err)
+	done.note = note
+	r := e.webAfter(session, at, tab, done, letBe)
+	if !pressed.Dropped && !r.IsError && strings.Contains(r.Text, pageUnchanged) {
+		r.Text += webUnchanged[w.mode] + "\n"
 	}
-	if !pressed.Dropped && page.Mode == "changes" && page.Text == "" && page.Gone == 0 {
-		note += "\n" + webUnchanged[w.mode]
-	}
-	return Result{Text: pageText(at.TabID, page, note+newTabsNote(session, pressed.Opened))}
+	return r
 }
 
 // path lays the press out in the page's viewport.
@@ -122,14 +146,14 @@ func onScreen(p press, s browser.Spots, v browserView) press {
 
 // webPressPage has the extension make the press in the page; hidden is whether the tab was
 // not showing.
-func (e *Engine) webPressPage(session string, at browser.At, w webPress) (pressed browser.Pressed, hidden bool, err error) {
-	spots, err := e.Browser.Spots(at, w.from, w.to, w.dx, w.dy)
+func (e *Engine) webPressPage(web browser.Calls, session string, at browser.At, w webPress) (pressed browser.Pressed, hidden bool, err error) {
+	spots, err := web.Spots(at, w.from, w.to, w.dx, w.dy, w.reach, false)
 	if err != nil {
 		return browser.Pressed{}, false, err
 	}
 	p := w.path(spots)
 	// The cursor shows the press where the user can see the page.
-	if v := browserWindow(e.Browser.PID(), spots.Window); spots.Visible && v.win.ID != 0 && e.cursor {
+	if v := browserWindow(e.Browser.PIDOf(at.TabID), spots.Window); spots.Visible && v.win.ID != 0 && e.cursor {
 		shown := onScreen(p, spots, v)
 		x, y := shown.start()
 		e.moveCursor(session, x, y, v.win.ID)
@@ -139,27 +163,42 @@ func (e *Engine) webPressPage(session string, at browser.At, w webPress) (presse
 	for i, q := range p.pts {
 		path[i] = browser.PagePoint{X: q.X, Y: q.Y, At: q.At}
 	}
-	pressed, err = e.Browser.Press(at, w.from, path, p.up, e.tabGroup(session))
+	var end *browser.DragEnd
+	if w.to != 0 {
+		end = &browser.DragEnd{To: w.to, X: spots.To.X - w.dx, Y: spots.To.Y - w.dy}
+	}
+	pressed, err = web.Press(at, w.from, path, p.up, w.reach, end, e.tabGroup(session))
 	return pressed, !spots.Visible, err
 }
 
 // webPressWindow presses through the browser's window: the tab is shown for the press and
-// the one its window showed is put back after.
-func (e *Engine) webPressWindow(session string, at browser.At, w webPress) (string, error) {
-	shownBefore, err := e.Browser.Show(at)
+// the one its window showed is put back after. What gets the press is whatever is under the
+// point then, so it is looked at again right before: that the window still shows the tab,
+// the element is what the user was asked about, where it was, and nothing lies over it.
+func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At, w webPress) (string, error) {
+	before, err := web.Show(at)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = e.Browser.ShowBack(at.TabID, shownBefore) }()
-	spots, err := e.Browser.Spots(at, w.from, w.to, w.dx, w.dy)
+	defer func() {
+		_ = e.Browser.For(context.Background(), nil, nil).ShowBack([]int{at.TabID}, before)
+	}()
+	pid := e.Browser.PIDOf(at.TabID)
+	look := func() (browser.Spots, browserView, error) {
+		spots, err := web.Spots(at, w.from, w.to, w.dx, w.dy, w.reach || w.moves(), true)
+		if err != nil {
+			return spots, browserView{}, err
+		}
+		if !spots.Visible {
+			return spots, browserView{}, errors.New("the tab does not show in its window, so nothing was pressed")
+		}
+		return spots, browserWindow(pid, spots.Window), nil
+	}
+	_, v, err := look()
 	if err != nil {
 		return "", err
 	}
-	if !spots.Visible {
-		return "", errors.New("the tab could not be shown in its window")
-	}
-	v := browserWindow(e.Browser.PID(), spots.Window)
-	t, err := browserTarget(e.Browser.PID(), v)
+	t, err := browserTarget(pid, v)
 	if err != nil {
 		return "", err
 	}
@@ -171,15 +210,46 @@ func (e *Engine) webPressWindow(session string, at browser.At, w webPress) (stri
 	if err != nil {
 		return "", err
 	}
+	spots, v, err := look() // the user may have taken their time
+	if err != nil {
+		return "", err
+	}
+	if v.win.ID != t.win.ID {
+		return "", errors.New("the tab is in another window than before, so nothing was pressed")
+	}
+	if t, err = browserTarget(pid, v); err != nil {
+		return "", err
+	}
+	looked := false
+	t.ended = func() error {
+		if !looked {
+			looked = true
+			now, v, err := look()
+			if err != nil {
+				return err
+			}
+			off := func(a, b browser.PagePoint) bool { return math.Hypot(a.X-b.X, a.Y-b.Y) > 2 }
+			if v.win.ID != t.win.ID || v.win.X != t.win.X || v.win.Y != t.win.Y || off(now.From, spots.From) || off(now.To, spots.To) || now.Origin != spots.Origin || now.Zoom != spots.Zoom {
+				return errors.New("the page or its window moved, so nothing was pressed")
+			}
+		}
+		return web.Ready(at) // last, as the rest takes time
+	}
+	inner := spots.Inner
 	method, err := e.sendPress(session, t, onScreen(w.path(spots), spots, v), 0, 0, a.Foreground)
 	if beside != "" {
 		method += ";" + strings.TrimSuffix(beside, ".")
 	}
-	if shownBefore != nil {
+	if inner {
+		method += "; a control inside the element covers all of it, so that got the press"
+	}
+	if before != 0 {
 		method += "; the tab was shown for the press, then the tab the window showed before"
 	}
 	return method, err
 }
+
+func (w webPress) moves() bool { return w.to != 0 || w.dx != 0 || w.dy != 0 }
 
 // browserTarget is the browser's window the extension describes, as a target for input.
 func browserTarget(pid int, v browserView) (target, error) {

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="common.css">
+<script src="common.js"></script>
+<title>秋季团建报名</title>
+<h1>秋季团建报名</h1>
+<form onsubmit="event.preventDefault(); sent(this, `报名成功，编号 A-1027`)">
+<label for="name">姓名</label><input id="name" name="name" type="text" required>
+<label for="dept">部门</label><select id="dept" name="dept" required><option value="">请选择</option><option>设计部</option><option>研发部</option><option>市场部</option></select>
+<label for="date">出发日期</label><input id="date" name="date" type="date" required>
+<label>餐食</label><div class="row"><input type="radio" id="m1" name="meal" value="普通餐" checked><label for="m1">普通餐</label><input type="radio" id="m2" name="meal" value="素食"><label for="m2">素食</label></div>
+<label>其他</label><div class="row"><input type="checkbox" id="bus" name="bus" value="需要接送"><label for="bus">需要接送</label></div>
+<label for="note">备注</label><textarea id="note" name="note" rows="3"></textarea>
+<button>提交报名</button>
+</form>
+</html>

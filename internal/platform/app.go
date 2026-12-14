@@ -18,6 +18,12 @@ import (
 	"time"
 )
 
+// DialogsInside is whether browsers show dialogs of pages inside their own window.
+const DialogsInside = false
+
+// DialogWindows are the windows of a browser in which it may show a page's dialog: all it has.
+func DialogWindows(pid int) ([]Window, error) { return Windows(pid) }
+
 // BrowserScale is how many screen units one unit of a browser's window coordinates
 // (chrome.windows) is: both count points on macOS.
 func BrowserScale(wid uint32) float64 { return 1 }
@@ -95,6 +101,9 @@ func Windows(pid int) ([]Window, error) {
 	return out, nil
 }
 
+// Launched is whether an app is through with starting.
+func Launched(pid int) bool { return C.ucu_launched(C.int(pid)) != 0 }
+
 // OpenWindows lists the windows every app has open, by pid: on any desktop, minimized or
 // hidden with their app too, but none an app keeps unshown, which Windows also lists.
 func OpenWindows() (map[int][]Window, error) {
@@ -155,8 +164,20 @@ func BesideUser(wid uint32) bool { return false }
 // PressNeedsPointer is for windows whose buttons go by where the real pointer is.
 func PressNeedsPointer(wid uint32) bool { return false }
 
+// PointerOver is whether the user's pointer disturbs what is pressed in a window from the
+// background, which it does on Windows.
+func PointerOver(wid uint32) bool { return false }
+
+// AXSlide is for a window PointerOver is true of.
+func (t Target) AXSlide(id int, x, y float64) (handled bool, err error) { return false, nil }
+
 // AXClick is the click for a window BesideUser tells of.
 func AXClick(wid uint32, n *Node, x, y float64) error { return errors.New("not on macOS") }
+
+// ModifiedPagePress is specific to Chromium's Windows accessibility provider.
+func ModifiedPagePress(wid uint32, node *Node, x, y float64, flags uint64) (bool, error) {
+	return false, nil
+}
 
 // PageShows reports whether a page shows an element of it at a point. Chromium answers the
 // first test there by the frames it knows, and has its page look; the next one tells what the
@@ -185,7 +206,7 @@ func inView(pid int, wid uint32, n *Node) bool {
 func IntoView(pid int, wid uint32, n *Node) *Node {
 	if n == nil || !n.Web || n.Role == "AXWebArea" || n.W <= 0 || n.H <= 0 || inView(pid, wid, n) ||
 		n.W > 1 && n.H > 1 && axHits(pid, wid, n.ID, n.X+n.W/2, n.Y+n.H/2, 0) == 1 || // a popover outside what it belongs to
-		AXPerform(pid, wid, n.ID, "AXScrollToVisible") != nil {
+		(Target{PID: pid, Window: wid}).AXPerform(n.ID, "AXScrollToVisible") != nil {
 		return n
 	}
 	last := n

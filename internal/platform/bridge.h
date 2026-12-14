@@ -26,6 +26,7 @@ char *ucu_open_windows_json(void);
 char *ucu_screens_json(void);
 char *ucu_windows_at(double x, double y);
 int ucu_frontmost_pid(void);
+int ucu_launched(int pid);
 int ucu_chromium(int pid);
 int ucu_screen_locked(void);
 int ucu_display_asleep(void);
@@ -57,6 +58,7 @@ int ucu_ax_hits(int pid, uint32_t wid, int ident, double x, double y, int above)
 int ucu_ax_in_view(int pid, uint32_t wid, int ident);
 char *ucu_ax_web_url(int pid, uint32_t wid, int ident);
 char *ucu_ax_focused(int pid, uint32_t wid);
+int ucu_ax_composing(int pid);
 int ucu_ax_foreign(int pid, uint32_t wid, int ident);
 int ucu_ax_select_row(int pid, uint32_t wid, int ident, char **err);
 int ucu_ax_foreign_cancel(int pid, uint32_t wid);
@@ -68,9 +70,13 @@ int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char 
 int ucu_ax_splice_value(int pid, uint32_t wid, int ident, const char *text, char **err);
 void ucu_ax_forget(int pid, uint32_t wid);
 int ucu_ax_window_present(int pid, uint32_t wid);
+int ucu_ax_inside(int pid, uint32_t wid, int inner, int outer);
+char *ucu_ax_row_words(int pid, uint32_t wid, int ident); // a JSON array, NULL outside a row
 int ucu_ax_suggestion_of(int pid, uint32_t wid, int at, int field); // 1 yes, 0 no, -1 in a list not tied to the field
 uint32_t ucu_ax_focused_window(int pid);
 uint32_t ucu_ax_sheet(int pid, uint32_t wid); // the sheet on a window, or 0
+int ucu_ax_stands_alone(int pid, uint32_t wid); // whether a window is a document's, not a dialog or panel
+int ucu_belongs_to(int pid, uint32_t wid, uint32_t other); // whether a window is wid or hangs on it
 int ucu_ax_is_list(int pid, uint32_t wid); // a window that is nothing but a list // 0 when the app names none
 uint32_t ucu_ax_keys_to(int pid, uint32_t wid, int change); // the other window that takes the keys, or 0
 int ucu_ax_window(int pid, uint32_t wid, const char *action, double x, double y, double w, double h, char **err);
@@ -95,13 +101,14 @@ unsigned char *ucu_annotate_png(const unsigned char *png, int len, const char *b
 // input.m: events routed to one process; never posted to the global HID tap.
 int ucu_skylight_available(void);
 int ucu_mouse_click(int pid, uint32_t wid, double x, double y, double wx, double wy,
-                    int button, int count, int primer, int key, char **err);
+                    int button, int count, int primer, int key, uintptr_t guard, char **err);
 int ucu_scroll(int pid, uint32_t wid, double x, double y, double wx, double wy,
-               int dx, int dy, char **err);
+               int dx, int dy, uintptr_t guard, char **err);
 int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, const double *ts, int n,
-                   double up, double win_x, double win_y, int button, uint64_t flags, int primer, int key, char **err);
+                   double up, double win_x, double win_y, int button, uint64_t flags, int primer, int key, uintptr_t guard, char **err);
 void ucu_sleep_until(uint64_t t0, double at);
-void ucu_key_event(int pid, int keycode, uint64_t flags, int down);
+int ucu_prepare_key(int pid);
+void ucu_key_event(int pid, int keycode, uint64_t flags, int down, uint16_t types);
 void ucu_unicode_event(int pid, const uint16_t *chars, int len);
 void ucu_key_touch(uint32_t wid);
 void ucu_key_window(int pid, uint32_t wid);
@@ -121,10 +128,15 @@ void ucu_key_forget(int pid);
 void ucu_mouse_location(double *x, double *y);
 void ucu_mouse_warp(double x, double y);
 void ucu_hid_move(double x, double y);
-void ucu_hid_click(double x, double y, int button, int count);
-void ucu_hid_scroll(double x, double y, int dx, int dy);
-void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, double up, int button, uint64_t flags);
-void ucu_hid_combo(int keycode, uint64_t flags);
+int ucu_window_of(int pid, uint32_t wid);
+int ucu_interrupted(void);
+int ucu_secure_entry(void);
+void ucu_place_pointer(double x, double y);
+int ucu_before_send(uintptr_t guard, int step);
+void ucu_hid_click(double x, double y, int button, int nth);
+void ucu_hid_scroll(double x, double y, int dx, int dy, uintptr_t guard);
+void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, double up, int button, uint64_t flags, uintptr_t guard);
+void ucu_hid_combo(int keycode, uint64_t flags, uint16_t types);
 uint64_t ucu_modifiers_held(void);
 void ucu_release_modifiers(void);
 

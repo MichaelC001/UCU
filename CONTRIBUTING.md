@@ -19,7 +19,7 @@ During development, use `bin/ucu`; its daemon has the permissions of the app tha
 
 UCU keeps its settings, logs and recordings in `~/Library/Application Support/com.infinite-explorations.UCU`. The bundle identifier (also the data folder's name), browser host name, extension key and command name are in `internal/identity/identity.env`.
 
-Releases: `scripts/release.sh` signs the same way, has Apple notarize the app, and produces `dist/UCU.zip` and `dist/UCU.dmg`.
+Releases: `scripts/release.sh` signs the same way, has Apple notarize the app, and produces `dist/UCU.zip` and `dist/UCU.dmg` for Mac. It also builds the unsigned Windows installer, `dist/UCU-Setup-amd64.exe`. Use `make windows-release` to build and scan only the Windows installer.
 
 ## Tests
 
@@ -30,6 +30,8 @@ make e2e                  # end-to-end tests: opens test windows on screen
 ```
 
 While working on a change, run only what it touches: `make test PKG=./internal/engine/ RUN=TestParseKey`, `make e2e RUN='TestAppKit|TestSwiftUI'`. Run everything once before a release. Builds and tests pass `-trimpath`, so every checkout of the repository shares Go's build cache; the end-to-end fixtures are compiled once and kept in `~/Library/Caches/ucu-e2e-fixtures` by the hash of their source.
+
+The Windows build is cross-compiled on the Mac: `make windows` produces `bin/windows`, `make windows-test PKG=...` builds Windows test programs; [docs/windows.md](docs/windows.md) (in Chinese) says how to test on a Windows PC.
 
 The end-to-end tests drive real apps of these kinds:
 - an AppKit test app, including a custom-drawn canvas with no accessibility information;

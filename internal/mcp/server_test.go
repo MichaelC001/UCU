@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"ucu/internal/engine"
 )
 
 // The handshake and tool listing never touch the daemon.
@@ -50,5 +52,28 @@ func TestHandshakeAndToolList(t *testing.T) {
 	}
 	if !strings.Contains(lines[2], `"code":-32601`) {
 		t.Fatalf("unknown method reply: %s", lines[2])
+	}
+}
+
+// Every title on the screen takes the user's consent, and what a task needs first does not:
+// told to begin with list_windows, Codex had a banner come up at each task and, refused,
+// asked again another way (2026-12-13).
+func TestInstructionsBeginWithoutAsking(t *testing.T) {
+	first, at := "", len(instructions)
+	for _, tool := range engine.Tools {
+		if i := strings.Index(instructions, tool.Name); i >= 0 && i < at {
+			first, at = tool.Name, i
+		}
+	}
+	if first != "get_app_state" || strings.Contains(instructions, "list_windows") {
+		t.Errorf("the first tool named is %q: %s", first, instructions)
+	}
+	// Codex shows a model these characters before any tool (0.177.3, 2026-12-14).
+	// Orders open in a tab were looked for in files until these told of web pages too.
+	head := instructions[:min(250, len(instructions))]
+	for _, said := range []string{"get_app_state({app", "run_script", "pages", "browser_tabs"} {
+		if !strings.Contains(head, said) {
+			t.Errorf("%s comes too late: %s", said, head)
+		}
 	}
 }

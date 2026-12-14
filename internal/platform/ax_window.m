@@ -234,6 +234,40 @@ static uint32_t ucu_keys_elsewhere(int pid, AXUIElementRef app, uint32_t wid) {
     return at && ucu_hosted_window(pid, wid, NULL) != at ? at : 0;
 }
 
+int ucu_ax_stands_alone(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element_own(app, wid);
+        CFRelease(app);
+        if (!win) return 0;
+        BOOL alone = [ucu_attr(win, kAXSubroleAttribute) isEqual:(__bridge NSString *)kAXStandardWindowSubrole] &&
+                     ![ucu_attr(win, kAXModalAttribute) boolValue];
+        CFRelease(win);
+        return alone;
+    }
+}
+
+// The window server knows a sheet, popover or panel by the window it was attached to. A menu
+// or a tooltip has none, and is no window to the app either.
+int ucu_belongs_to(int pid, uint32_t wid, uint32_t other) {
+    UCU_POOL;
+    for (uint32_t at = other; at; at = ucu_parent_window(at))
+        if (at == wid) return 1;
+    if (ucu_hosted_window(pid, other, NULL) == wid || ucu_hosted_window(pid, wid, NULL) == other) return 1;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element_own(app, other);
+        CFRelease(app);
+        if (!win) return !ucu_normal_window(other);
+        BOOL window = [ucu_attr(win, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXWindowRole];
+        CFRelease(win);
+        return !window;
+    }
+}
+
 // Has the app's keys go to a window when they go to another of its windows. Making it the
 // main window moves them in an app that is not in front, for AppKit, WebKit and Chromium
 // alike, and leaves the order of the windows as it is (measured on macOS 27, 2026-12-12).

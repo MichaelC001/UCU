@@ -2,7 +2,8 @@
 # Builds a release: UCU.app signed with the team's Developer ID (hardened runtime, secure
 # timestamp), notarized by Apple and stapled, in dist/UCU.zip and dist/UCU.dmg. The app checks
 # GitHub's latest release of UCU_RELEASES for updates (internal/update, docs/updates.md).
-# With --publish it also uploads both to the GitHub release v<version> of UCU_RELEASES, with
+# Also builds an unsigned Windows installer, dist/UCU-Setup-amd64.exe.
+# With --publish it uploads all three to the GitHub release v<version> of UCU_RELEASES, with
 # the section "## <version>" of CHANGELOG.md as its notes.
 #
 # The Developer ID signature comes from scripts/devid.sh, the same as `make install`.
@@ -12,6 +13,7 @@
 #     Apple account signed in to Xcode;
 #   - the team's notary credentials under the keychain profile UCU_NOTARY_PROFILE:
 #     xcrun notarytool store-credentials <profile> ...;
+#   - NSIS (brew install makensis), to build the Windows installer;
 #   - .git/info/personal-patterns, for the check that nothing personal ships (check-public.sh).
 # Publishing also needs the tag v<version> on the commit being built, pushed to UCU_RELEASES,
 # and the version's notes in CHANGELOG.md.
@@ -53,6 +55,7 @@ if [ -n "$publish" ]; then
 		exit 1
 	fi
 fi
+make windows-release VERSION="$version"
 xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1 || {
 	echo "release: no notary credentials under \"$profile\" (xcrun notarytool store-credentials $profile ...)" >&2
 	exit 1
@@ -60,11 +63,12 @@ xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1 || {
 # Built without local paths in the binary, with the feed it checks for updates, and signed with
 # the Developer ID; the signed app,
 # the one that ships, is then checked for personal information.
-make app LDFLAGS="-s -w -X ucu/internal/update.Feed=https://api.github.com/repos/$UCU_RELEASES/releases/latest"
+make app VERSION="$version" LDFLAGS="-s -w -X ucu/internal/update.Feed=https://api.github.com/repos/$UCU_RELEASES/releases/latest"
 scripts/devid.sh build/UCU.app
 scripts/check-public.sh files build/UCU.app
 rm -rf "$out"
 mkdir -p "$out"
+cp bin/UCU-Setup-amd64.exe "$out/UCU-Setup-amd64.exe"
 app=build/UCU.app
 
 notarize() {
@@ -95,9 +99,9 @@ xcrun stapler staple "$out/UCU.dmg"
 
 spctl --assess --type execute --verbose=2 "$app"
 rm -rf "$out/notarize.zip" "$out/notary.json" "$stage"
-echo "built UCU $version: $out/UCU.zip, $out/UCU.dmg"
+echo "built UCU $version: $out/UCU.zip, $out/UCU.dmg, $out/UCU-Setup-amd64.exe"
 
 if [ -n "$publish" ]; then
-	printf '%s\n' "$notes" | gh release create "v$version" "$out/UCU.zip" "$out/UCU.dmg" --repo "$UCU_RELEASES" \
+	printf '%s\n' "$notes" | gh release create "v$version" "$out/UCU.zip" "$out/UCU.dmg" "$out/UCU-Setup-amd64.exe" --repo "$UCU_RELEASES" \
 		--title "UCU $version" --notes-file - --verify-tag
 fi

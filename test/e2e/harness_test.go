@@ -445,6 +445,7 @@ type eventLog struct {
 func (l *eventLog) handler(dir string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir(dir)))
+	mux.Handle("/pages/", http.StripPrefix("/pages/", http.FileServer(http.Dir(filepath.Join(root, "test/pages")))))
 	mux.HandleFunc("/log", func(w http.ResponseWriter, r *http.Request) {
 		var ev map[string]any
 		body, _ := io.ReadAll(r.Body)

@@ -6,7 +6,8 @@
 #
 #   scripts/check-public.sh install           install the pre-push hook (all worktrees)
 #   scripts/check-public.sh pre-push <remote>  the hook: refs to push on stdin
-#   scripts/check-public.sh files <path>...    files and app bundles, every byte (signatures too)
+#   scripts/check-public.sh files <path>...    uncompressed files and app bundles, every byte
+#   scripts/check-public.sh archive <path>...  compressed containers, after checking the payload
 set -eu
 . "$(dirname "$0")/identity.sh"
 
@@ -19,11 +20,16 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/patterns" <<'EOF'
 -----BEGIN [A-Z ]*PRIVATE KEY-----
 /Users/[A-Za-z0-9._-]+
-[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}
 (Apple Development|Apple Distribution|iPhone Developer|Developer ID Application|Developer ID Installer): [^"(]*
 (ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{20,}
 AKIA[0-9A-Z]{16}
 EOF
+# Compressed bytes can form random email-like text. The payload is scanned separately.
+# Explicit personal addresses from personal-patterns are still checked in every mode.
+if [ "${1:-}" != archive ]; then
+	printf '%s\n' '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' >> "$work/patterns"
+fi
+
 # The company's own: its domain (the bundle id read backwards) and its Developer ID certificate.
 domain=$(printf '%s\n' "$UCU_BUNDLE_ID" | awk -F. '{ print $2 "." $1 }' | sed 's/\./\\./g')
 company=$(printf '%s\n' "$UCU_COMPANY" | sed 's/[][\.*^$+?(){}|]/\\&/g')
@@ -51,12 +57,14 @@ scan() {
 	fi
 }
 
-check_commits() { # <range...>: authors, messages, added lines, and the tree at the tip
+check_commits() ( # <range...>: authors, messages, added lines, and the tree at the tip
 	tip=$1
 	shift
 	found=0
 	git log --format='%an <%ae>%n%cn <%ce>%n%B' "$@" > "$work/meta"
 	scan "commit authors and messages" "$work/meta" || found=1
+	# Exact public contact addresses from the dependency license notices.
+	allowed="$allowed"'|^(dustin@spy\.net|mattn\.jp@gmail\.com|edsrzf@gmail\.com)$'
 	git log -p --format= --no-ext-diff "$@" | grep '^+' > "$work/diff" || true
 	scan "lines added by the commits" "$work/diff" || found=1
 	hits=$(git grep -I -n -o -E -f "$work/patterns" "$tip" -- . | while IFS= read -r line; do
@@ -68,7 +76,7 @@ check_commits() { # <range...>: authors, messages, added lines, and the tree at 
 		found=1
 	fi
 	return $found
-}
+)
 
 case "${1:-}" in
 install)
@@ -105,11 +113,14 @@ pre-push)
 		exit 1
 	fi
 	;;
-files)
+files|archive)
+	mode=$1
+	# Go binaries join adjacent string constants. These two printable runs are not addresses.
+	allowed="$allowed"'|^\.@breakclassconst\.apng\.avif\.docx\.flac\.html\.jfif\.jpeg\.opus\.pptx\.text\.tiff\.wasm\.weba\.webm\.webp\.xlsx$|^%vinput_monitoring_watchUserNotificationCenterbrowser@openai-bundledcodex-integration\.jsonreflectlite\.Value\.Elemreflect\.Value\.MapIndexreflect\.MapIter\.SetKeyunexpected$'
 	load_personal
 	shift
 	if [ $# = 0 ]; then
-		echo "usage: scripts/check-public.sh files <path>..." >&2
+		echo "usage: scripts/check-public.sh $mode <path>..." >&2
 		exit 2
 	fi
 	failed=0
@@ -121,6 +132,10 @@ files)
 		# Every printable run of every file: strings(1) reads only a binary's sections, not
 		# its code signature, where certificate names and entitlements are.
 		find "$path" -type f -exec cat {} + | LC_ALL=C tr -c '[:print:]' '\n' | grep -E '.{4}' > "$work/strings" || true
+		# Windows executable resources can store build paths as UTF-16LE.
+		if [ "$mode" = archive ]; then
+			find "$path" -type f -exec perl -0777 -ne 'while (/(?:[\x20-\x7e]\x00){4,}/g) { ($line = $&) =~ tr/\x00//d; print "$line\n" }' {} + >> "$work/strings"
+		fi
 		scan "$path" "$work/strings" || failed=1
 	done
 	[ $failed = 0 ] || { echo "check-public: refused" >&2; exit 1; }

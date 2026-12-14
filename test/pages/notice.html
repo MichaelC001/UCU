@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>会员中心</title><link rel="stylesheet" href="style.css">
+<style>
+#shade { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: center; }
+#shade > div { background: #fff; padding: 24px; border-radius: 12px; width: 360px; }
+.clear { position: relative; display: inline-block; } .clear::after { content: ""; position: absolute; inset: 0; }
+#glass { position: absolute; left: 0; right: 0; height: 60px; }
+.tick { position: relative; display: inline-block; } .tick input { opacity: 0; width: 20px; height: 20px; } .tick span { position: absolute; inset: 0; width: 20px; height: 20px; background: #06c; border-radius: 4px; }
+</style></head><body>
+<h1>会员中心</h1><p id="points">积分 120</p>
+<button id="daily">领取今日积分</button>
+<div><div id="glass"></div><button id="under">透明层下面的按钮</button></div>
+<label class="tick"><input type="checkbox" id="news" aria-label="订阅周报"><span></span></label>
+<p><button id="off" disabled>兑换礼品</button></p>
+<div id="shade"><div role="dialog" aria-label="隐私说明更新"><h2>隐私说明更新</h2><p>继续使用前请先看一下。</p><button id="ok">知道了</button></div></div>
+<script src="common.js"></script>
+<script>
+document.getElementById("ok").onclick = (e) => { document.getElementById("shade").remove(); log("dismissed", {}, e); };
+document.getElementById("daily").onclick = (e) => { document.getElementById("points").textContent = "积分 130"; log("daily", { covered: !!document.getElementById("shade") }, e); };
+document.getElementById("under").onclick = (e) => log("under", {}, e);
+document.getElementById("news").onchange = (e) => log("news", { on: e.target.checked }, e);
+</script></body></html>

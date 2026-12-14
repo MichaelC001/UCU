@@ -20,15 +20,22 @@ import (
 
 // target is a resolved app window.
 type target struct {
-	app  platform.App
-	win  platform.Window
-	view View
+	app     platform.App
+	win     platform.Window
+	view    View
+	ended   func() error
+	presses *pressGuard
+	field   *platform.Node  // the intended recipient of keys, when specified
+	others  map[uint32]bool // the app's other windows as the call began, which its keys are not for
+	stays   func() error    // extra evidence for a protected field
+	spots   []*spot         // the elements a press is for, while it is made (spot.go)
 }
 
 func (t target) key() string { return windowKey(t.app.PID, t.win.ID) }
 
-func (t target) input() platform.Target {
-	return platform.Target{PID: t.app.PID, Window: t.win.ID, OriginX: t.win.X, OriginY: t.win.Y}
+func (t target) input() platform.Target { return t.inputFor(nil) }
+func (t target) inputFor(n *platform.Node) platform.Target {
+	return platform.Target{PID: t.app.PID, Window: t.win.ID, OriginX: t.win.X, OriginY: t.win.Y, Before: func() error { return t.beforeAction(n) }}
 }
 
 // resolveTarget finds the app and the window of it to act on, and unlike targetNoReopen
@@ -61,7 +68,7 @@ func targetNoReopen(appSpec, windowSpec string) (target, error) {
 	if err != nil {
 		return target{}, err
 	}
-	win, err := resolveWindow(app, windowSpec)
+	win, err := windowIn(app, windowSpec, windowsBefore)
 	if err != nil {
 		return target{}, err
 	}
@@ -200,7 +207,10 @@ func resolveApp(spec string) (platform.App, error) {
 			return platform.App{}, severalError(fmt.Sprintf("%q matches several apps: %s; pass the pid", spec, strings.Join(names, ", ")))
 		}
 	}
-	return platform.App{}, fmt.Errorf("app %q %s; open_app starts it. If that is the title of a window, list_windows without app tells whose it is. %s", spec, platform.NotListed, runningNow(apps))
+	if info, ok := platform.FindApp(spec); ok { // an agent read TextEdit before it ran, three times of three (2026-12-14)
+		return platform.App{}, fmt.Errorf("%s %s. open_app(%q) starts it in the background and reads its window as get_app_state does; for a task that is clear go on with run_script right away, beginning with const a = open(%q)", info.Name, platform.NotListed, spec, spec)
+	}
+	return platform.App{}, fmt.Errorf("app %q %s; open_app starts it. get_app_state takes a window's title too. %s", spec, platform.NotListed, runningNow(apps))
 }
 
 // severalError is a name more than one running app goes by.
@@ -254,7 +264,11 @@ func hostedAlert(all []platform.Window) (platform.Window, bool) {
 }
 
 func resolveWindow(app platform.App, spec string) (platform.Window, error) {
-	all, err := platform.Windows(app.PID)
+	return windowIn(app, spec, windowsOf)
+}
+
+func windowIn(app platform.App, spec string, list func(pid int) ([]platform.Window, error)) (platform.Window, error) {
+	all, err := list(app.PID)
 	if err != nil {
 		return platform.Window{}, err
 	}

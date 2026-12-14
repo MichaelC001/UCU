@@ -89,6 +89,14 @@ func RunHost(socketPath string, hello []byte, in io.Reader, out io.Writer) {
 					mu.Lock()
 					daemon = nil
 					mu.Unlock()
+					// Chrome keeps this program's end of the link: the extension would finish
+					// what nobody waits for any more.
+					outMu.Lock()
+					err := WriteFrame(out, []byte(`{"id":"","command":"cancel","args":{"all":true}}`))
+					outMu.Unlock()
+					if err != nil {
+						os.Exit(0)
+					}
 				}
 				conn.Close()
 			}

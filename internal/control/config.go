@@ -22,8 +22,9 @@ import (
 
 // Config is the settings file.
 type Config struct {
-	PauseShortcut string `json:"pause_shortcut"`          // esc3, esc2, ctrl+opt+cmd+p, off
-	ConfirmRisky  *bool  `json:"confirm_risky,omitempty"` // default true
+	DisableCodexDesktopComputerUse *bool  `json:"disable_codex_desktop_computer_use,omitempty"`
+	PauseShortcut                  string `json:"pause_shortcut"`          // esc3, esc2, ctrl+opt+cmd+p, off
+	ConfirmRisky                   *bool  `json:"confirm_risky,omitempty"` // default true
 	// Apps (platform.Identity), sites ("site:<origin>"), "desktop" and "window_titles", decided for every agent:
 	// keeping agents apart is no protection, since one can ask another to do it.
 	// A site's decision can cover its whole domain (sites.go).

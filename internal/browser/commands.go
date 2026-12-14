@@ -7,6 +7,10 @@ package browser
 // is no longer on the site the daemon checked.
 const OriginChanged = "origin_changed"
 
+// Changed is the error code of an action the extension refused because its element is not
+// what it was when the daemon judged the action (At.Expect).
+const Changed = "changed"
+
 // Tab is a tab as the extension describes it.
 type Tab struct {
 	ID     int    `json:"tabId"`
@@ -15,10 +19,24 @@ type Tab struct {
 	Origin string `json:"origin"` // the site; "" for a page that is not http or https
 }
 
+// TabNow is a tab with what a command in it needs to know.
+type TabNow struct {
+	Tab
+	Frames   []string `json:"frames"`   // the other sites embedded in its page
+	Active   bool     `json:"active"`   // its window shows it
+	Loading  bool     `json:"loading"`  // its page is not complete yet, and may run no command
+	Shown    int      `json:"shown"`    // the tab its window shows
+	WindowID int      `json:"windowId"` // the browser's own number for the window
+	Window   Rect     `json:"window"`
+}
+
 // ListedTab is a tab in the list of every tab.
 type ListedTab struct {
 	Tab
 	Focused  bool   `json:"focused"`  // the tab the user is looking at
+	Browser  string `json:"-"`        // what its browser is called, "" while there is only one
+	Who      string `json:"-"`        // the profile it is in (Linked)
+	Idle     int    `json:"idle"`     // seconds since the user last used it, -1 when they never did
 	Group    string `json:"group"`    // the title of the tab group it is in, if any
 	OwnGroup bool   `json:"ownGroup"` // that group is the session's own
 }
@@ -28,7 +46,7 @@ type Group struct {
 	Session string `json:"session"`
 	Title   string `json:"title"`
 	Color   string `json:"color"`
-	ID      *int   `json:"id"` // the group as last reported; nil when there is none
+	ID      *int   `json:"id"` // the group in that browser as last reported, filled in when sent
 }
 
 // Opened is a tab Open made, or one a click opened, and the session's group once the tab
@@ -42,8 +60,50 @@ type Opened struct {
 // At is where a command acts: a tab, while it is on the site the daemon just approved.
 // ExpectOrigin is "" for a tab on no site, which only Navigate takes.
 type At struct {
-	TabID        int    `json:"tabId"`
+	TabID        int    `json:"tabId,omitempty"`
 	ExpectOrigin string `json:"expectOrigin,omitempty"`
+	// Frames are the sites embedded in the page whose documents may be read along with it.
+	Frames []string `json:"frames,omitempty"`
+	// Kept are those the user keeps agents out of.
+	Kept []string `json:"kept,omitempty"`
+	// DocumentID is the embedded document to act in, whose site is approved too; "" for the
+	// tab's page.
+	DocumentID string `json:"documentId,omitempty"`
+	// Expect is what the element to act on was when the daemon judged the action: should it be
+	// something else by then, nothing is done (Changed).
+	Expect *Subject `json:"expect,omitempty"`
+	// Sites are the sites that have to be approved still when the command goes out.
+	Sites []string `json:"-"`
+	group *Group
+}
+
+// Subject is an element as far as it matters to whether the user is asked and what they are
+// asked about (subject in collect.js): its name and kind, the address of its document and
+// where it leads, and for a field the button that sends its form and where to. About is what it
+// is part of, as the row a "Delete" stands in; expected only of what the user was asked about,
+// as much on a page changes by itself.
+type Subject struct {
+	Name     string  `json:"name"`
+	URL      string  `json:"url"`
+	Kind     string  `json:"kind"`
+	To       string  `json:"to"`
+	About    *string `json:"about,omitempty"`
+	Submit   string  `json:"submit"`
+	SubmitTo string  `json:"submitTo"`
+}
+
+// FrameSlot is how many numbers the elements of one document of a tab have: those of the
+// page itself are below it, those of the documents embedded in it above. A number names one
+// element as long as the tab is open, also once the page is gone (numbers.js).
+const FrameSlot = 1000000
+
+// Frame is an embedded document: its site, and the sites it is embedded in, from the tab's
+// down to its own ("" for one that is not http or https).
+type Frame struct {
+	DocumentID string   `json:"documentId"`
+	URL        string   `json:"url"`
+	Origin     string   `json:"origin"`
+	Chain      []string `json:"chain"`
 }
 
 // Page is a tab's page as text (snapshotPage in page.js).
@@ -71,12 +131,13 @@ type Point struct {
 	Window  Rect    `json:"window"`
 }
 
-// Rect is a frame in screen points.
+// Rect is the frame of a window in screen points.
 type Rect struct {
-	X float64 `json:"x"`
-	Y float64 `json:"y"`
-	W float64 `json:"w"`
-	H float64 `json:"h"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	W     float64 `json:"w"`
+	H     float64 `json:"h"`
+	Title string  `json:"title"` // of the tab a browser window shows
 }
 
 // sessionArgs name a session and its group as last reported.
@@ -87,122 +148,284 @@ type sessionArgs struct {
 
 // elementArgs name an element of the page by its number; 0 is the page itself.
 type elementArgs struct {
-	At
 	Element int `json:"element"`
 }
 
-// Tabs lists every tab, marking those in the session's group.
-func (h *Hub) Tabs(session string, group *int) ([]ListedTab, error) {
-	var r struct {
-		Tabs []ListedTab `json:"tabs"`
-	}
-	err := h.call("tabs", sessionArgs{session, group}, &r)
-	return r.Tabs, err
-}
-
 // Tab describes one tab as it is now.
-func (h *Hub) Tab(id int) (Tab, error) {
-	var t Tab
-	err := h.call("tab", At{TabID: id}, &t)
+func (c Calls) Tab(id int) (TabNow, error) {
+	var t TabNow
+	l, err := c.do("tab", At{TabID: id}, nil, &t)
+	if err == nil {
+		c.hub.give(l, &t.ID)
+		c.hub.give(l, &t.Shown)
+	}
 	return t, err
 }
 
-// Open opens url in a background tab of the session's group, once it has loaded.
-func (h *Hub) Open(url string, group Group) (Opened, error) {
-	var o Opened
-	err := h.call("open", struct {
-		URL   string `json:"url"`
-		Group Group  `json:"group"`
-	}{url, group}, &o)
-	return o, err
+// Frame is the embedded document an element is in.
+func (c Calls) Frame(at At, element int) (Frame, error) {
+	var f Frame
+	_, err := c.do("frame", at, elementArgs{element}, &f)
+	return f, err
 }
 
-// EndSession closes the tabs the session opened (tabs) that are still in its group, which
-// goes with them; other tabs in the group stay open, out of it.
-func (h *Hub) EndSession(session string, group *int, tabs []int) error {
-	return h.call("endSession", struct {
-		sessionArgs
-		Tabs []int `json:"tabs"`
-	}{sessionArgs{session, group}, tabs}, nil)
+// Went is where a tab is once it was sent to an address.
+type Went struct {
+	URL     string `json:"url"`
+	Went    bool   `json:"went"`    // it came to show another page, or another place in its page
+	Failed  string `json:"failed"`  // why the browser did not open the address, as net::ERR_ABORTED for a download
+	Loading bool   `json:"loading"` // it has not finished
+}
+
+// Answer is what any command that a dialog held up answers.
+type Answer struct {
+	Typed
+	Went
 }
 
 // Navigate sends a tab to url and waits for the page to load.
-func (h *Hub) Navigate(at At, url string) error {
-	return h.call("navigate", struct {
-		At
+func (c Calls) Navigate(at At, url string) (Went, error) {
+	var r Went
+	_, err := c.do("navigate", at, struct {
 		URL string `json:"url"`
-	}{at, url}, nil)
+	}{url}, &r)
+	return r, err
+}
+
+// Ready is why an action may not be done at at now, or nil: asked right before input goes to
+// the page another way than by a command, which asks by itself.
+func (c Calls) Ready(at At) error {
+	if c.ctx.Err() != nil {
+		return &Error{Code: "stopped", Message: "the call was cancelled"}
+	}
+	if c.ready == nil {
+		return nil
+	}
+	return c.ready(at)
+}
+
+// Settle waits for a page load under way in a tab.
+func (c Calls) Settle(at At) error {
+	_, err := c.do("settle", at, nil, nil)
+	return err
 }
 
 // Close closes a tab.
-func (h *Hub) Close(at At) error { return h.call("close", at, nil) }
+func (c Calls) Close(at At) error {
+	_, err := c.do("close", at, nil, nil)
+	return err
+}
 
-// Snapshot reads a tab's page, at most maxChars of it; with changesOnly, when little
-// changed, only what did since the session's last read.
-func (h *Hub) Snapshot(at At, session string, maxChars int, changesOnly bool) (Page, error) {
+// Reading is how a snapshot is given to a session: at most MaxChars of it; with
+// ChangesOnly, when little changed, only what did since the session's last read; with Peek
+// those changes or no text at all.
+type Reading struct {
+	Session     string `json:"session"`
+	MaxChars    int    `json:"maxChars"`
+	ChangesOnly bool   `json:"changesOnly"`
+	Peek        bool   `json:"peek,omitempty"`
+}
+
+// Snapshot reads a tab's page as text.
+func (c Calls) Snapshot(at At, how Reading) (Page, error) {
 	var p Page
-	err := h.call("snapshot", struct {
-		At
-		Session     string `json:"session"`
-		MaxChars    int    `json:"maxChars"`
-		ChangesOnly bool   `json:"changesOnly"`
-	}{at, session, maxChars, changesOnly}, &p)
+	_, err := c.do("snapshot", at, how, &p)
 	return p, err
 }
 
-// Name is the name of an element as a click on it reads: its label or text.
-func (h *Hub) Name(at At, element int) (string, error) {
+// Item is something on a page (collect.js): a passage of text, or an element. X, Y, W and H
+// are in CSS pixels of the tab's viewport.
+type Item struct {
+	ID       int     `json:"id"`
+	Text     *string `json:"text"` // of a passage, "## " before a heading
+	Role     string  `json:"role"`
+	Name     string  `json:"name"`
+	Value    *string `json:"value"`
+	On       *bool   `json:"on"` // of a check box, radio button or switch
+	Choice   bool    `json:"choice"`
+	Rich     bool    `json:"rich"`
+	Disabled bool    `json:"disabled"`
+	Selected bool    `json:"selected"`
+	Focused  bool    `json:"focused"`
+	Row      int     `json:"row"` // the table row or list item it is in
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	W        float64 `json:"w"`
+	H        float64 `json:"h"`
+}
+
+// Whole tells how much of a page a reading has: Unread counts the embedded pages that were
+// just not to be read, as while they load (not those the user or the browser keeps agents out
+// of), Loading is whether the page itself was still loading.
+type Whole struct {
+	Unread  int  `json:"unread"`
+	Loading bool `json:"loading"`
+}
+
+// Elements reads what is on a tab's page as data.
+func (c Calls) Elements(at At) ([]Item, Whole, error) {
 	var r struct {
-		Name string `json:"name"`
+		Whole
+		Items []Item `json:"items"`
 	}
-	err := h.call("name", elementArgs{at, element}, &r)
-	return r.Name, err
+	_, err := c.do("elements", at, nil, &r)
+	return r.Items, r.Whole, err
+}
+
+// Changes is what a page did since the last action in it: whether its text or elements
+// changed, and in milliseconds how long ago the action and the last change were.
+type Changes struct {
+	Changed bool    `json:"changed"`
+	Since   float64 `json:"since"`  // since the action
+	Last    float64 `json:"last"`   // since the last change
+	After   float64 `json:"after"`  // from the action to the last change
+	Hidden  bool    `json:"hidden"` // the tab does not show: its timers go off up to a second late
+}
+
+func (c Calls) Changes(at At) (Changes, error) {
+	var r Changes
+	_, err := c.do("changes", at, nil, &r)
+	return r, err
+}
+
+// Probe is answered by the page at once unless something holds its script up.
+func (c Calls) Probe(at At) error {
+	_, err := c.do("probe", at, nil, nil)
+	return err
+}
+
+// KeptInView is whether the page shows an embedded page of a site the user keeps agents out
+// of (At.Kept).
+func (c Calls) KeptInView(at At) (bool, error) {
+	var r struct {
+		InView bool `json:"inView"`
+	}
+	_, err := c.do("keptInView", at, nil, &r)
+	return r.InView, err
+}
+
+// Row is a row of a table or an item of a list.
+type Row struct {
+	ID       int      `json:"id"`
+	Cells    []string `json:"cells"`
+	Selected bool     `json:"selected"`
+	Header   bool     `json:"header"`
+	X        float64  `json:"x"`
+	Y        float64  `json:"y"`
+}
+
+// Rows reads the rows of the page's tables and lists, or of one of them.
+func (c Calls) Rows(at At, element int) ([]Row, Whole, error) {
+	var r struct {
+		Whole
+		Rows []Row `json:"rows"`
+	}
+	_, err := c.do("rows", at, elementArgs{element}, &r)
+	return r.Rows, r.Whole, err
+}
+
+// Subject is what an element is now.
+func (c Calls) Subject(at At, element int) (Subject, error) {
+	var r Subject
+	_, err := c.do("name", at, elementArgs{element}, &r)
+	return r, err
 }
 
 // Point is where an element is on the screen, scrolled into view.
-func (h *Hub) Point(at At, element int) (Point, error) {
+func (c Calls) Point(at At, element int) (Point, error) {
 	var p Point
-	err := h.call("point", elementArgs{at, element}, &p)
+	_, err := c.do("point", at, elementArgs{element}, &p)
 	return p, err
 }
 
-// acted is what an action in a page answers: the tabs the page opened meanwhile, kept
-// behind the tab their window shows, in the session's group.
-type acted struct {
-	Opened []Opened `json:"opened"`
+// Acted is what an action in a page did besides: the tabs the page opened meanwhile, kept
+// behind the tab their window shows, in the session's group, and the dialogs it opened that
+// Chrome did not show but answered by itself.
+type Acted struct {
+	Opened  []Opened `json:"opened"`
+	Dialogs []Unseen `json:"dialogs"`
+	// Later is in how many milliseconds the last of the timers the page set meanwhile is due:
+	// what it does with what was typed may begin only then.
+	Later float64 `json:"later"`
+}
+
+// Unseen is a dialog Chrome did not show: an alert, confirm or prompt. Text is the page's.
+type Unseen struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
 }
 
 // Click clicks an element and waits for a page load it starts. A link or form that opens
-// a new tab has it opened in the background; the tabs the click opened are returned.
-func (h *Hub) Click(at At, element int, group Group) ([]Opened, error) {
-	var r acted
-	err := h.call("click", struct {
+// a new tab has it opened in the background. An element that something lies over, or that is
+// hidden or disabled, is not clicked unless forced. settle is how long a page load may take
+// to begin, in milliseconds, 0 for the usual time.
+func (c Calls) Click(at At, element int, force bool, settle int, group Group) (Acted, error) {
+	var r Acted
+	at.group = &group
+	l, err := c.do("click", at, struct {
 		elementArgs
-		Group Group `json:"group"`
-	}{elementArgs{at, element}, group}, &r)
-	return r.Opened, err
+		Force  bool `json:"force,omitempty"`
+		Settle int  `json:"settle,omitempty"`
+	}{elementArgs{element}, force, settle}, &r)
+	c.gave(l, group, &r)
+	return r, err
+}
+
+// Typed is what a field held a moment after it was written to (typeIntoElement in page.js).
+// Of a password field only Same is told. Same is the page's word on whether the field holds
+// what was written, if in its own way of writing it: nothing here compares them again.
+type Typed struct {
+	Acted
+	Kind      string `json:"kind"`
+	Same      bool   `json:"same"`
+	Was       string `json:"was"`
+	Holds     string `json:"holds"`
+	Submitted bool   `json:"submitted"`
+	// Replaced is a field the page put another in place of: what that one holds is not known.
+	Replaced bool `json:"replaced"`
+	// Unsent is why the form was not sent though the field holds what was written.
+	Unsent string `json:"unsent"`
 }
 
 // Type replaces the text of a field, or picks a popup's option by its text; submit
-// presses Return after. The tabs that opened are returned, as by Click.
-func (h *Hub) Type(at At, element int, text string, submit bool, group Group) ([]Opened, error) {
-	var r acted
-	err := h.call("type", struct {
+// presses Return after.
+func (c Calls) Type(at At, element int, text string, submit bool, settle int, group Group) (Typed, error) {
+	var r Typed
+	at.group = &group
+	l, err := c.do("type", at, struct {
 		elementArgs
 		Text   string `json:"text"`
 		Submit bool   `json:"submit"`
-		Group  Group  `json:"group"`
-	}{elementArgs{at, element}, text, submit, group}, &r)
-	return r.Opened, err
+		Settle int    `json:"settle,omitempty"`
+	}{elementArgs{element}, text, submit, settle}, &r)
+	c.gave(l, group, &r.Acted)
+	return r, err
 }
 
-// Scroll scrolls the page by screens, "up" or "down".
-func (h *Hub) Scroll(at At, direction string, pages float64) error {
-	return h.call("scroll", struct {
-		At
+// Scrolled tells whether a scroll moved anything, whether it was a region of the page that
+// scrolls by itself, and which way there is more.
+type Scrolled struct {
+	Region bool `json:"region"`
+	Moved  bool `json:"moved"`
+	Up     bool `json:"up"`
+	Down   bool `json:"down"`
+	Left   bool `json:"left"`
+	Right  bool `json:"right"`
+	Hidden bool `json:"hidden"` // the tab is not showing
+}
+
+// Scroll scrolls by screens, "up", "down", "left" or "right": the page, or the region an
+// element is or is in. settle, unless 0, is how many milliseconds what comes into view gets to
+// load while there is more to scroll to.
+func (c Calls) Scroll(at At, element int, direction string, pages float64, settle int) (Scrolled, error) {
+	var r Scrolled
+	_, err := c.do("scroll", at, struct {
+		elementArgs
 		Direction string  `json:"direction"`
 		Pages     float64 `json:"pages"`
-	}{at, direction, pages}, nil)
+		Settle    int     `json:"settle,omitempty"`
+	}{elementArgs{element}, direction, pages, settle}, &r)
+	return r, err
 }
 
 // PagePoint is a point of a page's viewport in CSS pixels; At is seconds after a press.
@@ -219,6 +442,7 @@ type Spots struct {
 	To      PagePoint `json:"to"`
 	Width   float64   `json:"width"`
 	Height  float64   `json:"height"`
+	Inner   bool      `json:"inner"` // a control inside the element takes a press anywhere in it
 	Visible bool      `json:"visible"`
 	Zoom    float64   `json:"zoom"`
 	Origin  PagePoint `json:"origin"`
@@ -226,55 +450,85 @@ type Spots struct {
 }
 
 // Spots finds where a press from element from goes: element to's middle or, with to 0,
-// from's moved by dx, dy CSS pixels. From is scrolled into view.
-func (h *Hub) Spots(at At, from, to int, dx, dy float64) (Spots, error) {
+// from's moved by dx, dy CSS pixels. From is scrolled into view. With reach, only when a
+// click would reach from (Click), and at a place in it where one does; real is for a press of
+// the window, which goes to whatever is there.
+func (c Calls) Spots(at At, from, to int, dx, dy float64, reach, real bool) (Spots, error) {
 	var s Spots
-	err := h.call("spots", struct {
+	_, err := c.do("spots", at, struct {
 		elementArgs
-		To int     `json:"to"`
-		DX float64 `json:"dx"`
-		DY float64 `json:"dy"`
-	}{elementArgs{at, from}, to, dx, dy}, &s)
+		To    int     `json:"to"`
+		DX    float64 `json:"dx"`
+		DY    float64 `json:"dy"`
+		Reach bool    `json:"reach,omitempty"`
+		Real  bool    `json:"real,omitempty"`
+	}{elementArgs{from}, to, dx, dy, reach, real}, &s)
 	return s, err
 }
 
 // Pressed is what a press in a page did: a drag and drop when what was pressed is
-// draggable, Dropped when a drop target took it.
+// draggable, Dropped when a drop target took it, Changed whether the page did anything then.
 type Pressed struct {
-	DragAndDrop bool     `json:"dragAndDrop"`
-	Dropped     bool     `json:"dropped"`
-	Opened      []Opened `json:"opened"`
+	Acted
+	DragAndDrop bool `json:"dragAndDrop"`
+	Dropped     bool `json:"dropped"`
+	Changed     bool `json:"changed"`
+}
+
+// DragEnd is the element a path was laid to, with its middle then.
+type DragEnd struct {
+	To int     `json:"to"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
 }
 
 // Press presses an element along a path of page points with events made in the page, and
-// lets go up seconds after the press.
-func (h *Hub) Press(at At, element int, path []PagePoint, up float64, group Group) (Pressed, error) {
+// lets go up seconds after the press. With reach, only an element a click would reach (Click);
+// with end, only while that is where it was.
+func (c Calls) Press(at At, element int, path []PagePoint, up float64, reach bool, end *DragEnd, group Group) (Pressed, error) {
 	var r Pressed
-	err := h.call("press", struct {
+	at.group = &group
+	l, err := c.do("press", at, struct {
 		elementArgs
 		Path  []PagePoint `json:"path"`
 		Up    float64     `json:"up"`
-		Group Group       `json:"group"`
-	}{elementArgs{at, element}, path, up, group}, &r)
+		Reach bool        `json:"reach,omitempty"`
+		End   *DragEnd    `json:"end,omitempty"`
+	}{elementArgs{element}, path, up, reach, end}, &r)
+	c.gave(l, group, &r.Acted)
 	return r, err
 }
 
-// Show makes the tab the one its window shows; ShowBack, given what Show returned, shows
-// the tab the window showed before.
-func (h *Hub) Show(at At) (shownBefore *int, err error) {
+// Show makes the tab the one its window shows, and returns the tab the window showed, 0 when
+// it was this one.
+func (c Calls) Show(at At) (before int, err error) {
 	var r struct {
 		ShownBefore *int `json:"shownBefore"`
 	}
-	err = h.call("show", at, &r)
-	return r.ShownBefore, err
+	l, err := c.do("show", at, nil, &r)
+	if err != nil || r.ShownBefore == nil {
+		return 0, err
+	}
+	c.hub.give(l, r.ShownBefore)
+	return *r.ShownBefore, nil
 }
 
-func (h *Hub) ShowBack(tabID int, shownBefore *int) error {
-	if shownBefore == nil {
-		return nil
+// ShowBack has the window that shows one of tabs, which Show turned it to, show the tab
+// before it again. A window the user has turned to another tab since is left alone.
+func (c Calls) ShowBack(tabs []int, before int) error {
+	l, _, err := c.hub.find(c.ctx, before)
+	if err != nil || before == 0 {
+		return err
 	}
-	return h.call("showBack", struct {
-		TabID       int  `json:"tabId"`
-		ShownBefore *int `json:"shownBefore"`
-	}{tabID, shownBefore}, nil)
+	_, err = c.do("showBack", At{TabID: before}, struct {
+		Shown []int `json:"shown"`
+	}{c.hub.idsIn(l, tabs)}, nil)
+	return err
+}
+
+// gave has the tabs an action opened numbered as they are given out.
+func (c Calls) gave(l *link, group Group, a *Acted) {
+	for i := range a.Opened {
+		c.hub.giveOpened(l, group.Session, &a.Opened[i])
+	}
 }

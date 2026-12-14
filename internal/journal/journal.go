@@ -11,9 +11,12 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"ucu/internal/platform"
 )
 
 // Entry is one tool call.
@@ -81,16 +84,68 @@ func redact(v any) {
 	case map[string]any:
 		for k, x := range v {
 			s, isText := x.(string)
+			name := strings.ToLower(k) // the tools read their arguments in any case
 			switch {
-			case isText && (k == "text" || k == "value" || k == "message"):
-				v[k] = fmt.Sprintf("<%d characters>", len([]rune(s)))
-			case isText && k == "url":
+			case isText && name == "key":
+				v[k] = Keys(s)
+			case isText && (name == "text" || name == "value" || name == "message" || name == "code"):
+				v[k] = typedChars(len([]rune(s)))
+			case isText && name == "url":
 				v[k] = cleanURL(s)
 			default:
 				redact(x)
 			}
 		}
 	}
+}
+
+// Keys is a sequence of keys without the characters it types, as a password may be sent one key
+// at a time, or all of it as if it were one. Only keys known by name and shortcuts stay: they
+// tell what was done.
+func Keys(spec string) string {
+	var out []string
+	typed := 0
+	put := func() {
+		if typed > 0 {
+			out = append(out, typedChars(typed))
+			typed = 0
+		}
+	}
+	for _, k := range strings.Fields(spec) {
+		if n := typedBy(k); n > 0 {
+			typed += n
+			continue
+		}
+		put()
+		out = append(out, k)
+	}
+	put()
+	return strings.Join(out, " ")
+}
+
+var modifiers = map[string]bool{"cmd": true, "command": true, "super": true, "meta": true, "ctrl": true, "control": true,
+	"alt": true, "option": true, "opt": true, "shift": true, "fn": true}
+
+// tellsKey is whether a key is a named one or a shortcut, rather than a character.
+func tellsKey(k string) bool {
+	name, shortcut := k, false
+	for {
+		m, rest, ok := strings.Cut(name, "+")
+		if !ok || rest == "" || m == "" {
+			break
+		}
+		m = strings.ToLower(m)
+		if !modifiers[m] {
+			return false
+		}
+		// With Option alone a Mac types another character.
+		typing := m == "shift" || m == "fn" || runtime.GOOS == "darwin" && (m == "alt" || m == "option" || m == "opt")
+		name, shortcut = rest, shortcut || !typing
+	}
+	if _, ok := platform.NamedKeys[strings.ToLower(name)]; ok {
+		return true
+	}
+	return shortcut && len([]rune(name)) == 1
 }
 
 // cleanURL drops what may hold a secret from an address: its query, fragment and user.

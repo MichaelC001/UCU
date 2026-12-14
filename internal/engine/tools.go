@@ -33,7 +33,8 @@ type ToolSpec struct {
 type admission int
 
 const (
-	byApp          admission = iota // the running app the arguments name ("desktop": the screen); none named, pausing and the locked screen only
+	byApp          admission = iota // the running app the arguments name; none named, pausing and the locked screen only
+	byAppOrDesktop                  // the app named, or "desktop" for an item of the screen
 	byScreen                        // the whole screen
 	byAppToOpen                     // the app named, running or not
 	byAppOrBrowser                  // the app named, else the browser that opens the address
@@ -48,11 +49,13 @@ func bind[T any](f func(*Engine, string, T) Result) func(*Engine, string, json.R
 	return func(e *Engine, session string, raw json.RawMessage) Result {
 		var a T
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return errorResult("invalid arguments: %v", err)
+			return errorResult(invalidArguments+"%v", err)
 		}
 		return f(e, session, a)
 	}
 }
+
+const invalidArguments = "invalid arguments: "
 
 // flexInt accepts 12 or "12"; 0 means unset (no element has id 0), as do null and "".
 type flexInt int
@@ -113,7 +116,7 @@ var (
 	pShot       = prop("boolean", "Default true.")
 	pShotAct    = prop("boolean", "Default: only when the elements show no change.")
 	pFocus      = prop("boolean", "For what takes the keyboard: menus, desktop items.")
-	pFore       = prop("boolean", "Last resort: the app comes in front for the moment.")
+	pFore       = prop("boolean", "For what the app takes no other way: it comes in front for the moment.")
 	pTarget     = prop("string", "The element's text, instead of its id.")
 	pRole       = prop("string", "Kind as in states, e.g. button.")
 	base        = map[string]any{"app": pApp, "window": pWindow, "screenshot": pShot}
@@ -132,8 +135,8 @@ var (
 var Tools = []ToolSpec{
 	{
 		Name: "get_app_state",
-		Description: "Screenshot and accessibility elements of an app window. Start with it: the other tools take its element ids and screenshot-pixel x,y; ids stay valid while the element exists. " +
-			"Not needed after an action, whose result lists all that changed and any window it opened. " +
+		Description: "Screenshot and accessibility elements of an app window, to see what is there: the other tools take its element ids and screenshot-pixel x,y; ids stay valid while the element exists. " +
+			"After an action its result mostly does instead: whether it visibly worked, all that changed and any window it opened. " +
 			"For huge windows use overview, then scope. Text recognition is added when there are few elements.",
 		InputSchema: schema([]string{"app"}, with(base, map[string]any{
 			"scope":    prop("integer", "Element id: list only what is in it."),
@@ -173,8 +176,8 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name: "batch",
-		Description: "Run several tool calls in one go, e.g. fill in a form. Steps run in order and stop at the first failure. Each gives a one-line summary, " +
-			"and the last its full result, which lists what all of them changed: end with the last action, not with get_app_state.",
+		Description: "Run several tool calls in one go; run_script does more. Steps run in order and stop at the first failure. Each gives a one-line summary, " +
+			"and the last its full result, which lists what all of them changed, so get_app_state at the end adds nothing.",
 		InputSchema: schema([]string{"steps"}, map[string]any{
 			"steps": map[string]any{"type": "array", "description": "Up to 20 steps.", "items": map[string]any{
 				"type": "object", "required": []string{"tool"},
@@ -186,19 +189,28 @@ var Tools = []ToolSpec{
 		waits:   true,
 	},
 	{
+		Name:        scriptTool,
+		Description: programDescription,
+		InputSchema: schema([]string{"code"}, map[string]any{"code": prop("string", "The program. From a JavaScript tool of your own pass String(() => { … }), which needs no quoting.")}),
+		run:         bind((*Engine).runScript),
+		admitBy:     bySelf,
+		waits:       true,
+	},
+	{
 		Name:        "click",
 		Description: "Click an element by id, by its text (target), or at screenshot pixel x,y, in the background. A text field gets the focus. Returns what changed.",
 		InputSchema: schema([]string{"app"}, with(pointed, map[string]any{
 			"app": pAppOrDesk, "allow_focus_change": pFocus,
 			"button":    map[string]any{"type": "string", "enum": []string{"left", "right"}, "description": "Default left."},
-			"count":     prop("integer", "2 double click, 3 triple click."),
+			"count":     prop("integer", "2 double click, 3 triple click, the most."),
 			"hold":      prop("number", "Seconds to keep the button down: a long press."),
 			"jitter":    prop("boolean", "With hold and foreground: a hand's slight tremor."),
 			"modifiers": prop("string", "Keys held, e.g. \""+sk+"\" (adds an item to the selection of a list, or takes it out) or \"shift\" (selects up to it)."),
 		})),
-		run:    bind((*Engine).click),
-		record: true,
-		aims:   true,
+		run:     bind((*Engine).click),
+		admitBy: byAppOrDesktop,
+		record:  true,
+		aims:    true,
 	},
 	{
 		Name:        "type_text",
@@ -214,6 +226,7 @@ var Tools = []ToolSpec{
 		Description: "Press keys in the app: \"Return\", \"Escape\", \"" + sk + "+a\", \"shift+tab\", \"" + sk + "+=\", or a space-separated sequence like \"" + sk + "+a Delete\".",
 		InputSchema: schema([]string{"app", "key"}, with(acting, map[string]any{"key": prop("string", "Keys."), "foreground": pFore})),
 		run:         bind((*Engine).pressKey),
+		writes:      "key",
 		record:      true,
 	},
 	{
@@ -230,7 +243,7 @@ var Tools = []ToolSpec{
 	{
 		Name: "hover",
 		Description: "Rest the real pointer on an element or screenshot pixel x,y and return the window as it looks then (tooltips, hover menus). " +
-			"Only when the hover effect itself matters: it waits for the user to pause and has the app in front for the moment.",
+			"For when the hover effect itself matters: it waits for the user to pause and has the app in front for the moment.",
 		InputSchema: schema([]string{"app"}, with(base, map[string]any{
 			"element": pElement, "x": pX, "y": pY, "target": pTarget, "role": pRole,
 			"seconds": prop("number", "Seconds it rests first, default 0.6, at most 5."),
@@ -257,8 +270,8 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "set_value",
-		Description: "Replace an element's value (sliders, steppers, text fields), choose an option of a drop-down list by its name in one step, or fill in a page's date or time field. To type into " + platform.TypedInto + " prefer type_text.",
-		InputSchema: schema([]string{"app", "value"}, with(acting, map[string]any{"element": pElement, "target": pTarget, "value": prop("string", "A date or time as 2027-01-16, 09:30, 2027-01-16T09:30 or 2027-01."), "foreground": pFore})),
+		Description: "Replace an element's value (sliders, steppers, text fields), choose an option by name in a supported drop-down list, or fill in a page's date or time field. To type into " + platform.TypedInto + " prefer type_text.",
+		InputSchema: schema([]string{"app", "value"}, with(acting, map[string]any{"element": pElement, "target": pTarget, "value": prop("string", "The requested value, the option name as shown, or a date or time such as 2027-01-16 or 09:30."), "foreground": pFore})),
 		run:         bind((*Engine).setValue),
 		record:      true,
 		aims:        true,
@@ -269,6 +282,7 @@ var Tools = []ToolSpec{
 		Description: "Run an accessibility action listed on an element (actions=… in the state), e.g. Increment, Decrement, ShowMenu, Pick, Open.",
 		InputSchema: schema([]string{"app", "action"}, with(focusing, map[string]any{"app": pAppOrDesk, "element": pElement, "target": pTarget, "action": prop("string", "Action name.")})),
 		run:         bind((*Engine).performAction),
+		admitBy:     byAppOrDesktop,
 		record:      true,
 		aims:        true,
 	},
@@ -288,7 +302,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "manage_window",
-		Description: "Minimize, unminimize, move, resize, raise or close a window in the background. raise puts it before its app's other windows; with allow_focus_change=true before everything, to stay, for the user to see. Sizes are in screen points.",
+		Description: "Minimize, unminimize, move, resize, raise or close a window in the background. raise puts it before its app's other windows; with allow_focus_change=true before everything, to stay, for the user to see. Sizes are in screen " + platform.ScreenUnit + ".",
 		InputSchema: schema([]string{"app", "action"}, with(focusing, map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"minimize", "unminimize", "move", "resize", "raise", "close"}},
 			"x":      prop("number", "Left edge (move)."), "y": prop("number", "Top edge (move)."),
@@ -299,7 +313,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "open_url",
-		Description: "Open a web page. With app set to a running browser, its front tab goes there in the background. new_tab, or a browser that is not running, comes forward for a moment once the user pauses.",
+		Description: "Open a web page: where the UCU extension is connected, in a background tab of your own, as browser_open does. With app and window set, or another browser as app, its front tab goes there in the background. new_tab, or a browser that is not running, comes forward for a moment once the user pauses.",
 		InputSchema: schema([]string{"url"}, with(acting, map[string]any{
 			"url":     prop("string", "Address."),
 			"new_tab": prop("boolean", "Open a new tab."),
@@ -310,9 +324,10 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name: "browser_tabs",
-		Description: "List Chrome tabs through the UCU extension, on sites the user approved for this client. " +
-			"Pass site for one more site's tabs, or active for the tab the user is looking at; the user is asked once per site. " +
-			"For web pages prefer the browser_ tools over get_app_state.",
+		Description: "List the open tabs of the connected browsers, the one the user is looking at first, then by when they last used them. " +
+			"Users often look at a page, or fill in half of it, and then hand it over: what they call this page, the form or by a name is likely one of the first here. " +
+			"Go on in that tab, where what they filled in stays; several that fit are told apart by title and time, or by asking them. What no tab fits may be in an app: list_windows. " +
+			"site or active asks the user for one more site.",
 		InputSchema: schema(nil, map[string]any{
 			"site":   prop("string", "Host to ask for, e.g. github.com."),
 			"active": prop("boolean", "Ask for the tab the user is looking at."),
@@ -323,15 +338,16 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name: "browser_open",
-		Description: "Open an address in a new background tab and return the page. The user is asked the first time a client uses a site. " +
-			"The tab closes when you disconnect.",
-		InputSchema: schema([]string{"url"}, map[string]any{"url": pWebURL}),
-		run:         bind((*Engine).webOpen),
-		admitBy:     bySelf,
+		Description: "Open an address in a background tab of your own tab group and return the page: for a page that is not open yet. The user's tabs stay as they are. " +
+			"One open already is returned as it stands. The user is asked once per site; your tabs close when you disconnect.",
+		InputSchema: schema([]string{"url"}, map[string]any{"url": pWebURL, "new_tab": prop("boolean", "Open another tab even when the address is open already."),
+			"browser": prop("string", "When several are connected: the one to use, as browser_tabs names it; else the one the user used last.")}),
+		run:     bind((*Engine).webOpen),
+		admitBy: bySelf,
 	},
 	{
 		Name: "browser_read",
-		Description: "Read a tab's page as text, with each actionable element as `[number] role \"name\" = value`. " +
+		Description: "Read a tab's page as text, with each actionable element as `[number] role \"name\" = value`, embedded pages included. " +
 			"Numbers stay the same while the element exists.",
 		InputSchema: schema([]string{"tab_id"}, map[string]any{
 			"tab_id":    pTab,
@@ -343,12 +359,13 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_click",
-		Description: "Click an element of a page. Returns what changed, and the tabs the click opened in the background.",
+		Description: "Click an element of a page. Returns what changed, the tabs it opened in the background, and a dialog the page asks with. Tells what lies over an element instead of clicking through it.",
 		InputSchema: schema([]string{"tab_id", "element"}, map[string]any{
 			"tab_id": pTab, "element": pWebElement,
 			"hold":   prop("number", "Seconds to keep the button down: a long press."),
 			"jitter": prop("boolean", "With hold: a hand's slight tremor."),
 			"mode":   pWebMode,
+			"force":  prop("boolean", "Click though something lies over it."),
 		}),
 		run:     bind((*Engine).webClick),
 		admitBy: bySelf,
@@ -372,7 +389,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_type",
-		Description: "Replace the text of a field, or pick a popup's option by its text. Returns what changed.",
+		Description: "Replace the text of a field, or pick a popup's option by its text, and read it back. Returns what changed.",
 		InputSchema: schema([]string{"tab_id", "element", "text"}, map[string]any{
 			"tab_id": pTab, "element": pWebElement,
 			"text":   prop("string", "New text, or the option's."),
@@ -384,10 +401,11 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_scroll",
-		Description: "Scroll a page by screens. Returns what changed.",
+		Description: "Scroll a page by screens, or a region of it that scrolls by itself. Returns what changed and which way there is more.",
 		InputSchema: schema([]string{"tab_id"}, map[string]any{
 			"tab_id":    pTab,
-			"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}},
+			"element":   prop("integer", "The region's number, or that of something in it."),
+			"direction": map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}},
 			"pages":     prop("number", "Default 1."),
 		}),
 		run:     bind((*Engine).webScroll),
@@ -398,6 +416,25 @@ var Tools = []ToolSpec{
 		Description: "Send a tab to another address and return the page.",
 		InputSchema: schema([]string{"tab_id", "url"}, map[string]any{"tab_id": pTab, "url": pWebURL}),
 		run:         bind((*Engine).webNavigate),
+		admitBy:     bySelf,
+	},
+	{
+		Name:        "browser_dialog",
+		Description: "Answer the dialog a page has open (alert, confirm, prompt, or whether to leave), as a result told you of it. Without action: look whether there is one.",
+		InputSchema: schema([]string{"tab_id"}, map[string]any{
+			"tab_id": pTab,
+			"action": map[string]any{"type": "string", "enum": []string{"accept", "dismiss"}},
+			"text":   prop("string", "For a prompt."),
+		}),
+		run:     bind((*Engine).webDialog),
+		admitBy: bySelf,
+	},
+	{
+		Name: "browser_show",
+		Description: "Show a tab in its window, which stays behind the user's, to work in it with the app tools: for what the page tools cannot read or do, " +
+			"such as a canvas, a file panel or an embedded page they do not reach.",
+		InputSchema: schema([]string{"tab_id"}, map[string]any{"tab_id": pTab}),
+		run:         bind((*Engine).webShow),
 		admitBy:     bySelf,
 	},
 	{
@@ -445,9 +482,8 @@ var Tools = []ToolSpec{
 		run:         bind(func(e *Engine, _ string, _ struct{}) Result { return e.listApps() }),
 	},
 	{
-		Name: "list_windows",
-		Description: "Window ids and titles. Leave app out to learn what is open: one call gives the titles for every app and asks the user at most once, where going app by app asks for each. " +
-			"With app: its windows with sizes, front to back.",
+		Name:        "list_windows",
+		Description: "With app: its windows with ids, titles and sizes, front to back. Without app: the titles of every app's windows, which the user is asked for; only when nothing tells which app has the one you need. What may be a web page, as orders or a form, browser_tabs finds sooner.",
 		InputSchema: schema(nil, map[string]any{"app": prop("string", "Name, "+platform.AppID+" or pid.")}),
 		Annotations: readOnly,
 		run:         bind(func(e *Engine, _ string, a appArgs) Result { return e.listWindows(a) }),

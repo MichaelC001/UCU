@@ -21,3 +21,21 @@ func TestRisky(t *testing.T) {
 		}
 	}
 }
+
+// Who agreed to one thing that is hard to undo has not agreed to another.
+func TestRiskyBeyond(t *testing.T) {
+	for _, c := range []struct {
+		agreed, text string
+		want         bool
+	}{
+		{"Delete", "Are you sure you want to remove this?", false},
+		{"发送", "是否同时删除原文件？", true},
+		{"Send", "Send this and pay now?", true},
+		{"", "Delete it?", true},
+		{"", "Leave the page?", false},
+	} {
+		if got := RiskyBeyond(c.agreed, c.text); got != c.want {
+			t.Errorf("%q, then %q: %v", c.agreed, c.text, got)
+		}
+	}
+}

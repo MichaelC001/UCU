@@ -1,0 +1,23 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>草稿箱</title><link rel="stylesheet" href="style.css"></head><body>
+<h1>草稿箱</h1><ul id="list" aria-label="草稿"><li>周末计划</li><li>旧的会议记录</li></ul>
+<p><button id="sync">同步</button> <button id="clean">整理旧草稿</button> <button id="rename">改名</button></p>
+<label>正在写<textarea id="text" rows="3"></textarea></label><p><a id="home" href="index.html">返回首页</a></p>
+<p id="state" role="status"></p>
+<script src="common.js"></script>
+<script>
+const say = (text) => { document.getElementById("state").textContent = text; };
+document.getElementById("sync").onclick = (e) => { alert("已同步 2 篇草稿"); say("同步完成"); log("sync", {}, e); };
+document.getElementById("clean").onclick = (e) => {
+  const yes = confirm("要把“旧的会议记录”移到归档吗？");
+  if (yes) document.querySelectorAll("#list li")[1].remove();
+  say(yes ? "已归档" : "没有归档");
+  log("clean", { yes }, e);
+};
+document.getElementById("rename").onclick = (e) => {
+  const name = prompt("新的名字", "周末计划");
+  if (name) document.querySelector("#list li").textContent = name;
+  say(name ? `已改名为 ${name}` : "没有改名");
+  log("rename", { name }, e);
+};
+addEventListener("beforeunload", (e) => { if (document.getElementById("text").value) e.preventDefault(); });
+</script></body></html>

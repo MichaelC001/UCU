@@ -92,3 +92,15 @@ func SendBack(pid int, window uint32, inFront bool, most int) bool {
 	}
 	return tugs.of[k].seen(time.Now(), inFront, most)
 }
+
+// BacksExplained forgets how often an app was sent back: what brought it forward is known,
+// and was no one at work in it.
+func BacksExplained(pid int) {
+	tugs.Lock()
+	defer tugs.Unlock()
+	for k := range tugs.of {
+		if k.pid == pid {
+			delete(tugs.of, k)
+		}
+	}
+}

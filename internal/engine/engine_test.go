@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +15,9 @@ var usKeymap = map[string]KeyStroke{
 }
 
 func TestParseKey(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("uses macOS hardware key codes")
+	}
 	cases := []struct {
 		spec  string
 		code  int
@@ -160,16 +164,16 @@ func TestChangedElementsListing(t *testing.T) {
 		{ID: 3, Role: "AXButton", Label: "2", X: 60, Y: 60, W: 40, H: 40},
 		{ID: 4, Role: "AXButton", Label: "Clear", X: 110, Y: 60, W: 40, H: 40},
 	}
-	if _, known := e.diffSince("a", tg.key(), nodes); known {
+	if _, known := e.diffSince("a", tg.key(), &platform.Snapshot{Nodes: nodes}); known {
 		t.Fatal("the first look at a window has nothing to compare with")
 	}
 
 	after := append([]platform.Node(nil), nodes[:3]...) // the display changed, Clear went away
 	after[0].Value = "1"
-	if _, known := e.diffSince("b", tg.key(), after); known {
+	if _, known := e.diffSince("b", tg.key(), &platform.Snapshot{Nodes: after}); known {
 		t.Fatal("another session's first look gets the whole window, whoever read it before")
 	}
-	d, known := e.diffSince("a", tg.key(), after)
+	d, known := e.diffSince("a", tg.key(), &platform.Snapshot{Nodes: after})
 	if !known || !d.touched[1] || len(d.touched) != 1 || len(d.gone) != 1 || !d.brief(len(after)) {
 		t.Fatalf("diff: %+v known=%v", d, known)
 	}
@@ -181,7 +185,7 @@ func TestChangedElementsListing(t *testing.T) {
 		t.Errorf("unchanged elements and the window header must be left out:\n%s", text)
 	}
 
-	if d, _ := e.diffSince("a", tg.key(), after); !d.empty() {
+	if d, _ := e.diffSince("a", tg.key(), &platform.Snapshot{Nodes: after}); !d.empty() {
 		t.Errorf("the same elements again are no change: %+v", d)
 	}
 	// Most of a small window changing is sent as the full listing.
@@ -300,17 +304,17 @@ func TestFileRows(t *testing.T) {
 func TestBatchStepsStayUnseen(t *testing.T) {
 	e := &Engine{core: &core{}}
 	nodes := []platform.Node{{ID: 1, Role: "AXTextField", Value: ""}, {ID: 2, Role: "AXTextField", Value: ""}}
-	e.diffSince("a", "w", nodes)
+	e.diffSince("a", "w", &platform.Snapshot{Nodes: nodes})
 	seen := e.seenBy("a")
 	nodes[0].Value = "first"
-	e.diffSince("a", "w", nodes)     // a step
-	e.diffSince("a", "other", nodes) // one in a window the agent has not seen
+	e.diffSince("a", "w", &platform.Snapshot{Nodes: nodes})     // a step
+	e.diffSince("a", "other", &platform.Snapshot{Nodes: nodes}) // one in a window the agent has not seen
 	e.setSeen("a", seen)
 	nodes[1].Value = "second"
-	if d, known := e.diffSince("a", "w", nodes); !known || len(d.touched) != 2 {
+	if d, known := e.diffSince("a", "w", &platform.Snapshot{Nodes: nodes}); !known || len(d.touched) != 2 {
 		t.Errorf("changes of the batch: %+v, known %v", d, known)
 	}
-	if _, known := e.diffSince("a", "other", nodes); known {
+	if _, known := e.diffSince("a", "other", &platform.Snapshot{Nodes: nodes}); known {
 		t.Error("a window only a step saw counts as seen")
 	}
 }

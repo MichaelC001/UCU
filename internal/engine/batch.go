@@ -35,7 +35,7 @@ func (e *Engine) batch(session string, a batchArgs) Result {
 	// unseen, so that the last state lists all the batch did.
 	seen := e.seenBy(session)
 	for i, s := range a.Steps {
-		if s.Tool == "batch" || s.Tool == "ask_user" {
+		if s.Tool == "batch" || s.Tool == "ask_user" || s.Tool == scriptTool {
 			return errorResult("step %d: %s cannot run inside a batch", i+1, s.Tool)
 		}
 		args := s.Args
@@ -47,6 +47,11 @@ func (e *Engine) batch(session string, a batchArgs) Result {
 		last = e.Call(session, client, s.Tool, args)
 		if i < len(a.Steps)-1 {
 			fmt.Fprintf(&b, "%d. %s: %s\n", i+1, s.Tool, Gist(last.Text, true))
+		}
+		if last.partial != "" && i < len(a.Steps)-1 {
+			e.setSeen(session, seen)
+			fmt.Fprintf(&b, "Stopped at step %d of %d, which is not known to be done: %s. The steps after it may count on it.\n", i+1, len(a.Steps), strings.TrimSuffix(last.partial, "."))
+			return Result{Text: b.String(), IsError: true}
 		}
 		if last.IsError {
 			e.setSeen(session, seen)

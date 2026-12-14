@@ -14,7 +14,9 @@ import (
 )
 
 // AXFocus moves keyboard focus inside the app to an element, without activating the app.
-func AXFocus(pid int, wid uint32, id int) error {
+func (t Target) AXFocus(id int) error {
+	pid, wid := t.PID, t.Window
+
 	if Quiet(pid) {
 		return ErrQuiet
 	}
@@ -26,7 +28,10 @@ func AXFocus(pid int, wid uint32, id int) error {
 		if n.TextInput {
 			return errors.New("focus given to a field of this page brings its browser forward; a click does not")
 		}
-		return focusInPage(pid, wid, n)
+		return t.focusInPage(n)
+	}
+	if err := t.check(); err != nil {
+		return err
 	}
 	if err := axFocus(pid, wid, id); err != nil {
 		return err
@@ -80,7 +85,8 @@ const maxTabs = 8
 // focusInPage gives the focus to an element of a page that is no text field: with Tab from
 // what has the focus or from the text field before it, or back from the one after it. The
 // app is sent back at once when neither does it and it comes forward for its focus.
-func focusInPage(pid int, wid uint32, n *Node) error {
+func (t Target) focusInPage(n *Node) error {
+	pid, wid := t.PID, t.Window
 	if n.Focused {
 		return nil
 	}
@@ -107,18 +113,21 @@ func focusInPage(pid int, wid uint32, n *Node) error {
 					after = i
 				}
 			}
-			tabs := func(flags uint64) bool { return tabTo(pid, wid, n.ID, flags) }
+			tabs := func(flags uint64) bool { return t.tabTo(n.ID, flags) }
 			switch {
 			case here >= before && here >= 0 && tabs(0):
 				return nil
-			case before >= 0 && clickInto(pid, wid, &snap.Nodes[before]) && tabs(0):
+			case before >= 0 && t.clickInto(&snap.Nodes[before]) && tabs(0):
 				return nil
-			case after >= 0 && clickInto(pid, wid, &snap.Nodes[after]) && tabs(FlagShift):
+			case after >= 0 && t.clickInto(&snap.Nodes[after]) && tabs(FlagShift):
 				return nil
 			}
 		}
 	}
 	user := KeyboardPID()
+	if err := t.check(); err != nil {
+		return err
+	}
 	if err := axFocus(pid, wid, n.ID); err != nil {
 		return err
 	}
@@ -133,9 +142,10 @@ func focusInPage(pid int, wid uint32, n *Node) error {
 	return nil
 }
 
-func clickInto(pid int, wid uint32, n *Node) bool {
+func (t Target) clickInto(n *Node) bool {
+	pid, wid := t.PID, t.Window
 	n = IntoView(pid, wid, n)
-	t := Target{PID: pid, Window: wid}
+
 	wins, _ := Windows(pid)
 	for _, w := range wins {
 		if w.ID == wid {
@@ -151,15 +161,20 @@ func clickInto(pid int, wid uint32, n *Node) bool {
 
 // tabTo presses Tab until the element has the focus. Each press waits for the focus to move:
 // keys sent on while it has not would go past the element.
-func tabTo(pid int, wid uint32, id int, flags uint64) bool {
+func (t Target) tabTo(id int, flags uint64) bool {
+	pid, wid := t.PID, t.Window
 	for range maxTabs {
 		was := 0
 		if f := AXFocused(pid, wid); f != nil {
 			was = f.ID
 		}
-		KeyEvent(pid, KeyTab, flags, true)
+		to, _ := PrepareKey(pid, false)
+		if t.check() != nil {
+			return false
+		}
+		KeyEvent(to, KeyTab, flags, true)
 		time.Sleep(12 * time.Millisecond)
-		KeyEvent(pid, KeyTab, flags, false)
+		KeyEvent(to, KeyTab, flags, false)
 		moved := false
 		for deadline := time.Now().Add(400 * time.Millisecond); !moved && time.Now().Before(deadline); {
 			time.Sleep(20 * time.Millisecond)
@@ -179,13 +194,17 @@ func tabTo(pid int, wid uint32, id int, flags uint64) bool {
 // setPageField writes a field of a WebKit page. The field gets the focus first: a write to
 // one for numbers went into the field that had it, and replaced what that held (Safari, macOS
 // 27.2, 2026-12-13).
-func setPageField(pid int, wid uint32, n *Node, value string) error {
+func (t Target) setPageField(n *Node, value string) error {
+	pid, wid := t.PID, t.Window
 	now, err := AXInfo(pid, wid, n.ID)
 	if err != nil {
 		return err
 	}
-	if !now.Focused && !clickInto(pid, wid, n) {
+	if !now.Focused && !t.clickInto(n) {
 		return errors.New("the field did not take the focus, so nothing was written")
+	}
+	if err := t.check(); err != nil {
+		return err
 	}
 	return axSetValue(pid, wid, n.ID, value)
 }

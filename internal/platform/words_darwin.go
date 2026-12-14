@@ -20,11 +20,29 @@ const (
 	// LaunchAsksRunning: starting a running app has it show its window.
 	LaunchAsksRunning = true
 
+	// OpensPaths: open_app also takes a folder or file, which its app opens.
+	OpensPaths = false
+
 	// NotListed says why an app is not among the running ones.
 	NotListed = "is not running"
 
 	// OpensToo adds to what open_app takes.
 	OpensToo = ""
+
+	// ItemRole is the role of a list's items where that is none of its own.
+	ItemRole = ""
+
+	// WritesWhole: a field outside a page takes a whole text at once and tells its app.
+	WritesWhole = false
+
+	// InViewOnly: a list tells of its rows in view alone.
+	InViewOnly = false
+
+	// ProgramNote adds to the description of run_script.
+	ProgramNote = ""
+
+	// ScreenUnit is what places on the screen are counted in.
+	ScreenUnit = "points"
 
 	// DesktopTool describes get_desktop_state to agents.
 	DesktopTool = "Screenshot of a whole display plus the desktop's controls: menu bar status items, Dock items and the front app's menu titles. " +

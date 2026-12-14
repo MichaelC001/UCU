@@ -7,13 +7,11 @@ import (
 	"log"
 	"net"
 	"os"
-	"path/filepath"
 	"runtime/debug"
 	"sync"
 	"time"
 
 	"ucu/internal/browser"
-	"ucu/internal/control"
 	"ucu/internal/engine"
 	"ucu/internal/platform"
 	"ucu/internal/version"
@@ -180,7 +178,7 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		platform.ShowMainWindow(false)
 	case "record_start":
 		var err error
-		resp.Info, err = d.eng.StartRecording(filepath.Join(control.Home(), "recordings"), req.Name)
+		resp.Info, err = d.eng.StartRecording(recordings(), req.Name)
 		fail(err)
 	case "record_stop":
 		var err error
@@ -221,7 +219,7 @@ func runTool(ctx context.Context, eng *engine.Engine, req Request) (r engine.Res
 			r = engine.Result{Text: fmt.Sprintf("UCU failed inside %s (%v); the call may have partly run, so check the app's state before retrying.", req.Tool, p), IsError: true}
 		}
 	}()
-	return eng.For(ctx).Call(req.Session, req.Client, req.Tool, req.Args)
+	return eng.For(ctx, req.Holds).Call(req.Session, req.Client, req.Tool, req.Args)
 }
 
 // peerPID is the process at the other end of a unix socket.

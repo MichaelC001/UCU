@@ -27,15 +27,23 @@ type probe struct {
 	listed  uint32 // the window the action opened whose elements the state lists too
 	field   int    // the text field the action was to write in, 0 for none
 	unread  bool   // text went to a field that shows none of it, or to one the app does not tell of
+	lost    bool   // keys typed text, and the app did not tell where: without a change it went nowhere
 	drop    bool   // something of a page was dragged from the background
+	drag    bool   // something was dragged
+	dragged int    // the list item or picture dragged from the background, 0 for none
+	pointer bool   // the user's pointer was over the window while something was held in it
+	twice   bool   // a double click from the background
+	clicked int    // the element a click was for, 0 for none
 }
 
 // windowsNow lists the windows that count as opened or closed by an action. Beside a window on
 // the screen, one with neither a title nor a place on it is none the user knows: the picture
 // of a card dragged in a page closed, and the drag, which did nothing, was "confirmed"
 // (Chrome 154, macOS 27.2, 2026-12-13).
-func (p *probe) windowsNow() map[uint32]platform.Window {
-	out := appWindows(p.pid)
+func (p *probe) windowsNow() map[uint32]platform.Window { return p.windowsIn(windowsOf) }
+
+func (p *probe) windowsIn(list func(pid int) ([]platform.Window, error)) map[uint32]platform.Window {
+	out := appWindows(p.pid, list)
 	maps.DeleteFunc(out, func(_ uint32, w platform.Window) bool { return p.shown && w.Title == "" && !w.Onscreen })
 	return out
 }
@@ -62,9 +70,12 @@ func withoutSheet(s *platform.Snapshot, w platform.Window) {
 }
 
 // appWindows lists the windows of an app one can work in, by id.
-func appWindows(pid int) map[uint32]platform.Window {
+func appWindows(pid int, list func(pid int) ([]platform.Window, error)) map[uint32]platform.Window {
 	out := map[uint32]platform.Window{}
-	wins, _ := platform.Windows(pid)
+	wins, err := list(pid)
+	if err != nil {
+		return nil
+	}
 	for _, w := range wins {
 		if usableWindow(w) && !w.Popup {
 			out[w.ID] = w
@@ -73,14 +84,16 @@ func appWindows(pid int) map[uint32]platform.Window {
 	return out
 }
 
-func (e *Engine) takeProbe(t target, gx, gy float64, point, pixels bool) *probe {
+func (e *Engine) takeProbe(t target, gx, gy float64, point, pixels bool, read listing) *probe {
 	p := &probe{px: -1, py: -1, pid: t.app.PID, shown: t.win.Onscreen}
-	p.windows = p.windowsNow()
-	if w, err := resolveWindow(t.app, ""); err == nil {
+	p.windows = p.windowsIn(windowsBefore)
+	if w, err := windowIn(t.app, "", windowsBefore); err == nil {
 		p.front = w.ID
 	}
-	if snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
-		p.nodes = listingOf(snap.Nodes)
+	if p.nodes = read; read == nil {
+		if snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
+			p.nodes = listingFrom(snap)
+		}
 	}
 	if pixels {
 		pw, ph := t.view.PixelSize()
@@ -97,8 +110,17 @@ func (p *probe) changedElements(after *platform.Snapshot) int {
 	if p.nodes == nil || after == nil {
 		return 0
 	}
-	d := p.nodes.diff(listingOf(after.Nodes))
-	return len(d.touched) + len(d.gone)
+	return p.nodes.diff(listingFrom(after)).certain()
+}
+
+// otherElements is whether the part of the window that is read has elements it had not before,
+// where that is no sign of a change.
+func (p *probe) otherElements(after *platform.Snapshot) bool {
+	if p.nodes == nil || after == nil {
+		return false
+	}
+	d := p.nodes.diff(listingFrom(after))
+	return d.partial && d.appeared > 0
 }
 
 // missedField reports whether the field the action was to write in holds what it held
@@ -119,15 +141,86 @@ func (p *probe) lists(n *platform.Node) bool {
 	return ok
 }
 
+// otherRow is the row a click selected in place of the one it was for, or in place of the one
+// that holds what it was for. Of apps that Windows scales up itself, double and right clicks
+// went to a row further up, and were "confirmed" by its becoming selected (2026-12-14).
+func (p *probe) otherRow(after *platform.Snapshot) (meant, got *platform.Node) {
+	if p.clicked == 0 || p.nodes == nil || after == nil {
+		return nil, nil
+	}
+	i := slices.IndexFunc(after.Nodes, func(n platform.Node) bool { return n.ID == p.clicked })
+	if i < 0 {
+		return nil, nil
+	}
+	parents := make([]int, len(after.Nodes)) // by index, -1 at the top
+	var path []int
+	for k, n := range after.Nodes {
+		for len(path) > 0 && after.Nodes[path[len(path)-1]].Depth >= n.Depth {
+			path = path[:len(path)-1]
+		}
+		parents[k] = -1
+		if len(path) > 0 {
+			parents[k] = path[len(path)-1]
+		}
+		path = append(path, k)
+	}
+	for ; i >= 0; i = parents[i] {
+		m := &after.Nodes[i]
+		if m.Selected {
+			return nil, nil
+		}
+		for k := range after.Nodes {
+			n := &after.Nodes[k]
+			if was, ok := p.nodes[n.ID]; n.Selected && ok && !was.selected && n.Role == m.Role && parents[k] == parents[i] {
+				return m, n
+			}
+		}
+	}
+	return nil, nil
+}
+
+// stayed is whether the item that was dragged is in its place still. Files dragged in File
+// Explorer from the background were only selected, and that was "confirmed" (2026-12-14): the
+// system's drag and drop goes by the real pointer.
+func (p *probe) stayed(after *platform.Snapshot) bool {
+	if p.dragged == 0 || after == nil {
+		return false
+	}
+	was, ok := p.nodes[p.dragged]
+	now, still := listingOf(after.Nodes)[p.dragged]
+	return ok && still && was.label == now.label && was.x == now.x && was.y == now.y
+}
+
+// onlyFocus is whether all that changed is what has the focus, or, with selection, what is
+// selected.
+func (p *probe) onlyFocus(after *platform.Snapshot, selection bool) bool {
+	now := listingFrom(after)
+	d := p.nodes.diff(now)
+	for id := range d.touched {
+		a, b := p.nodes[id], now[id]
+		if a.focused = b.focused; selection {
+			a.selected = b.selected
+		}
+		if a != b {
+			return false
+		}
+	}
+	return len(d.gone) == 0
+}
+
 func (p *probe) treeChanged(after *platform.Snapshot) bool { return p.changedElements(after) > 0 }
 
 // verdict states whether the action visibly did something, including windows it opened
 // or closed (a new document, a dialog), which the target window's own tree cannot show.
-// ignored is the advice for when nothing did, "" for the usual.
-func (p *probe) verdict(after *platform.Snapshot, afterPNG []byte, ignored string) string {
+// ignored is the advice for when nothing did, "" for the usual. did is the same for a program,
+// nil when it is not certain.
+func (p *probe) verdict(after *platform.Snapshot, afterPNG []byte, ignored string) (text string, did *bool) {
 	changed := p.changedElements(after)
 	var windows strings.Builder
 	now := p.windowsNow()
+	if now == nil || p.windows == nil {
+		now = p.windows
+	}
 	for id, w := range now {
 		if _, ok := p.windows[id]; ok {
 			continue
@@ -149,36 +242,52 @@ func (p *probe) verdict(after *platform.Snapshot, afterPNG []byte, ignored strin
 		if c := comparePictures(p.png, afterPNG, -1, -1); changed > 0 || c.near || windows.Len() > 0 {
 			seen = "the window changed"
 		}
-		return "Result: not certain: " + seen + ", but what the field holds cannot be read. Look for all of the text in the screenshot (ocr:true reads it), and do not type it again before: it could be there twice." + windows.String()
+		return "Result: not certain: " + seen + ", but what the field holds cannot be read. Look for all of the text in the screenshot (ocr:true reads it), and do not type it again before: it could be there twice." + windows.String(), nil
+	}
+	if meant, got := p.otherRow(after); got != nil {
+		return fmt.Sprintf("Result: not confirmed: this selected %s, not %s, so the click may have gone there. Look at what it did before going on.", brief(*got), brief(*meant)) + windows.String(), told(false)
 	}
 	switch {
+	case changed > 0 && p.stayed(after):
+		return fmt.Sprintf("Result: not certain: %d element(s) changed, but what was dragged is still where it was, perhaps only selected. If it was to be moved, cut and paste it (files), or pass foreground=true.", changed) + windows.String(), nil
+	case changed > 0 && p.drag && p.onlyFocus(after, false):
+		return "Result: not certain: only the focus moved, so what was dragged may still be where it was. See below." + windows.String(), nil
+	// A .NET list took both presses for row 8 and told its program of no double click (2026-12-14).
+	case changed > 0 && p.twice && windows.Len() == 0 && p.onlyFocus(after, true):
+		return "Result: not certain: this selected what it was for, as a single click does. Some lists take a double click only with the real pointer on them: if nothing else came of it, pass foreground=true.", nil
+	case changed > 0 && p.pointer && p.dragged == 0:
+		return fmt.Sprintf("Result: not certain: %d element(s) changed, but the user's pointer is over this window, and some lists and sliders go by it while they are held. See below where it ended; set_value moves a slider, and foreground=true uses the real pointer.", changed) + windows.String(), nil
 	case changed > 0 && p.drop:
-		return fmt.Sprintf("Result: not certain: %d element(s) changed, as they do when a thing is only picked up. See below whether it arrived. If it did not, the page uses the system's drag and drop, which takes nothing from the background: pass foreground=true.", changed) + windows.String()
+		return fmt.Sprintf("Result: not certain: %d element(s) changed, as they do when a thing is only picked up. See below whether it arrived. If it did not, the page uses the system's drag and drop, which takes nothing from the background: pass foreground=true.", changed) + windows.String(), nil
 	case changed > 0 && p.missedField(after):
-		return fmt.Sprintf("Result: the field's value is as before, though %d element(s) changed: see below where the text went.", changed) + windows.String()
+		return fmt.Sprintf("Result: the field's value is as before, though %d element(s) changed: see below where the text went.", changed) + windows.String(), told(false)
 	case changed > 0:
-		return fmt.Sprintf("Result: confirmed, %d element(s) changed.", changed) + windows.String()
+		return fmt.Sprintf("Result: confirmed, %d element(s) changed.", changed) + windows.String(), told(true)
 	case windows.Len() > 0:
-		return "Result: confirmed." + windows.String()
+		return "Result: confirmed." + windows.String(), told(true)
+	case (p.png == nil || afterPNG == nil) && p.otherElements(after):
+		return "Result: not certain: other elements are listed now than before, of a window that has more than are read. See below, or find what should have changed.", nil
+	case p.lost && (p.png == nil || afterPNG == nil):
+		return "Result: not confirmed: nothing in the elements changed, so the characters may have gone nowhere. Click in the field they are for, or name it in type_text, and look before typing them again.", told(false)
 	case p.png == nil && afterPNG != nil:
-		return "Result: no change in the element tree; the screenshot shows the window now."
+		return "Result: no change in the element tree; the screenshot shows the window now.", told(false)
 	case p.png == nil || afterPNG == nil:
-		return "Result: no change in the element tree (pixels were not compared)."
+		return "Result: no change in the element tree (pixels were not compared).", told(false)
 	}
 	switch c := comparePictures(p.png, afterPNG, p.px, p.py); {
 	case c.near && c.small:
-		return fmt.Sprintf("Result: confirmed, the window's picture changed around (%d,%d).", c.at.X, c.at.Y)
+		return fmt.Sprintf("Result: confirmed, the window's picture changed around (%d,%d).", c.at.X, c.at.Y), told(true)
 	case c.near:
-		return "Result: confirmed, the window's picture changed."
+		return "Result: confirmed, the window's picture changed.", told(true)
 	case c.far:
-		return "Result: the window's picture changed, though not near the point; the screenshot shows whether this action did it."
+		return "Result: the window's picture changed, though not near the point; the screenshot shows whether this action did it.", nil
 	case c.caret:
-		return fmt.Sprintf("Result: only a text caret changed, at (%d,%d): it was put there, or it blinks there. Typing goes there.", c.at.X, c.at.Y)
+		return fmt.Sprintf("Result: only a text caret changed, at (%d,%d): it was put there, or it blinks there. Typing goes there.", c.at.X, c.at.Y), nil
 	}
 	if ignored == "" {
 		ignored = "The app may have ignored the input; check the screenshot, try another way, or retry with foreground=true."
 	}
-	return "Result: no visible change. " + ignored
+	return "Result: no visible change. " + ignored, told(false)
 }
 
 // shows reports whether the action is seen to have done something: in the window's picture
@@ -188,6 +297,8 @@ func (p *probe) shows(after []byte, looks int) bool {
 	c := comparePictures(p.png, after, p.px, p.py)
 	return c.near || c.far || c.caret && p.px >= 0 && looks > 1 || !sameWindows(p.windows, p.windowsNow())
 }
+
+func told(did bool) *bool { return &did }
 
 func sameWindows(a, b map[uint32]platform.Window) bool {
 	return maps.EqualFunc(a, b, func(platform.Window, platform.Window) bool { return true })

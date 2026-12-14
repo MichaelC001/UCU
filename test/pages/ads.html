@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>广告设置</title><link rel="stylesheet" href="style.css"></head><body>
+<h1>广告设置</h1><p>在预览里选好不放广告的区域，应用以后再保存。</p>
+<iframe id="preview" title="网站预览"></iframe>
+<p><button id="save">保存</button></p><p id="state" role="status">未保存</p>
+<script src="common.js"></script>
+<script>
+// The preview is of another site: the same server by its other name.
+const other = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+document.getElementById("preview").src = `http://${other}:${location.port}${location.pathname.replace("ads", "preview")}?run=${run}`;
+let applied = null;
+addEventListener("message", (e) => { applied = e.data; });
+document.getElementById("save").onclick = (e) => {
+  document.getElementById("state").textContent = applied ? `已保存，排除 ${applied}` : "没有要保存的改动";
+  log("save", { applied }, e);
+};
+</script></body></html>

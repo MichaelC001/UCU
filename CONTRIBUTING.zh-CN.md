@@ -19,7 +19,7 @@ make install    # 生成并签名 UCU.app，放到“应用程序”文件夹，
 
 UCU 的设置、日志和录制放在 `~/Library/Application Support/com.infinite-explorations.UCU`。包标识（也是数据目录的名字）、浏览器通信名、扩展公钥和命令名都在 `internal/identity/identity.env`。
 
-发布：`scripts/release.sh` 用同样的方式签名、交苹果公证，生成 `dist/UCU.zip` 和 `dist/UCU.dmg`。
+发布：`scripts/release.sh` 用同样的方式签名、交苹果公证，生成 Mac 的 `dist/UCU.zip`、`dist/UCU.dmg` 和未签名的 Windows 安装包 `dist/UCU-Setup-amd64.exe`。只编译并扫描 Windows 发布包用 `make windows-release`。
 
 ## 测试
 
@@ -30,6 +30,8 @@ make e2e                  # 端到端测试：会在屏幕上打开测试窗口
 ```
 
 改动时只跑它涉及的测试：`make test PKG=./internal/engine/ RUN=TestParseKey`、`make e2e RUN='TestAppKit|TestSwiftUI'`；完整测试在发布前跑一次。构建和测试都带 `-trimpath`，同一仓库的各个工作目录共用 Go 的编译缓存；端到端测试的测试程序只编译一次，按源码的摘要存在 `~/Library/Caches/ucu-e2e-fixtures`。
+
+Windows 版在 Mac 上交叉编译：`make windows` 生成 `bin/windows`，`make windows-test PKG=...` 编出 Windows 的测试程序；在 Windows 电脑上怎么测见 [docs/windows.md](docs/windows.md)。
 
 端到端测试会驱动以下几类真实应用：
 - AppKit 测试程序，包含一块没有辅助功能信息的自绘画布；

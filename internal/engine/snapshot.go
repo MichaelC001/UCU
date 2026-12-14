@@ -13,8 +13,11 @@ import (
 
 // stateOpts shapes the state returned after a call.
 type stateOpts struct {
+	quiet   bool      // nothing is read or sent: the program that acts reads the control back (appArgs.Quiet)
+	actedAt time.Time // when the action was through, where that is less than settleTime before the reading
 	// What the caller is sent.
 	shot     shotMode // the screenshot
+	asked    bool     // the caller asked for it
 	ocr      ocrMode  // text recognized on the screenshot
 	annotate bool     // element boxes and ids drawn on the screenshot
 	scope    int      // only this element's subtree
@@ -24,12 +27,25 @@ type stateOpts struct {
 	// The action the state follows, if any; begin and settleDirect fill in the rest.
 	action     bool          // the call changed something: lead with what changed
 	takesFocus bool          // the agent allowed this action to bring the app forward
+	keepsFront bool          // a platform-specific guard is already watching the foreground
 	blind      bool          // the action went to bare coordinates: only pixels can confirm it
 	probe      *probe        // the window just before the action, for the verdict
 	putBacks   int           // platform.PutBacks before the action
 	verdict    string        // whether it did anything, when the action found out itself
+	did        *bool         // what the verdict says, for a program; nil when that is not certain
 	retry      time.Duration // read once more after this long if the elements show no change yet
+	after      *program      // the action was this whole program
 	ignored    string        // what the verdict advises when nothing visibly changed; "" for the usual
+}
+
+func (o *stateOpts) keepFileKeys(wid uint32) func() {
+	if !o.takesFocus {
+		if stop := platform.KeepBackgroundFileKeys(wid); stop != nil {
+			o.keepsFront = true
+			return stop
+		}
+	}
+	return func() {}
 }
 
 // shotMode is when the caller is sent the screenshot.
@@ -45,7 +61,8 @@ const (
 type ocrMode int
 
 const (
-	ocrAuto ocrMode = iota // when the screenshot is sent and the elements say too little
+	ocrAuto    ocrMode = iota // when the screenshot is sent and the elements say too little
+	ocrInstead                // when the elements say too little, the screenshot sent or not
 	ocrOn
 	ocrOff
 )
@@ -58,6 +75,7 @@ type stateExtra struct {
 
 	only  map[int]bool // list only these elements: the ones an action changed
 	gone  []int        // ids that disappeared, listed with them
+	count bool         // how many did is enough: a program looked them up itself
 	brief bool         // the agent knows this window: one header line is enough
 
 	second bool // another window of the app was listed before this one
@@ -69,6 +87,11 @@ type appArgs struct {
 	Screenshot       *bool  `json:"screenshot"`
 	AllowFocusChange bool   `json:"allow_focus_change"`
 	Foreground       bool   `json:"foreground"`
+
+	// Quiet is of a program, for a step whose effect it reads back itself: the window is read
+	// neither before nor after, which took most of a step's time (2026-12-14). No tool
+	// describes it, and outside a program, or with a recording on, it does nothing.
+	Quiet bool `json:"quiet"`
 }
 
 // opts are the state options of a call whose listing is always a full one.
@@ -78,13 +101,13 @@ func (a appArgs) opts(action bool) stateOpts { return a.optsFor("", action) }
 // what changed since the session last looked. Unless the agent says otherwise, looking at
 // a window sends its screenshot; an action sends it only when the elements show no change.
 func (a appArgs) optsFor(session string, action bool) stateOpts {
-	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session}
+	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session, quiet: a.Quiet}
 	if a.Foreground {
 		o.ignored = "The app may have ignored the input, which came from the real pointer and keyboard: check the screenshot, or try another way."
 	}
 	switch {
 	case a.Screenshot != nil && *a.Screenshot:
-		o.shot = shotAlways
+		o.shot, o.asked = shotAlways, true
 	case a.Screenshot != nil:
 		o.shot = shotNever
 	case action:
@@ -102,6 +125,14 @@ const overviewDepth = 3
 // and the screenshot when it is sent.
 func (e *Engine) state(t target, note string, opt stateOpts) Result {
 	e.forgetClosed()
+	if opt.quiet {
+		e.prog.hadWindows(t, opt)
+		e.prog.actedAt = time.Now()
+		return Result{Text: note}
+	}
+	if e.prog != nil {
+		return e.prog.state(t, note, opt)
+	}
 	return e.present(e.observe(t, opt), note, opt)
 }
 
@@ -137,8 +168,13 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 	}
 	if !opt.action {
 		o.windows = otherWindows(t)
-	} else if front, err := resolveWindow(t.app, ""); err == nil && front.ID != t.win.ID && opt.probe == nil {
-		o.notes = append(o.notes, inFrontNote(front))
+	} else if opt.after != nil {
+		had := opt.after.before[t.app.PID]
+		if front, err := resolveWindow(t.app, ""); err == nil && front.ID != t.win.ID && had != nil {
+			if _, ok := had[front.ID]; !ok {
+				o.notes = append(o.notes, inFrontNote(front))
+			}
+		}
 	}
 	o.minimized = platform.AXWindowMinimized(t.app.PID, t.win.ID)
 	if o.minimized {
@@ -160,7 +196,7 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 			depth = overviewDepth
 		}
 		start := time.Now()
-		o.snap, o.axErr = platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, opt.scope, depth)
+		o.snap, o.axErr = treeOf(t.app.PID, t.win.ID, maxNodes, opt.scope, depth)
 		trace("ax snapshot", start)
 	}
 	capture := func() {
@@ -174,6 +210,7 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 	}
 
 	o.send = opt.shot == shotAlways
+	instead := false
 	if !opt.action && (o.send || opt.ocr == ocrOn) {
 		done := make(chan struct{})
 		go func() {
@@ -188,7 +225,11 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 			// The action returned before the app showed anything.
 			for deadline := time.Now().Add(opt.retry); o.snap != nil && time.Now().Before(deadline) &&
 				!opt.probe.treeChanged(o.snap) && sameWindows(opt.probe.windows, opt.probe.windowsNow()); readTree() {
-				time.Sleep(min(opt.retry, 100*time.Millisecond))
+				wait := min(opt.retry, 100*time.Millisecond)
+				if !opt.actedAt.IsZero() {
+					wait = min(wait, max(time.Until(opt.actedAt.Add(settleTime)), briefSettle))
+				}
+				time.Sleep(wait)
 			}
 		}
 		if opt.probe != nil {
@@ -198,7 +239,8 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 		if opt.shot == shotIfUnchanged && (opt.probe == nil || o.snap == nil || !opt.probe.treeChanged(o.snap)) {
 			o.send = true // the elements do not tell what happened; the picture has to
 		}
-		if o.send || opt.ocr == ocrOn || opt.probe != nil && opt.probe.png != nil {
+		instead = opt.ocr == ocrInstead && sparse(o.snap)
+		if o.send || opt.ocr == ocrOn || instead || opt.probe != nil && opt.probe.png != nil {
 			capture()
 		}
 		if opt.probe != nil && opt.probe.png != nil && platform.Quiet(t.app.PID) {
@@ -212,7 +254,7 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 		}
 	}
 
-	if o.png != nil && (opt.ocr == ocrOn || opt.ocr == ocrAuto && o.send && sparse(o.snap)) {
+	if o.png != nil && (opt.ocr == ocrOn || instead || opt.ocr != ocrOff && o.send && sparse(o.snap)) {
 		start := time.Now()
 		var err error
 		if o.ocr, err = recognize(o.png); err != nil {
@@ -234,6 +276,8 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 	return o
 }
 
+// inFrontNote is for a window that came during the action. One that was there before may be
+// the user's own.
 func inFrontNote(w platform.Window) string {
 	return fmt.Sprintf("Window %d %q is now in front of this app; pass window=%d to work in it.", w.ID, w.Title, w.ID)
 }
@@ -250,7 +294,7 @@ func (o *observation) followWindows(opt stateOpts) {
 			}
 		}
 	}
-	if opt.scope != 0 {
+	if opt.scope != 0 || p.windows == nil {
 		return
 	}
 	quiet := platform.Quiet(t.app.PID)
@@ -269,25 +313,29 @@ func (o *observation) followWindows(opt stateOpts) {
 		}
 		// A sheet or popover on its way shows in a window of its own first, with no elements
 		// (TextEdit, macOS 27.2, 2026-12-13).
-		if snap, err = platform.AXSnapshot(t.app.PID, front.ID, maxNodes, 0, 0); err == nil && len(snap.Nodes) > 0 || time.Now().After(deadline) {
+		if snap, err = treeOf(t.app.PID, front.ID, maxNodes, 0, 0); err == nil && len(snap.Nodes) > 0 || time.Now().After(deadline) {
 			break
 		}
 	}
 	open := p.windowsNow()
+	if open == nil {
+		return
+	}
 	_, still := open[t.win.ID]
-	still = still && o.snap != nil // a panel put away stays listed, without elements
+	// A panel put away stays listed, without elements; a busy app only does not answer for them.
+	still = still && (o.snap != nil || platform.AXWindowPresent(t.app.PID, t.win.ID))
 	other := target{app: t.app, win: front, view: NewView(front.X, front.Y, front.W, front.H)}
 	switch {
 	case !still && !quiet:
 		if snap == nil {
 			var err error
-			if snap, err = platform.AXSnapshot(t.app.PID, front.ID, maxNodes, 0, 0); err != nil {
+			if snap, err = treeOf(t.app.PID, front.ID, maxNodes, 0, 0); err != nil {
 				return
 			}
 		}
 		o.t, o.closed, o.snap, o.axErr = other, true, snap, nil
 		o.notes = append(o.notes, fmt.Sprintf("The window worked in is closed; this is window %d %q, in front now.", front.ID, front.Title))
-	case had && front.ID == p.front:
+	case had:
 	case snap != nil && len(snap.Nodes) > 0:
 		o.opened = &observation{t: other, snap: snap}
 		p.listed = front.ID
@@ -313,13 +361,14 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		note = strings.Replace(note, putBack, "", 1)
 		extra.notes = append(extra.notes, fmt.Sprintf("Note: %s is in front of the user's app now and has the keyboard: it, or the user, brought it there.", t.app.Name))
 	}
+	did := opt.did
 	var b strings.Builder
 	if note != "" {
 		b.WriteString(note + "\n")
 	}
 	if o.none {
 		fmt.Fprintf(&b, "Result: confirmed, window %d %q closed; the app has no other.\n", t.win.ID, t.win.Title)
-		return Result{Text: b.String()}
+		return Result{Text: b.String(), changed: told(true)}
 	}
 	switch {
 	case opt.verdict != "":
@@ -327,16 +376,18 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 	case o.closed: // the elements before were another window's
 		p := *opt.probe
 		p.unread, p.drop, p.field = false, false, 0
-		v := p.verdict(nil, nil, "")
-		if !strings.Contains(v, "confirmed") { // it is still listed, off screen
+		v, closed := p.verdict(nil, nil, "")
+		if did = told(true); closed == nil || !*closed { // it is still listed, off screen
 			v = "Result: confirmed, the window closed."
 		}
 		b.WriteString(v + "\n")
 	case opt.probe != nil:
-		b.WriteString(opt.probe.verdict(snap, o.png, opt.ignored) + "\n")
+		var v string
+		v, did = opt.probe.verdict(snap, o.png, opt.ignored)
+		b.WriteString(v + "\n")
 	}
 	if snap != nil && opt.scope == 0 && !opt.overview && opt.session != "" {
-		d, known := e.diffSince(opt.session, t.key(), snap.Nodes)
+		d, known := e.diffSince(opt.session, t.key(), snap)
 		if opt.action && known {
 			// The verdict above tells whether anything changed; this tells of the elements,
 			// when there is no verdict or they are as before. A window without elements (an
@@ -351,6 +402,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 				extra.brief = true
 			default:
 				extra.only, extra.gone, extra.brief = d.touched, d.gone, true
+				extra.count = opt.after != nil
 			}
 		}
 	}
@@ -360,11 +412,11 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 	}
 	if w := o.opened; w != nil {
 		if opt.session != "" {
-			e.diffSince(opt.session, w.t.key(), w.snap.Nodes)
+			e.diffSince(opt.session, w.t.key(), w.snap)
 		}
 		b.WriteString(stateText(w.t, w.snap, shotOmitted, stateExtra{second: true}))
 	}
-	r := Result{Text: b.String()}
+	r := Result{Text: b.String(), changed: did}
 	if o.send && o.png != nil {
 		png := o.png
 		if opt.annotate && o.snap != nil {
@@ -390,7 +442,7 @@ func sparse(s *platform.Snapshot) bool {
 }
 
 func otherWindows(t target) []platform.Window {
-	all, err := platform.Windows(t.app.PID)
+	all, err := windowsOf(t.app.PID)
 	if err != nil {
 		return nil
 	}
@@ -415,10 +467,25 @@ const (
 // settle gives the app a moment to react before the state is read back.
 func settle() { time.Sleep(settleTime) }
 
+// settleInput is settle for an action sent as events. A program looks anew before its next
+// step and waits there for what has not settled (program.read), so it goes on at the first
+// sign of a change. In a window that draws itself the elements show none.
+func (e *Engine) settleInput(opt *stateOpts) {
+	if e.prog != nil && (opt.quiet || opt.probe != nil && opt.probe.nodes.tells() && opt.probe.png == nil) {
+		settleDirect(opt)
+	} else {
+		settle()
+	}
+}
+
 // settleDirect is settle for an action delivered through accessibility: that call returns
 // once the app has handled it, so a short wait usually shows the result. If the elements
 // show no change yet, state waits out the rest of the usual time and reads once more.
 func settleDirect(opt *stateOpts) {
+	opt.actedAt = time.Now()
+	if opt.quiet {
+		return
+	}
 	time.Sleep(briefSettle)
 	opt.retry = settleTime - briefSettle
 }

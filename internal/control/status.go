@@ -135,6 +135,11 @@ func (c *Controller) statusAction(action, arg string) {
 			if err := agents.Connect(arg, c.push); err != nil {
 				log.Printf("connecting %s: %v", arg, err)
 			}
+			if arg == "codex" {
+				if err := c.syncCodexIntegration(); err != nil {
+					log.Printf("setting up Codex desktop: %v", err)
+				}
+			}
 		}()
 		return
 	case "agents_shown": // the window opened

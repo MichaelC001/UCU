@@ -40,6 +40,7 @@ type Node struct {
 	More      int      `json:"more"` // descendants left out by an overview
 	Unlisted  int      `json:"unlisted,omitempty"`
 	Window    uint32   `json:"window"`
+	Key       string   `json:"-"` // on Windows, of a window inside the window: no other one's, however alike
 	Folded    []int    `json:"-"` // ids of the elements a listing shows in this one's line
 }
 
@@ -102,6 +103,7 @@ type Window struct {
 	Onscreen bool    `json:"onscreen"`
 	Alpha    float64 `json:"alpha"`
 	Order    int     `json:"order"` // front-to-back position among all windows
+	Owner    uint32  `json:"-"`     // the window it belongs to, where the system tells (DialogWindows)
 	Popup    bool    `json:"-"`     // a list of suggestions under a field, which keeps the keys
 }
 
@@ -149,10 +151,18 @@ type DesktopItem struct {
 // Target identifies the window an input gesture is routed to.
 // OriginX/OriginY are the window's top-left in global points.
 type Target struct {
+	Before  func() error // after platform preparation, immediately before delivery
 	PID     int
 	Window  uint32
 	OriginX float64
 	OriginY float64
+}
+
+func (t Target) check() error {
+	if t.Before != nil {
+		return t.Before()
+	}
+	return nil
 }
 
 // PathPoint is a point of a press, in global points, At seconds after the button went down.
@@ -231,6 +241,11 @@ type TextBox struct {
 	W    int    `json:"w"`
 	H    int    `json:"h"`
 }
+
+// ErrNoAnswer: the app took a request and did not answer in time. It may be carrying it out
+// still, as when a press opened a message box, so the request is not made in another way: a
+// button was pressed a second time (2026-12-13).
+var ErrNoAnswer = errors.New("the app did not answer in time")
 
 // ErrQuiet is what accessibility functions return for such an app.
 var ErrQuiet = errors.New("UCU does not use accessibility with this app (it watches for automation): " +

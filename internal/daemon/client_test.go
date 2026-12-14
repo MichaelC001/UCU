@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -139,6 +140,9 @@ func TestUnknownRequestIsRefused(t *testing.T) {
 // Codex's app confines what it starts: UCU ran, could not be reached, and the agent was told
 // that it had not started (Windows, 2026-12-12).
 func TestUnreachableDaemonIsNotCalledStopped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not refuse a socket by its file's mode; test/windows/packaged checks it there")
+	}
 	fakeDaemon(t, nil)
 	lock, err := os.Create(filepath.Join(Dir(), lockName))
 	if err != nil {

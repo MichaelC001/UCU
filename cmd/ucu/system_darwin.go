@@ -62,3 +62,8 @@ func reveal(path string) { _ = exec.Command("/usr/bin/open", "-R", path).Run() }
 func loadSteps(dir string) string {
 	return l10n.F("The extension’s files are in %s\n1. In Chrome, open chrome://extensions and turn on Developer mode at the top right.\n2. Click Load unpacked and choose the folder above (in the chooser, Cmd+Shift+G lets you paste the path).", dir)
 }
+
+func runPlatformCommand(string) bool { return false }
+
+// systemCommand runs a command of this system alone; there is none.
+func systemCommand([]string) bool { return false }

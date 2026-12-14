@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ func TestBlankTargetNamesNoElement(t *testing.T) {
 // fakeField records the writes a password field gets; refuse lists the ways it refuses.
 type fakeField struct {
 	refuse map[string]bool
+	silent bool // it takes the text and does not answer
 	writes []string
 }
 
@@ -32,13 +34,16 @@ func (f *fakeField) write(way, line string) error {
 		return errors.New("refused")
 	}
 	f.writes = append(f.writes, way+":"+line)
+	if f.silent {
+		return fmt.Errorf("writing: %w", platform.ErrNoAnswer)
+	}
 	return nil
 }
 func (f *fakeField) insert(line string) error { return f.write("insert", line) }
 func (f *fakeField) splice(line string) error { return f.write("splice", line) }
-func (f *fakeField) keys(line string)         { _ = f.write("keys", line) }
+func (f *fakeField) keys(line string) error   { return f.write("keys", line) }
 func (f *fakeField) ready() error             { return nil }
-func (f *fakeField) enter()                   { f.writes = append(f.writes, "enter") }
+func (f *fakeField) enter() error             { f.writes = append(f.writes, "enter"); return nil }
 
 // A password field shows no value, so a write cannot be read back; retrying typed the
 // password two or three times. It is written once, by the first way it accepts.
@@ -71,6 +76,31 @@ func TestPasswordWrittenOnce(t *testing.T) {
 	}
 }
 
+// An app that does not answer in time may have done what it was asked. UCU then clicked a
+// button that had opened a message box once more (2026-12-13); a second way to write would
+// have the text in a field twice.
+func TestNothingIsDoneTwiceWithoutAnAnswer(t *testing.T) {
+	f := &fakeField{silent: true}
+	if _, err := writeSecret(f, false, "pw"); err == nil || !slices.Equal(f.writes, []string{"insert:pw"}) {
+		t.Errorf("a password: writes %v, %v", f.writes, err)
+	}
+	perform, click := axPerform, clickAt
+	defer func() { axPerform, clickAt = perform, click }()
+	clicks := 0
+	clickAt = func(platform.Target, float64, float64, int, int, bool, bool) error { clicks++; return nil }
+	button := &platform.Node{ID: 1, Role: "AXButton", Actions: []string{"AXPress"}}
+	for _, c := range []struct {
+		answer error
+		clicks int
+	}{{fmt.Errorf("invoke: %w", platform.ErrNoAnswer), 0}, {errors.New("refused"), 1}, {nil, 0}} {
+		clicks = 0
+		axPerform = func(platform.Target, int, string) error { return c.answer }
+		if how, err := deliverClick(target{}, 0, 0, button, false, 1, false); err != nil || clicks != c.clicks {
+			t.Errorf("a press answered with %v: clicked %d times more (%s, %v)", c.answer, clicks, how, err)
+		}
+	}
+}
+
 // fakeForm is a page with a user name and a password field whose focus a click on the
 // password field does not move. Keys go where the focus is.
 type fakeForm struct {
@@ -84,14 +114,15 @@ func (f *fakeForm) ready() error {
 	}
 	return nil
 }
-func (f *fakeForm) keys(line string) {
+func (f *fakeForm) keys(line string) error {
 	if f.focus == "user" {
 		f.user += line
 	} else {
 		f.password += line
 	}
+	return nil
 }
-func (f *fakeForm) enter() { f.keys("\n") }
+func (f *fakeForm) enter() error { return f.keys("\n") }
 
 // A page ignored the click on a password field, and the password went into the user name, in
 // the clear, and was reported as typed (2026-12-12). Keys, Return among them, are sent only

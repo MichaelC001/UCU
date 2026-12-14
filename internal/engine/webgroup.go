@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -19,28 +20,13 @@ import (
 // are still in its group are closed, and the group goes with them; a tab the user dragged
 // out of the group stays (integrations/chrome/groups.js).
 
-// sessionTabs is what the daemon knows of a session's tabs. The extension forgets its
-// groups when it reloads; this copy goes with every group command so the tabs stay
-// together.
+// sessionTabs is what the daemon knows of a session's tabs; its groups are in the hub.
 type sessionTabs struct {
 	mu     sync.Mutex
-	group  *int  // the session's tab group as last reported; nil when there is none
 	opened []int // the tabs it opened, closed when it ends if they are still in the group
 }
 
 var webSessions sync.Map // session -> *sessionTabs
-
-// knownGroup is the session's group id as last reported, nil when there is none.
-func knownGroup(session string) *int {
-	v, ok := webSessions.Load(session)
-	if !ok {
-		return nil
-	}
-	s := v.(*sessionTabs)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.group
-}
 
 // tabGroup describes the session's group to the extension.
 func (e *Engine) tabGroup(session string) browser.Group {
@@ -48,7 +34,7 @@ func (e *Engine) tabGroup(session string) browser.Group {
 	if e.cursor {
 		color = groupColor(platform.OverlayColor(session))
 	}
-	return browser.Group{Session: session, Title: control.Display(e.clientOf(session)), Color: color, ID: knownGroup(session)}
+	return browser.Group{Session: session, Title: control.Display(e.clientOf(session)), Color: color}
 }
 
 // keepTab records a tab the session opened and the group it went into, and says so
@@ -58,9 +44,6 @@ func keepTab(session string, opened browser.Opened) string {
 	s := v.(*sessionTabs)
 	s.mu.Lock()
 	s.opened = append(s.opened, opened.ID)
-	if opened.GroupID != nil {
-		s.group = opened.GroupID
-	}
 	s.mu.Unlock()
 	switch {
 	case opened.GroupID != nil:
@@ -73,12 +56,29 @@ func keepTab(session string, opened browser.Opened) string {
 
 // newTabsNote tells the agent about the tabs a click or typing opened, which stay in the
 // background.
-func newTabsNote(session string, opened []browser.Opened) string {
+func (e *Engine) newTabsNote(session string, opened []browser.Opened) string {
 	var b strings.Builder
 	for _, tab := range opened {
-		fmt.Fprintf(&b, "\nOpened tab %d in the background%s: %q — %s", tab.ID, keepTab(session, tab), clip(tab.Title, 80), tab.URL)
+		fmt.Fprintf(&b, "\nOpened tab %d in the background%s: %s", tab.ID, keepTab(session, tab), e.tabNamed(session, tab.Tab))
 	}
 	return b.String()
+}
+
+// tabNamed is as much of a tab as this client may know without having asked for its site, as
+// in the list of tabs (webTabs): a click may have led anywhere.
+func (e *Engine) tabNamed(session string, tab browser.Tab) string {
+	s, ok := siteOf(tab.Origin)
+	switch {
+	case !ok:
+		return "no web page yet"
+	case e.siteAllowed(session, tab.Origin):
+		return fmt.Sprintf("%q — %s", clip(tab.Title, 80), tab.URL)
+	case e.siteRefused(session, tab.Origin):
+		return "on a site the user keeps agents out of"
+	case e.ctl.Allowed(session, control.WindowTitles.ID):
+		return fmt.Sprintf("%q — %s (using it asks the user for the site)", clip(tab.Title, 80), s.name())
+	}
+	return "on a site this client was not given yet; using it asks the user"
 }
 
 // groupHues are the hues (degrees) of Chrome's tab group colors besides grey.
@@ -109,15 +109,16 @@ func groupColor(hue, saturation float64) string {
 // closeSessionTabs forgets the session's tabs and has the extension close those it opened
 // that are still in its group, which goes with them; other tabs in the group stay open.
 func (e *Engine) closeSessionTabs(session string) {
-	var group *int
 	var opened []int
 	if v, ok := webSessions.LoadAndDelete(session); ok {
 		s := v.(*sessionTabs)
 		s.mu.Lock()
-		group, opened = s.group, s.opened
+		opened = s.opened
 		s.mu.Unlock()
 	}
 	if e.Browser.Connected() {
-		_ = e.Browser.EndSession(session, group, opened)
+		e.unshow(shownBy(session, false), 0)
+		e.unshow(shownBy(session, true), 0)
+		_ = e.Browser.For(context.Background(), nil, nil).EndSession(session, opened)
 	}
 }

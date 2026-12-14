@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 // once the user pauses, because for that moment the user's keyboard and mouse are taken.
 // Real clicks land on whatever is on screen, so every point fn will press must lie on
 // the target's own window once it is in front. Real keys go to whatever is in front, so fn
-// sends each only while t.keysHere, and returns its error otherwise: the user has gone
+// sends each only while the target still has the keyboard, and returns its error otherwise: the user has gone
 // elsewhere, and stays there.
 func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) error {
 	// Points outside the window frame are refused before anything is brought forward.
@@ -24,11 +25,11 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 			return fmt.Errorf("point (%.0f,%.0f) is outside the window of %s (scroll the element into view first); nothing was sent", p[0], p[1], t.app.Name)
 		}
 	}
-	e.fg.Lock() // one call at a time may hold the real keyboard and mouse
-	defer e.fg.Unlock()
-	if err := waitUserIdle(); err != nil {
+	letGo, err := e.lockFront()
+	if err != nil {
 		return err
 	}
+	defer letGo()
 	if err := platform.AdminHoldsInput(); err != nil {
 		return err
 	}
@@ -65,8 +66,12 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 		}
 		return fmt.Errorf("point (%.0f,%.0f) is not on the window of %s (scrolled out of view, outside the window, or covered); nothing was sent", points[at][0], points[at][1], t.app.Name)
 	}
+	if err := e.ended(); err != nil { // it took its time to come forward
+		prev.restoreAfter(t)
+		return fmt.Errorf("%w; nothing was sent", err)
+	}
 	end := platform.KeysOnlyTo(t.app.PID)
-	err := fn()
+	err = fn()
 	time.Sleep(150 * time.Millisecond)
 	end()
 	if err == nil && platform.KeysKept() > 0 {
@@ -93,19 +98,77 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 	return err
 }
 
+// lockFront waits for the real keyboard and mouse, which one call at a time may hold, and for
+// the user to pause. Meanwhile they may have paused the agents, or shut them out of the app:
+// a click that had waited for another call's long press went out all the same.
+func (e *Engine) lockFront() (letGo func(), err error) {
+	for got := false; !got; {
+		select {
+		case e.fg <- struct{}{}:
+			got = true
+		case <-time.After(100 * time.Millisecond):
+			if err := e.ended(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	letGo = func() { <-e.fg }
+	if err := e.waitUserIdle(); err != nil {
+		letGo()
+		return nil, err
+	}
+	return letGo, nil
+}
+
+// maxClicks is the most clicks at one spot that have a meaning of their own.
+const maxClicks = 3
+
+// frontClick clicks with the real pointer, and looks before each click whether it still goes
+// where the first went: one that closes the window leaves the next to what was under it.
+func (e *Engine) frontClick(t target, x, y float64, button, count int) error {
+	if t.ended == nil {
+		t.ended = e.ended
+	}
+	t.atPoint()
+	placePointer(x, y)
+	first := windowThere(x, y) // perhaps a menu or a popover of the window's, open over it
+	for i := range count {
+		err := t.beforePoint(x, y)
+		if there := windowThere(x, y); err == nil && (there != first || there != t.win.ID && windowApart(t, there)) {
+			err = errCovered
+		}
+		if err != nil {
+			return fmt.Errorf("%w; %d of the %d clicks were made", err, i, count)
+		}
+		hidClick(x, y, button, i+1)
+	}
+	return nil
+}
+
+// What clicks in front; variables for tests.
+var (
+	hidClick      = platform.ClickHere
+	placePointer  = platform.PlacePointer
+	pointerNow    = platform.MouseLocation
+	keyboardStays = platform.KeyboardStaysIn
+	windowThere   = platform.WindowAt
+	windowApart   = func(t target, other uint32) bool {
+		if platform.BelongsTo(t.app.PID, t.win.ID, other) {
+			return false
+		}
+		wins, _ := windowsBefore(t.app.PID) // in full screen a window's toolbar is a window too
+		return !slices.ContainsFunc(wins, func(w platform.Window) bool { return w.ID == other && toolbarStrip(w, wins) })
+	}
+	frontTakes = func(t target, x, y float64) bool {
+		return platform.KeyboardStaysIn(t.app.PID, t.win.ID) && platform.PointIn(t.app.PID, t.win.ID, x, y)
+	}
+)
+
 const keysKept = "not all of the keys reached the app: something else in it or beside it had the keyboard"
 
-var errLeft = errors.New("another window came in front meanwhile, perhaps the user's, and is left there")
+var errCovered = errors.New("another window is over that place now")
 
-// keysHere tells why real keys would not go to the target any more. With two windows of one
-// browser the app in front is the right one, and the window may be the user's: asked for the
-// app alone, text for the window behind could go into theirs (2026-12-12).
-func (t target) keysHere() error {
-	if platform.KeysKept() == 0 && platform.KeyboardStaysIn(t.app.PID, t.win.ID) {
-		return nil
-	}
-	return errLeft
-}
+var errLeft = errors.New("another window came in front meanwhile, perhaps the user's, and is left there")
 
 // front is where the user's keyboard is: the app, and where the system goes by windows the
 // window of it. Going back to the app alone brought another of the user's terminals forward
@@ -153,24 +216,29 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 			return fmt.Errorf("the keyboard layout cannot type a character of the password")
 		}
 	}
-	t := target{app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
+	t := target{ended: e.ended, app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
 	return e.inForeground(t, points, func() error {
-		// The dialog's own window, not only its app's: a dialog closed meanwhile leaves the
-		// app's main window there, and a password must never be typed into it.
-		for _, p := range points {
-			if !platform.WindowTakesPoint(d.Window, p[0], p[1]) {
-				return fmt.Errorf("point (%.0f,%.0f) is not on the dialog's window; nothing was sent", p[0], p[1])
-			}
-		}
 		for i, p := range points {
-			platform.HIDClick(p[0], p[1], 0, 1)
+			if windowThere(p[0], p[1]) != d.Window {
+				return errCovered
+			}
+			if err := e.frontClick(t, p[0], p[1], 0, 1); err != nil {
+				return err
+			}
 			time.Sleep(150 * time.Millisecond)
 			if i == 0 && password != "" {
+				t.stays = t.dialogFocus(p[0], p[1])
 				if a, ok := keymap["a"]; ok { // over what an earlier try left there
+					if err := t.beforeKey(a.Code, true); err != nil {
+						return err
+					}
 					platform.HIDCombo(a.Code, platform.ShortcutFlag)
 					time.Sleep(60 * time.Millisecond)
 				}
 				for _, r := range password {
+					if err := t.beforeKey(-1, true); err != nil {
+						return err
+					}
 					ks := keymap[string(r)]
 					platform.HIDCombo(ks.Code, ks.Flags)
 					time.Sleep(8 * time.Millisecond)
@@ -180,6 +248,35 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 		}
 		return nil
 	})
+}
+
+// Hosted dialogs often expose no accessibility field. Follow secure event input
+// and stop on physical interaction even when no element is available.
+var secureEntry = platform.SecureEntry
+var interrupted = platform.InputInterrupted
+
+func (t target) dialogFocus(x, y float64) func() error {
+	var field *platform.Node
+	protected := false
+	return func() error {
+		at := focusedIn(t.app.PID, t.win.ID)
+		secure := secureEntry()
+		for deadline := time.Now().Add(time.Second); field == nil && !protected && !secure && !secret(at) && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond) // the click may take a moment to give it the focus
+			at, secure = focusedIn(t.app.PID, t.win.ID), secureEntry()
+		}
+		if interrupted() || !frontTakes(t, x, y) || protected && !secure || field != nil && !sameFocus(field, at) || at != nil && at.TextInput && !secret(at) {
+			return errors.New("the keyboard focus left the dialog password field")
+		}
+		if secret(at) {
+			field = at
+		}
+		protected = secure
+		if field == nil && !secure {
+			return errors.New("could not confirm protected input in the dialog")
+		}
+		return nil
+	}
 }
 
 const (
@@ -192,9 +289,19 @@ const (
 // clipboard is restored after the paste. Every key is looked up before the first is sent,
 // so a character the layout lacks types nothing.
 func typeForeground(t target, text string) error {
+	runes := []rune(text)
 	before := func(i int) error {
-		if err := t.keysHere(); err != nil {
-			return fmt.Errorf("%w; %d of the %d characters were typed, the rest was not", err, i-platform.KeysKept(), len([]rune(text)))
+		var err error
+		if i > 0 {
+			t.presses.after(keyOf(runes[i-1]), runes[i-1] == '\t')
+		}
+		code := -1
+		if i < len(runes) {
+			code = keyOf(runes[i]).Code
+		}
+		err = t.beforeKey(code, true)
+		if err != nil {
+			return fmt.Errorf("%w; %d of the %d characters were typed, the rest was not", err, i-platform.KeysKept(), len(runes))
 		}
 		return nil
 	}
@@ -203,13 +310,13 @@ func typeForeground(t target, text string) error {
 	}
 	keymap := platform.Keymap()
 	lines := strings.Contains(text, lineSeparator) // no key has it, and a paste breaks lines without sending
-	if !platform.InputMethodEnabled() && !lines {
+	if secret(t.field) || !platform.InputMethodEnabled() && !lines {
 		for _, r := range text {
 			if _, ok := keymap[string(r)]; !ok && r != '\n' {
-				return fmt.Errorf("the keyboard layout cannot type %q in the foreground; leave out foreground", string(r))
+				return errors.New("the keyboard layout cannot type a character in the foreground; leave out foreground")
 			}
 		}
-		for i, r := range []rune(text) {
+		for i, r := range runes {
 			if err := before(i); err != nil {
 				return err
 			}
@@ -222,7 +329,7 @@ func typeForeground(t target, text string) error {
 			time.Sleep(8 * time.Millisecond)
 		}
 		if platform.KeysKept() > 0 {
-			return before(len([]rune(text)))
+			return before(len(runes))
 		}
 		return nil
 	}
@@ -233,10 +340,13 @@ func typeForeground(t target, text string) error {
 	if !ok || !platform.ClipboardPut(strings.ReplaceAll(text, lineSeparator, "\n")) {
 		return fmt.Errorf("could not paste the text")
 	}
+	defer platform.ClipboardRestore()
 	was := focusedValue(t)
+	if err := before(0); err != nil {
+		return err
+	}
 	platform.HIDCombo(v.Code, platform.ShortcutFlag)
 	awaitPaste(t, was)
-	platform.ClipboardRestore()
 	return nil
 }
 

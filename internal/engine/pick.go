@@ -21,8 +21,9 @@ import (
 // press, which would open a list or a calendar.
 type pickKeys struct{ t target }
 
-func (k pickKeys) focus(n *platform.Node) error {
-	if err := platform.AXFocus(k.t.app.PID, k.t.win.ID, n.ID); err != nil {
+func (k *pickKeys) focus(n *platform.Node) error {
+	k.t.field = n
+	if err := k.t.inputFor(n).AXFocus(n.ID); err != nil {
 		return err
 	}
 	for deadline := time.Now().Add(500 * time.Millisecond); ; time.Sleep(30 * time.Millisecond) {
@@ -36,18 +37,30 @@ func (k pickKeys) focus(n *platform.Node) error {
 }
 
 // text sends one character per key event: a list goes by the first of each.
-func (k pickKeys) text(s string) {
+func (k pickKeys) text(s string) error {
 	for _, r := range s {
-		platform.UnicodeEvent(k.t.app.PID, string(r))
+		to, err := k.t.keyRoute(-1, true)
+		if err != nil {
+			return err
+		}
+		unicodeEvent(to, string(r))
 		time.Sleep(12 * time.Millisecond)
 	}
+	return nil
 }
 
-func (k pickKeys) press(name string) {
-	if c, err := ParseKey(name, nil); err == nil {
-		pressCombo(k.t.app.PID, c)
-		time.Sleep(20 * time.Millisecond)
+func (k pickKeys) press(name string) error {
+	c, err := ParseKey(name, nil)
+	if err != nil {
+		return err
 	}
+	to, err := k.t.keyRoute(c.Code, false)
+	if err != nil {
+		return err
+	}
+	pressCombo(to, c)
+	time.Sleep(20 * time.Millisecond)
+	return nil
 }
 
 // shows waits for a control's value to be one that ok accepts, and returns the last seen. A
@@ -101,7 +114,9 @@ func (k pickKeys) choose(n *platform.Node, want string) error {
 	}
 	// Typed again, a name goes on from the option it found, past a longer one that begins
 	// the same.
-	k.text(want)
+	if err := k.text(want); err != nil {
+		return err
+	}
 	now, chosen := k.shows(n, is(want))
 	if chosen {
 		return nil
@@ -115,7 +130,9 @@ func (k pickKeys) choose(n *platform.Node, want string) error {
 		if err := k.focus(n); err != nil {
 			return err
 		}
-		k.text(name)
+		if err := k.text(name); err != nil {
+			return err
+		}
 		now, chosen = k.shows(n, is(name))
 		return nil
 	}
@@ -371,15 +388,25 @@ func (k pickKeys) part(p datePart) error {
 	}
 	switch {
 	case p.none:
-		k.press("BackSpace")
+		if err := k.press("BackSpace"); err != nil {
+			return err
+		}
 	case n.Min == 1 && n.Max == 2: // the half of the day, named in the browser's language
-		k.press("BackSpace")
-		k.press(map[int]string{1: "Up", 2: "Down"}[p.want])
+		if err := k.press("BackSpace"); err != nil {
+			return err
+		}
+		if err := k.press(map[int]string{1: "Up", 2: "Down"}[p.want]); err != nil {
+			return err
+		}
 	default:
 		if typedInto {
-			k.press("BackSpace")
+			if err := k.press("BackSpace"); err != nil {
+				return err
+			}
 		}
-		k.text(strconv.Itoa(p.want))
+		if err := k.text(strconv.Itoa(p.want)); err != nil {
+			return err
+		}
 	}
 	if v, ok := k.shows(n, is); !ok {
 		return fmt.Errorf("%s shows %q after %d was typed; the parts before it are filled in", describe(n, k.t, 0, 0), v, p.want)
@@ -399,7 +426,7 @@ func (k pickKeys) pick(n *platform.Node, value string) (how func() error, handle
 	if n.Role == "AXIncrementor" && n.Web { // a box for a number takes the write, a part of a date does not
 		if want, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
 			return func() error {
-				if platform.AXSetValue(k.t.app.PID, k.t.win.ID, n.ID, value) == nil {
+				if k.t.inputFor(n).AXSetValue(n.ID, value) == nil {
 					if _, ok := k.shows(n, func(v string) bool { return v == strconv.Itoa(want) }); ok {
 						return nil
 					}
@@ -411,13 +438,53 @@ func (k pickKeys) pick(n *platform.Node, value string) (how func() error, handle
 	return nil, false
 }
 
+// ownList is whether the element is a drop-down list of Windows' own toolkits, which take no
+// value: Calculator's list of units said it does not support one (2026-12-13).
+func ownList(n *platform.Node) bool {
+	return writesWhole && !n.Web && (n.Role == "AXPopUpButton" || n.Role == "AXComboBox" && !n.TextInput)
+}
+
+// chooseOwn chooses an option of such a list, and sees that it is chosen where the list tells.
+func chooseOwn(t target, n *platform.Node, option string) error {
+	if err := t.inputFor(n).AXChoose(n.ID, option); err != nil {
+		return err
+	}
+	_, err := waitChosen(t, n, option)
+	return err
+}
+
+// errChoiceUntold is for a list that took the option and does not tell what it has chosen.
+var errChoiceUntold = errors.New("the list does not tell what it has chosen, so look whether it did")
+
+var chosenItem = platform.AXChosen
+
+func waitChosen(t target, n *platform.Node, option string) (string, error) {
+	for deadline := time.Now().Add(1500 * time.Millisecond); ; time.Sleep(60 * time.Millisecond) {
+		if t.ended != nil {
+			if err := t.ended(); err != nil {
+				return "", err
+			}
+		}
+		now, ok := chosenItem(t.app.PID, t.win.ID, n.ID)
+		if ok && strings.EqualFold(strings.TrimSpace(now), strings.TrimSpace(option)) {
+			return now, nil
+		}
+		if time.Now().After(deadline) {
+			if !ok {
+				return "", errChoiceUntold
+			}
+			return "", fmt.Errorf("the list shows %q, expected %q", clip(now, 60), clip(option, 60))
+		}
+	}
+}
+
 // setByKeys carries out what pick found.
 func (e *Engine) setByKeys(session string, t target, n *platform.Node, a setValueArgs, pick func() error) Result {
 	beside, err := e.takeFront(t, &a.appArgs, focusNeed{what: "Choosing a value here", web: "browser_type"})
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	opt := a.optsFor(session, true)
+	opt, partial := a.optsFor(session, true), ""
 	e.begin(t, 0, 0, false, &opt)
 	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, t.win.ID)
 	if a.Foreground {
@@ -425,12 +492,20 @@ func (e *Engine) setByKeys(session string, t target, n *platform.Node, a setValu
 	} else {
 		err = pick()
 	}
+	if errors.Is(err, errChoiceUntold) {
+		partial = fmt.Sprintf("%q was chosen in %s, but %v", clip(a.Value, 40), describe(n, t, 0, 0), err)
+		opt.verdict, err = fmt.Sprintf("Result: not confirmed: %v.", err), nil
+	}
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}
-	settle()
-	return e.state(t, fmt.Sprintf("Set the value of %s.%s", describe(n, t, 0, 0), beside), opt)
+	if !opt.quiet {
+		settle()
+	}
+	r := e.state(t, fmt.Sprintf("Set the value of %s.%s", describe(n, t, 0, 0), beside), opt)
+	r.partial = partial
+	return r
 }
 
 // byHand says how to set a control of a page that kept its value.
@@ -438,5 +513,5 @@ func byHand(n *platform.Node) string {
 	if n.Role == "AXSlider" {
 		return "Click the place on it that stands for the value, then press_key Left or Right to the exact one; or drag its handle."
 	}
-	return "Use it as a person does: click it, then click or type what it offers."
+	return "It may take it as from a person: click it, then click or type what it offers."
 }

@@ -1,0 +1,26 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>夏令营报名表</title><link rel="stylesheet" href="style.css"></head><body>
+<h1>夏令营报名表</h1>
+<form id="form">
+<label>姓名<input name="name" required></label>
+<label>年龄<input name="age" type="number" required></label>
+<label>出发日期<input name="date" type="date" required></label>
+<label>营地<select name="camp"><option value="">请选择</option><option>海边营</option><option>森林营</option><option>雪山营</option></select></label>
+<label>家长电话<input name="phone" type="tel" required></label>
+<label>邮箱<input name="email" type="email" required></label>
+<label>饮食说明<textarea name="diet" rows="3"></textarea></label>
+<label><input type="checkbox" name="bus"> 需要接送</label>
+<label><input type="checkbox" name="photo"> 同意拍照</label>
+<button>提交报名</button>
+</form>
+<p id="done" role="status"></p>
+<script src="common.js"></script>
+<script>
+const form = document.getElementById("form");
+form.addEventListener("input", (e) => log("input", { field: e.target.name }, e));
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  log("signup", { data }, e);
+  document.getElementById("done").textContent = `已收到 ${data.name} 的报名`;
+});
+</script></body></html>

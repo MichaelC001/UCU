@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>ucu</title>
+<style>body { font: 16px sans-serif; margin: 24px } p { margin: 12px 0 }</style>
+<h1 id="h"></h1>
+<p><button id="count" type="button">Count up</button> <button id="leave" type="button">Leave</button>
+<label><input id="part" type="checkbox">Take part</label>
+<p><input id="name" aria-label="Name field"> <select id="city" aria-label="City"><option>北京<option>上海<option>广州</select> <input id="day" type="date" aria-label="Day">
+<p><textarea id="note" rows="5" cols="40" aria-label="Note field"></textarea>
+<div id="editor" contenteditable="true" role="textbox" aria-label="Editor" style="border: 1px solid; min-height: 40px"></div>
+<p id="row">Row 1 of 9</p>
+<form><input type="hidden" name="w" id="w"><input name="mail" aria-label="Mail field"> <button>Go on</button></form>
+<p><input id="restless" aria-label="Restless field"> <input id="closed" aria-label="Closed field" disabled></p>
+<script>
+const page = new URLSearchParams(location.search).get("w")
+const send = (event, value) => fetch("/event", { method: "POST", body: JSON.stringify({ Page: page, Event: event, Value: String(value) }) })
+send("opened", new URLSearchParams(location.search).get("n"))
+const $ = id => document.getElementById(id)
+document.title = "ucu " + page
+$("h").textContent = "Window " + page
+$("w").value = page
+let n = 0
+$("count").onclick = () => send("count", ++n)
+$("leave").onclick = () => { document.activeElement.blur(); send("left", "") }
+$("part").onchange = e => send("part", e.target.checked)
+$("editor").oninput = e => send("editor", e.target.innerText)
+for (const id of ["name", "city", "day", "note"]) $(id).oninput = e => send(id, e.target.value)
+$("restless").onfocus = () => setTimeout(() => $("name").focus(), 0)
+$("restless").oninput = e => send("restless", e.target.value)
+let row = 1
+addEventListener("keydown", e => {
+  if (e.key == "j") row++
+  $("row").textContent = `Row ${row} of 9` // written anew, also by keys that move nothing
+  send("key", (e.shiftKey ? "shift+" : "") + e.key)
+  if (e.code) send("code", (e.shiftKey ? "shift+" : "") + e.code)
+})
+</script>

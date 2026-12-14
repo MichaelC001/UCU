@@ -37,3 +37,5 @@ func BrowserPID(args []string) int { return os.Getppid() }
 func BundledExtension(exe string) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(exe)), "Resources", "chrome-extension")
 }
+
+const browserWithoutExtension = ""

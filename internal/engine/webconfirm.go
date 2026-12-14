@@ -4,43 +4,86 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 
 	"ucu/internal/browser"
 	"ucu/internal/control"
 	"ucu/internal/l10n"
 )
 
+// webAgreed is what the user was asked about one action: whether at all, and the label of what
+// is hard to undo, "" for none.
+type webAgreed struct {
+	asked bool
+	label string
+}
+
 // webConfirm asks the user before a click or typing in a tab, as before one in an app
-// (gate.go): a click on an element whose name says it is hard to undo (delete, send,
-// buy), and any click or typing on a page that looks like checkout or payment. address
-// is the tab's; the element's name is read from the page.
-func (e *Engine) webConfirm(session string, at browser.At, address string, element int, click bool) error {
-	if e.ctl == nil {
-		return nil
+// (gate.go): a click on an element whose name says it is hard to undo (delete, send, buy),
+// Return in a field whose form such a button sends, and any click or typing on a page that
+// looks like checkout or payment. What was judged goes with the command (At.Expect). Should
+// the page have made another thing of the element by then, it is judged anew (again), unless
+// the user was asked: their answer is for the element as they saw it, in its row, on that page.
+func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, element int, kind webAction) (agreed webAgreed, err error) {
+	is, err := e.web(session).Subject(*at, element)
+	if err != nil {
+		return agreed, err
 	}
 	name := ""
-	if click {
-		var err error
-		if name, err = e.Browser.Name(at, element); err != nil {
-			return err
-		}
+	switch kind {
+	case actClick:
+		name = is.Name
+	case actSubmit:
+		name = is.Submit
 	}
-	label, page := webRisk(name, address)
-	if label == "" && page == "" {
-		return nil
+	about := ""
+	if is.About != nil {
+		about = *is.About
+	}
+	// A go-ahead given while the user was away lets one retry of just this through.
+	what := fmt.Sprintf("click %q, element %d of tab %d, on %s", clip(name, 40), element, at.TabID, is.URL)
+	if about != "" {
+		what += fmt.Sprintf(" in %q", clip(about, 120))
+	}
+	agreed, err = e.webAsk(session, *at, name, what, tab.URL, is.URL)
+	if !agreed.asked {
+		is.About = nil
+	}
+	at.Expect = &is
+	return agreed, err
+}
+
+// again is whether an action that failed as its element had turned into something else is
+// judged anew: not often, not once the user was asked, and not with a password that may show in
+// what its field has become.
+func (a webAgreed) again(err error, is *browser.Subject, try int) bool {
+	return browser.Code(err) == browser.Changed && !a.asked && try < 3 && (is == nil || is.Kind != "password")
+}
+
+var askRisky = (*control.Controller).ConfirmRisky // a variable for tests
+
+// webAsk asks for what is known: the name of what is to be clicked, "" for none, what that is
+// in the agent's words, and the addresses of the tab and of the document that is in.
+func (e *Engine) webAsk(session string, at browser.At, name, what string, addresses ...string) (agreed webAgreed, err error) {
+	if e.ctl == nil {
+		return agreed, nil
 	}
 	s, _ := siteOf(at.ExpectOrigin)
-	client, badge := e.clientOf(session), e.browserPath()
-	if label != "" {
+	client, badge := e.clientOf(session), e.browserPath(at.TabID)
+	if label, _ := webRisk(name, ""); label != "" {
+		agreed = webAgreed{true, name}
 		title := l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
-		if err := e.ctl.ConfirmRisky(e.ctx, session, client, title, fmt.Sprintf("click %q", label), badge, nil); err != nil {
-			return err
+		if err := e.heard(time.Now(), askRisky(e.ctl, e.ctx, session, client, title, what, badge, nil)); err != nil {
+			return agreed, err
 		}
 	}
-	if page != "" {
-		return e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, nil)
+	for _, address := range addresses {
+		if _, page := webRisk("", address); page != "" {
+			agreed.asked = true
+			return agreed, e.heard(time.Now(), e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, nil))
+		}
 	}
-	return nil
+	return agreed, nil
 }
 
 // webRisk is what an action in a tab needs confirmed: the label of a click on an element
@@ -60,8 +103,8 @@ func webRisk(name, address string) (label, page string) {
 }
 
 // browserPath is the browser's app, shown in the corner of a confirmation; "" when unknown.
-func (e *Engine) browserPath() string {
-	pid := e.Browser.PID()
+func (e *Engine) browserPath(tab int) string {
+	pid := e.Browser.PIDOf(tab)
 	if pid == 0 {
 		return ""
 	}

@@ -5,3 +5,4 @@ bin/
 test/e2e/.cache/
 build/
 dist/
+cmd/ucu/rsrc_windows_*.syso

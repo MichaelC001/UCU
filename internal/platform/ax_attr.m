@@ -127,6 +127,7 @@ NSDictionary *ucu_element_json(AXUIElementRef el, int ident, BOOL web) {
                                            ucu_value_json(ucu_attr(el, kAXValueAttribute), role, subrole),
                                            ucu_frame(el), ucu_actions(el), web);
     if ([ucu_attr(el, kAXFocusedAttribute) boolValue]) n[@"focused"] = @YES;
+    if ([ucu_attr(el, kAXEnabledAttribute) isEqual:@NO]) n[@"disabled"] = @YES;
     n[@"window"] = @(ucu_window_id_of(el));
     return n;
 }

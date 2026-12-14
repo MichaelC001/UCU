@@ -143,4 +143,7 @@ static inline double ucu_primary_height(void) {
     return screens.count ? ((NSScreen *)screens[0]).frame.size.height : 0;
 }
 
+
+int ucu_candidates_near(CGRect caret); // keymap.m
+NSDictionary *ucu_window_info(uint32_t wid); // app.m
 #endif

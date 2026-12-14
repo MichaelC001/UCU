@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #import "bridge.h"
 #import "util.h"
+#import <libproc.h>
 
 static char *ucu_keymap_json_main(void) {
     TISInputSourceRef src = TISCopyCurrentKeyboardLayoutInputSource();
@@ -69,4 +70,29 @@ int ucu_input_method_enabled(void) {
     __block int out = 0;
     ucu_main_sync(^{ out = ucu_input_method_enabled_main(); });
     return out;
+}
+
+// Whether the window with the words the current input method offers is open at the caret. An
+// input method may show other windows elsewhere, such as its status bar.
+int ucu_candidates_near(CGRect caret) {
+    UCU_POOL;
+    __block NSString *bundle = nil;
+    ucu_main_sync(^{
+        TISInputSourceRef src = TISCopyCurrentKeyboardInputSource();
+        CFStringRef type = src ? TISGetInputSourceProperty(src, kTISPropertyInputSourceType) : NULL;
+        if (type && !CFEqual(type, kTISTypeKeyboardLayout)) bundle = [(__bridge NSString *)TISGetInputSourceProperty(src, kTISPropertyBundleID) copy];
+        if (src) CFRelease(src);
+    });
+    if (!bundle) return 0;
+    NSString *home = [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle].firstObject.bundleURL.path;
+    if (!home) return 0;
+    CGRect around = CGRectInset(caret, -50, -50);
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *w in windows) {
+        CGRect r;
+        if ([w[(id)kCGWindowLayer] intValue] <= 0 || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r) || !CGRectIntersectsRect(r, around)) continue;
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        if (proc_pidpath([w[(id)kCGWindowOwnerPID] intValue], path, sizeof path) > 0 && [@(path) hasPrefix:home]) return 1;
+    }
+    return 0;
 }

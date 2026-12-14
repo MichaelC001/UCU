@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,7 +75,7 @@ func (e *Engine) listApps() Result {
 	for _, a := range apps {
 		b.WriteString(appLine(a, len(wins[a.PID]), front) + "\n")
 	}
-	b.WriteString("For the windows' titles, of every app at once, call list_windows without app: the user is asked once at most.\n")
+	b.WriteString("get_app_state reads an app's window and names its others.\n")
 	return Result{Text: b.String()}
 }
 
@@ -130,6 +131,9 @@ func (e *Engine) listWindows(a appArgs) Result {
 	}
 	sort.Slice(wins, func(i, j int) bool { return wins[i].Order < wins[j].Order })
 	var b strings.Builder
+	if e.prog != nil {
+		e.prog.listed = slices.DeleteFunc(slices.Clone(wins), func(w platform.Window) bool { return !usableWindow(w) })
+	}
 	fmt.Fprintf(&b, "Windows of %s (pid %d), front to back:\n", app.Name, app.PID)
 	for _, w := range wins {
 		if !usableWindow(w) {
@@ -152,7 +156,7 @@ func (e *Engine) openApp(session string, a openArgs) Result {
 	// Apps that activate themselves on launch (Chromium, Electron) start only once the
 	// user pauses; any app that takes the keyboard anyway is sent back behind theirs.
 	if _, err := resolveApp(a.App); err != nil && platform.SelfActivates(a.App) { // not running yet
-		if err := waitUserIdle(); err != nil {
+		if err := e.waitUserIdle(); err != nil {
 			return errorResult("%v", err)
 		}
 	}
@@ -181,18 +185,28 @@ func (e *Engine) openApp(session string, a openArgs) Result {
 	if window != 0 {
 		windowSpec = strconv.Itoa(int(window))
 	}
+	started, _ := resolveApp(pidSpec)
 	start, asked := time.Now(), false
-	for deadline := start.Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+	for deadline := start.Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		giveBack()
-		if !asked && time.Since(start) > 1500*time.Millisecond {
+		if since := time.Since(start); !asked && (since > 1500*time.Millisecond || since > 500*time.Millisecond && platform.Launched(pid)) {
 			// Started from the background, TextEdit shows nothing until asked once more, as a
-			// click on its Dock icon does (macOS 27.2, 2026-12-13).
+			// click on its Dock icon does (macOS 27.2, 2026-12-13). One that has started and is to
+			// show a window by itself has done so half a second later.
 			asked = true
 			if app, err := resolveApp(pidSpec); err == nil {
 				reopen(app)
 			}
 		}
-		if t, err := targetNoReopen(pidSpec, windowSpec); err == nil {
+		t, err := targetNoReopen(pidSpec, windowSpec)
+		if err != nil && windowSpec == "" && !platform.LaunchAsksRunning && started.BundleID != "" && time.Since(start) > time.Second {
+			// On Windows the process that started may leave the window to another of the app's.
+			if t, err = targetNoReopen(started.BundleID, ""); err == nil && t.app.BundleID != started.BundleID {
+				continue
+			}
+		}
+		if err == nil {
+			pid = t.app.PID
 			time.Sleep(300 * time.Millisecond)
 			giveBack()
 			if err := e.admitOpened(session, t.app); err != nil {
@@ -220,7 +234,7 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 	if isDesktop(a.App) {
 		return e.desktopPress(session, int(a.Element), a.Action, a.AllowFocusChange)
 	}
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -233,7 +247,7 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 	}
 	opening := strings.EqualFold(strings.TrimPrefix(a.Action, "AX"), "ShowMenu")
 	if opening {
-		if err := focusGate(a.AllowFocusChange, "ShowMenu opens a menu, which"); err != nil {
+		if err := e.focusGate(a.AllowFocusChange, "ShowMenu opens a menu, which"); err != nil {
 			return errorResult("%v", err)
 		}
 	}
@@ -259,7 +273,8 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 	if n.Web && !opening {
 		platform.PageTakesKeys(t.win.ID)
 	}
-	if err := platform.AXPerform(t.app.PID, t.win.ID, n.ID, a.Action); err != nil {
+	took, err := performed(axPerform(t.inputFor(n), n.ID, a.Action))
+	if err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}
@@ -268,7 +283,7 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 		e.menus.arm(t.app.PID, session)
 	}
 	settleDirect(&opt)
-	return e.state(t, fmt.Sprintf("Performed %s on %s.", a.Action, describe(n, t, 0, 0)), opt)
+	return e.state(t, fmt.Sprintf("Performed %s on %s%s.", a.Action, describe(n, t, 0, 0), took), opt)
 }
 
 type menuArgs struct {
@@ -277,7 +292,7 @@ type menuArgs struct {
 }
 
 func (e *Engine) invokeMenu(session string, a menuArgs) Result {
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		// The menu bar belongs to the app, so a windowless app (just launched, or with
 		// its last document closed) can still be asked for "File > New".
@@ -305,7 +320,7 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 		// An active app refreshes which items apply to its document and selection.
 		err = e.inForeground(t, nil, func() error {
 			for deadline := time.Now().Add(600 * time.Millisecond); ; time.Sleep(100 * time.Millisecond) {
-				if err := platform.AXMenu(t.app.PID, path); err != platform.ErrMenuDisabled || time.Now().After(deadline) {
+				if err := t.input().AXMenu(path); err != platform.ErrMenuDisabled || time.Now().After(deadline) {
 					return err
 				}
 			}
@@ -315,7 +330,7 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 		// All, Close) to its key window only, and keeps them disabled while it has none.
 		platform.KeyWindow(t.app.PID, t.win.ID)
 		for deadline := time.Now().Add(300 * time.Millisecond); ; time.Sleep(100 * time.Millisecond) {
-			if err = platform.AXMenu(t.app.PID, path); !errors.Is(err, platform.ErrMenuDisabled) || time.Now().After(deadline) {
+			if err = t.input().AXMenu(path); !errors.Is(err, platform.ErrMenuDisabled) || time.Now().After(deadline) {
 				break
 			}
 		}
@@ -323,13 +338,14 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 			err = fmt.Errorf("menu item is disabled for this window (it may not apply to what is selected); foreground=true brings the app forward and tries again")
 		}
 	}
+	took, err := performed(err)
 	if err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}
 	settle()
 	opt.retry = commandTakes
-	return e.state(t, fmt.Sprintf("Chose menu %s.", strings.Join(path, " > ")), opt)
+	return e.state(t, fmt.Sprintf("Chose menu %s%s.", strings.Join(path, " > "), took), opt)
 }
 
 func menuPath(spec string) []string {
@@ -355,7 +371,7 @@ func (e *Engine) invokeMenuWindowless(session string, app platform.App, a menuAr
 	if !a.AllowFocusChange {
 		guardFocus(target{app: app})
 	}
-	if err := platform.AXMenu(app.PID, path); err != nil {
+	if err := e.bindInput(target{app: app}).input().AXMenu(path); err != nil {
 		return errorResult("%v", err)
 	}
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
@@ -385,6 +401,9 @@ func (e *Engine) getAppState(session string, a stateArgs) Result {
 	}
 	opt := a.optsFor(session, false)
 	opt.scope, opt.overview, opt.annotate = int(a.Scope), a.Overview, a.Annotate
+	// An app that shows no elements gave nothing at all without its screenshot, and was read
+	// once more for it (Codex, six tasks of 16, 2026-12-14).
+	opt.ocr = ocrInstead
 	if a.OCR != nil {
 		opt.ocr = ocrOff
 		if *a.OCR {
@@ -409,11 +428,11 @@ type windowArgs struct {
 
 // showUser brings a window to the front for the user to watch, and leaves it there.
 func (e *Engine) showUser(t target) error {
-	e.fg.Lock()
-	defer e.fg.Unlock()
-	if err := waitUserIdle(); err != nil {
+	letGo, err := e.lockFront()
+	if err != nil {
 		return err
 	}
+	defer letGo()
 	standDown(t.app.PID) // a watch from an earlier background action would send the app back
 	return platform.Activate(t.app.PID, t.win.ID)
 }
@@ -421,7 +440,7 @@ func (e *Engine) showUser(t target) error {
 // manageWindow minimizes, restores, moves, resizes, raises or closes a window in the
 // background; raising reorders the app's own windows, unless the focus may change.
 func (e *Engine) manageWindow(session string, a windowArgs) Result {
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -436,6 +455,9 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 	}
 	if !a.AllowFocusChange {
 		guardFocus(t)
+	}
+	if err := t.beforeAction(nil); err != nil {
+		return errorResult("%v", err)
 	}
 	if err := platform.AXWindow(t.app.PID, t.win.ID, a.Action, x, y, w, h); err != nil {
 		return errorResult("%v", err)
@@ -457,7 +479,7 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 		case "minimize", "unminimize":
 			return platform.AXWindowMinimized(t.app.PID, t.win.ID) == (a.Action == "minimize")
 		case "close":
-			_, open := appWindows(t.app.PID)[t.win.ID]
+			_, open := appWindows(t.app.PID, windowsOf)[t.win.ID]
 			return !open
 		case "move", "resize":
 			now, err := resolveWindow(t.app, strconv.Itoa(int(t.win.ID)))

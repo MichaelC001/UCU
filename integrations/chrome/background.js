@@ -10,7 +10,13 @@
 // Each command's args and result are typed on the daemon's side in internal/browser/commands.go.
 
 import { addToGroup, closeGroup, groupWindow, sessionGroup } from "./groups.js";
-import { clickElement, nameOf, pointOf, pressAlong, scrollPage, snapshotPage, spotsOf, typeIntoElement } from "./page.js";
+import { unwatchDialogs, watchDialogs } from "./dialogs.js";
+import { CommandError, frameOfElement, frameTree, linesOf, originOf, readDocuments, keptInView, readRows, runInPage, sitesIn, throughParents } from "./frames.js";
+import { listing } from "./listing.js";
+import { cancelCall, changesSince } from "./collect.js";
+import { instance } from "./numbers.js";
+import { clickElement, coverOf, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
+import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
 
 const NATIVE_HOST = "UCU_BROWSER_HOST";
 
@@ -22,6 +28,7 @@ function connect() {
   link.onMessage.addListener((request) => onRequest(link, request));
   link.onDisconnect.addListener(() => {
     port = null;
+    for (const job of running.values()) cancel(job); // nobody waits for them any more
   });
   port = link;
 }
@@ -51,22 +58,74 @@ chrome.alarms.onAlarm.addListener(() => {
 });
 connect();
 
-class CommandError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
+// The commands under way, by id, and the one that ended last: its answer may cross its
+// cancellation.
+const running = new Map();
+let ended = null;
+
+/**
+ * A command under way. Before a handler does anything it calls go, which throws when the
+ * command was cancelled meanwhile; what it does in a page it does through act, so that a
+ * cancellation ends that too (action in collect.js). undo takes back what it did.
+ */
+class Job {
+  constructor(id) {
+    this.id = id;
+    this.call = crypto.randomUUID();
+    this.cancelled = false;
+    this.where = null;
+    this.undo = null;
+  }
+
+  go() {
+    if (this.cancelled) throw new CommandError("stopped", "the call was cancelled");
+  }
+
+  act(args, func, params) {
+    this.go();
+    this.where = { tabId: args.tabId, expectOrigin: null, documentId: args.documentId };
+    return runInPage(args, func, [...params, { call: this.call, expect: args.expect }]);
   }
 }
 
-/** Runs a command and answers on the link it came in on. */
+function cancel(job) {
+  if (job.cancelled) return;
+  job.cancelled = true;
+  if (job.where) runInPage(job.where, cancelCall, [job.call]).catch(() => {});
+  job.undo?.();
+}
+
+/**
+ * Runs a command and answers on the link it came in on. "cancel" ends the one args.call names,
+ * or with args.all every one: the daemon they came from is gone (RunHost in host.go). It and
+ * "front" get no answer.
+ */
 async function onRequest(link, { id, command, args = {} }) {
+  if (command === "cancel" && args.all) {
+    for (const job of running.values()) cancel(job);
+    return;
+  }
+  if (command === "front") {
+    await front(args.title);
+    return;
+  }
+  if (command === "cancel") {
+    const job = running.get(args.call) ?? (ended?.id === args.call ? ended : null);
+    if (job) cancel(job);
+    return;
+  }
+  const job = new Job(id);
+  running.set(id, job);
   let reply;
   try {
     const handler = handlers[command];
     if (!handler) throw new CommandError("unknown_command", `unknown command ${command}`);
-    reply = { id, ok: true, result: await handler(args) };
+    reply = { id, ok: true, result: await handler(args, job) };
   } catch (error) {
     reply = { id, ok: false, code: error.code ?? "failed", error: error.message ?? String(error) };
+  } finally {
+    running.delete(id);
+    ended = job;
   }
   try {
     link.postMessage(reply);
@@ -76,16 +135,6 @@ async function onRequest(link, { id, command, args = {} }) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The unit of approval: scheme, host and port. null for pages that are not http(s). */
-function originOf(url) {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
-  } catch {
-    return null;
-  }
-}
 
 function describe(tab) {
   return {
@@ -111,22 +160,13 @@ async function requireOrigin({ tabId, expectOrigin }) {
   return tab;
 }
 
-/** Runs one of page.js's functions in the tab, which it may do only on the expected site. */
-async function runInPage({ tabId, expectOrigin }, func, args) {
-  const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func, args: [expectOrigin, ...args] });
-  const result = injection?.result;
-  if (!result) throw new CommandError("no_result", "the page returned nothing");
-  if (result.error) throw new CommandError(result.error, result.message);
-  return result;
-}
-
 /**
  * Waits for a page load the command started: one under way, or one that begins within a
  * moment (a link's), until it completes; at most 10 seconds. The tab is also looked at
  * every quarter second: the first page opened after Chrome restarted had loaded in 0.1 s,
  * and the call still waited the whole 10 s (Windows, 2026-12-12).
  */
-function settle(tabId) {
+function settle(tabId, moment = 200) {
   return new Promise((resolve) => {
     let timer;
     let poll;
@@ -153,7 +193,7 @@ function settle(tabId) {
       else if (change.status === "loading") loading();
     };
     chrome.tabs.onUpdated.addListener(changed);
-    timer = setTimeout(finish, 200);
+    timer = setTimeout(finish, moment);
     chrome.tabs.get(tabId).then((tab) => tab.status === "loading" && loading(), finish);
   });
 }
@@ -181,11 +221,14 @@ async function keepingNewTabsBehind(from, group, act) {
   const shown = new Map((await chrome.tabs.query({ active: true })).map((tab) => [tab.windowId, tab.id]));
   const found = new Map(); // tab id -> its grouping
   const adopt = (tabId) => {
+    openedByAgent(tabId);
     if (!found.has(tabId)) found.set(tabId, grouped(tabId, group));
   };
   const keepBehind = (tabId, windowId) => {
     const before = shown.get(windowId);
-    if (before !== undefined && before !== tabId) chrome.tabs.update(before, { active: true }).catch(() => {});
+    if (before === undefined || before === tabId) return;
+    byAgent(before, tabId);
+    chrome.tabs.update(before, { active: true }).catch(() => {});
   };
   // Only this event names the tab a page's new tab came from: Chrome records the tab its
   // window showed as the new tab's opener.
@@ -218,37 +261,135 @@ async function keepingNewTabsBehind(from, group, act) {
   return tabs.filter(Boolean);
 }
 
+/**
+ * Runs act, an agent's action in a page, and returns the dialogs the page opened meanwhile
+ * that Chrome answered by itself, and how many milliseconds the timers it set may take yet
+ * (later; dialogs.js). Only documents agents may act in are watched.
+ */
+async function watchingDialogs(args, act) {
+  const key = `_${crypto.randomUUID()}`;
+  const tree = await frameTree(args.tabId);
+  const open = new Set([args.expectOrigin, ...(args.frames ?? [])]);
+  const documents = [...tree.values()].filter((frame) => frame.chain.every((site) => open.has(site))).map((frame) => frame.documentId);
+  const each = (func) => Promise.all(documents.map((documentId) => runInPage({ tabId: args.tabId, documentId }, func, [key], "MAIN").catch(() => null)));
+  await each(watchDialogs);
+  let ended;
+  try {
+    await act();
+  } finally {
+    ended = await each(unwatchDialogs);
+  }
+  return { dialogs: ended.flatMap((one) => one?.seen ?? []), later: Math.max(0, ...ended.map((one) => Number(one?.later) || 0)) };
+}
+
+/**
+ * Refuses a press that something on the page keeps from the element (coverOf in page.js), and
+ * returns where in the element to press. real is for input that goes to whatever is there.
+ */
+async function requireReachable(args, real = false) {
+  const middle = { x: 0.5, y: 0.5 };
+  if (args.force) return middle;
+  // With a control inside it taking every spot, the middle is pressed as ever, and said so.
+  const refuse = ({ state, cover, other }) => {
+    if (state) throw new CommandError(state, `element ${args.element} is ${state} now, so nothing was clicked`);
+    if (cover ?? (real && other)) throw new CommandError("covered", `${cover ?? other} lies over element ${args.element}, so nothing was clicked`);
+  };
+  const on = await runInPage(args, coverOf, [args.element, 0, null]);
+  refuse(on);
+  const spot = { ...on.spot, inner: on.inner };
+  if (!args.documentId) return spot;
+  const ask = { call: "", expect: undefined };
+  const { from } = await runInPage(args, spotsOf, [args.element, 0, 0, 0, on.spot, ask]);
+  await throughParents(args, from, async (where, index, point) => {
+    const around = await runInPage(where, coverOf, [0, index, point]);
+    refuse(around);
+    return { x: around.x, y: around.y };
+  });
+  return spot;
+}
+
+/** A window's frame in points, with the title of the tab it shows, which its own title begins with. */
+const frameOf = (win, shown) => ({ x: win.left, y: win.top, w: win.width, h: win.height, title: shown?.title ?? "" });
+
+/** A point of an embedded document as a point of the tab's page. */
+const inTab = async (args, point) => {
+  if (args.documentId) await sleep(50); // scrolling it into view reaches the page around it a moment later
+  return throughParents(args, point, async (where, index, at) => {
+    const { x, y } = await runInPage(where, coverOf, [0, index, at]);
+    return { x, y };
+  });
+};
+
 const handlers = {
+  /** Which browser profile this is, so that a tab chosen here is not looked for in another. */
+  async hello() {
+    return { instance: await instance(), away: (await lookedAt()).away };
+  },
+
   /**
    * Every tab, with the title of the group it is in and whether that is the session's
-   * (groupId: the session's group as the daemon knows it).
+   * (groupId: the session's group as the daemon knows it), and how many seconds ago the
+   * user last used it (-1: never). Incognito tabs are nobody's business.
    */
   async tabs({ session, groupId }) {
-    const [focused] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const tabs = await chrome.tabs.query({});
-    const titles = new Map((await chrome.tabGroups.query({})).map((group) => [group.id, group.title ?? ""]));
+    const all = await chrome.tabs.query({});
+    const tabs = all.filter((tab) => !tab.incognito);
+    const { tab: focused, away } = await lookedAt();
+    const titles = new Map((await chrome.tabGroups.query({}).catch(() => [])).map((group) => [group.id, group.title ?? ""]));
     const own = sessionGroup(session, groupId);
     return {
+      away,
       tabs: tabs.map((tab) => ({
         ...describe(tab),
         focused: tab.id === focused?.id,
+        idle: tab.id === focused?.id ? 0 : lastUsed(tab) ? Math.max(0, Math.round((Date.now() - lastUsed(tab)) / 1000)) : -1,
         group: titles.get(tab.groupId) ?? null,
         ownGroup: own !== undefined && tab.groupId === own,
       })),
     };
   },
 
+  /**
+   * A tab with what a command in it needs to know: the sites embedded in its page, whether
+   * its window shows it, which tab that shows, and where the window is, in points.
+   */
   async tab({ tabId }) {
-    return describe(await getTab(tabId));
+    const tab = await getTab(tabId);
+    const [tree, win, shown] = await Promise.all([
+      frameTree(tabId).catch(() => new Map()),
+      chrome.windows.get(tab.windowId),
+      chrome.tabs.query({ active: true, windowId: tab.windowId }),
+    ]);
+    return {
+      ...describe(tab),
+      frames: sitesIn(tree),
+      active: tab.active,
+      loading: tab.status === "loading",
+      shown: shown[0]?.id ?? 0,
+      windowId: tab.windowId,
+      window: frameOf(win, shown[0]),
+    };
+  },
+
+  /** The embedded document an element is in, with its site and those around it. */
+  async frame(args) {
+    await requireOrigin(args);
+    const frame = await frameOfElement(args.tabId, args.element, await frameTree(args.tabId));
+    return frame ? { documentId: frame.documentId, url: frame.url, origin: frame.origin ?? "", chain: frame.chain.map((site) => site ?? "") } : {};
   },
 
   /**
    * Opens a background tab, in the group of the session when one is given: groupId is
    * that group once the tab is in it with its name, groupError why it is not.
    */
-  async open({ url, group }) {
+  async open({ url, group }, job) {
     const windowId = group ? await groupWindow(group) : undefined;
-    const tab = await chrome.tabs.create({ url, active: false, ...(windowId === undefined ? {} : { windowId }) });
+    job.go();
+    // Chrome may be running without a window, above all on a Mac: one is opened for the tab.
+    const tab = await chrome.tabs
+      .create({ url, active: false, ...(windowId === undefined ? {} : { windowId }) })
+      .catch(async () => (await chrome.windows.create({ url, focused: false })).tabs[0]);
+    openedByAgent(tab.id);
     const grouping = await grouped(tab.id, group);
     await settle(tab.id);
     return { ...describe(await getTab(tab.id)), ...grouping };
@@ -260,28 +401,101 @@ const handlers = {
     return { done: true };
   },
 
-  async navigate(args) {
+  /**
+   * Sends the tab to an address; url is where it is after, went whether it came to show
+   * another page or place in one, and failed why the browser did not open the address. A page
+   * that asks before it is left stays until the user, or the agent for them, has answered.
+   */
+  async navigate(args, job) {
     await requireOrigin(args);
-    await chrome.tabs.update(args.tabId, { url: args.url });
+    job.go();
+    let went = false;
+    let failed = "";
+    const own = (note) => (event) => event.tabId === args.tabId && event.frameId === 0 && note(event);
+    const arrived = own(() => ([went, failed] = [true, ""]));
+    const lost = own((event) => (failed = event.error ?? ""));
+    const arrivals = ["onCommitted", "onHistoryStateUpdated", "onReferenceFragmentUpdated"].map((name) => chrome.webNavigation[name]);
+    for (const event of arrivals) event.addListener(arrived);
+    chrome.webNavigation.onErrorOccurred.addListener(lost);
+    try {
+      await chrome.tabs.update(args.tabId, { url: args.url });
+      await settle(args.tabId);
+    } finally {
+      for (const event of arrivals) event.removeListener(arrived);
+      chrome.webNavigation.onErrorOccurred.removeListener(lost);
+    }
+    const tab = await getTab(args.tabId);
+    return { url: tab.url ?? "", went, failed, loading: tab.status === "loading" };
+  },
+
+  async settle(args) {
     await settle(args.tabId);
     return { done: true };
   },
 
-  async close(args) {
+  /**
+   * Closes the tab. Chrome never answers the call when the page asks before it is left and
+   * is kept (Chrome 154, 2026-12-14): the tab itself tells.
+   */
+  async close(args, job) {
     await requireOrigin(args);
-    await chrome.tabs.remove(args.tabId);
-    return { closed: true };
+    job.go();
+    chrome.tabs.remove(args.tabId).catch(() => {});
+    for (let tries = 0; tries < 400; tries++) {
+      if (!(await chrome.tabs.get(args.tabId).catch(() => null))) return { closed: true };
+      await sleep(50);
+    }
+    throw new CommandError("still_open", `tab ${args.tabId} is still open`);
   },
 
   async snapshot(args) {
     await requireOrigin(args);
-    return runInPage(args, snapshotPage, [args.session ?? "", args.maxChars ?? 12000, args.changesOnly === true]);
+    const { items, document, embedded, ...page } = await readDocuments(args, false);
+    return {
+      ...page,
+      ...listing(linesOf(items), {
+        tabId: args.tabId,
+        document,
+        session: args.session ?? "",
+        maxChars: args.maxChars ?? 12000,
+        changesOnly: args.changesOnly === true,
+        peek: args.peek === true,
+      }),
+    };
   },
 
-  /** An element's name, which the daemon checks before a click that may be hard to undo. */
+  /** What is on the page as data, for a program: the items of collect.js. */
+  async elements(args) {
+    await requireOrigin(args);
+    const { items, url, title, unread, loading } = await readDocuments(args, true);
+    return { url, title, unread, loading, items: items.filter((item) => !item.mark && item.id) };
+  },
+
+  async rows(args) {
+    await requireOrigin(args);
+    return readRows(args, args.element ?? 0);
+  },
+
+  /** What an element is, which the daemon checks before an action that may be hard to undo. */
   async name(args) {
     await requireOrigin(args);
-    return runInPage(args, nameOf, [args.element]);
+    return runInPage(args, subjectOf, [args.element]);
+  },
+
+  /** Whether what the last action did to the page still goes on (changesSince in collect.js). */
+  async changes(args) {
+    await requireOrigin(args);
+    return runInPage(args, changesSince);
+  },
+
+  /** Answered at once, unless the page's script is held up. */
+  async probe(args) {
+    return runInPage({ tabId: args.tabId }, () => ({ done: true }));
+  },
+
+  async keptInView(args) {
+    await requireOrigin(args);
+    return { inView: await keptInView(args.tabId, args.kept ?? []) };
   },
 
   /**
@@ -292,14 +506,15 @@ const handlers = {
     const tab = await requireOrigin(args);
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { visible: false };
-    const spot = await runInPage(args, pointOf, [args.element ?? 0]);
+    const spot = await inTab(args, await runInPage(args, pointOf, [args.element ?? 0]));
+    const { viewportHeight } = await runInPage({ ...args, documentId: undefined }, pointOf, [0]);
     const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);
-    const top = win.top + win.height - spot.viewportHeight * zoom; // the page fills the bottom of the window
+    const top = win.top + win.height - viewportHeight * zoom; // the page fills the bottom of the window
     return {
       visible: true,
       x: win.left + spot.x * zoom,
       y: top + spot.y * zoom,
-      window: { x: win.left, y: win.top, w: win.width, h: win.height },
+      window: frameOf(win, tab),
     };
   },
 
@@ -310,49 +525,73 @@ const handlers = {
    */
   async spots(args) {
     const tab = await requireOrigin(args);
-    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0]);
+    const part = args.reach ? await requireReachable(args, args.real) : { x: 0.5, y: 0.5 };
+    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect }]);
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { ...spots, visible: false };
     const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);
+    const corner = await inTab(args, { x: 0, y: 0 }); // of the document the element is in
+    const { viewportHeight } = await runInPage({ ...args, documentId: undefined }, pointOf, [0]);
     return {
       ...spots,
+      inner: part.inner === true,
       visible: true,
       zoom,
-      origin: { x: win.left, y: win.top + win.height - spots.height * zoom }, // the page fills the bottom of the window
-      window: { x: win.left, y: win.top, w: win.width, h: win.height },
+      // The page fills the bottom of the window.
+      origin: { x: win.left + corner.x * zoom, y: win.top + win.height + (corner.y - viewportHeight) * zoom },
+      window: frameOf(win, tab),
     };
   },
 
   /** Presses an element along a path of page points with events made in the page (pressAlong). */
-  async press(args) {
+  async press(args, job) {
     const tab = await requireOrigin(args);
+    if (args.reach) await requireReachable(args);
     let result;
+    let did;
     const opened = await keepingNewTabsBehind(tab, args.group, async () => {
-      result = await runInPage(args, pressAlong, [args.element, args.path, Number(args.up) || 0]);
-      await settle(args.tabId);
+      did = await watchingDialogs(args, async () => {
+        job.go();
+        result = await job.act(args, pressAlong, [args.element, args.path, Number(args.up) || 0, args.end ?? null]);
+        await settle(args.tabId);
+      });
     });
-    return { ...result, opened };
+    return { ...result, opened, ...did };
   },
 
   /**
    * Makes the tab the one its window shows, for input from outside the page; shownBefore is
    * the tab the window showed, for showBack.
    */
-  async show(args) {
+  async show(args, job) {
     const tab = await requireOrigin(args);
     const win = await chrome.windows.get(tab.windowId);
     if (win.state === "minimized") throw new CommandError("minimized", "the tab's window is minimized");
     if (tab.active) return { shownBefore: null };
     const [before] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+    await byAgent(tab.id, ...(before ? [before.id] : []));
+    job.go();
+    // Cancelled, the daemon does not learn of the tab from before.
+    if (before) job.undo = () => handlers.showBack({ tabId: before.id, shown: [tab.id] });
     await chrome.tabs.update(tab.id, { active: true });
+    if (job.cancelled) await job.undo?.();
+    job.go();
     await sleep(250); // the page is drawn and laid out before anything aims at it
+    job.go();
     return { shownBefore: before?.id ?? null };
   },
 
-  /** Shows the tab the window showed before show, unless the user has turned to another meanwhile. */
-  async showBack({ tabId, shownBefore }) {
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (tab?.active && shownBefore != null) await chrome.tabs.update(shownBefore, { active: true }).catch(() => {});
+  /**
+   * Shows tab tabId again in its window, while that shows one of `shown`, which show turned it
+   * to: the user may have turned to another tab meanwhile.
+   */
+  async showBack({ tabId, shown }) {
+    const before = await chrome.tabs.get(tabId).catch(() => null);
+    if (!before) return { done: true };
+    const [now] = await chrome.tabs.query({ active: true, windowId: before.windowId });
+    if (!now || !shown.includes(now.id)) return { done: true };
+    await byAgent(tabId);
+    await chrome.tabs.update(tabId, { active: true }).catch(() => {});
     return { done: true };
   },
 
@@ -360,29 +599,43 @@ const handlers = {
    * Clicks an element. A link or form the page would open in a new tab is opened here,
    * in the background beside the tab (opened: the tabs the click opened).
    */
-  async click(args) {
+  async click(args, job) {
     const tab = await requireOrigin(args);
+    await requireReachable(args);
+    let did;
     const opened = await keepingNewTabsBehind(tab, args.group, async (adopt) => {
-      const { opens } = await runInPage(args, clickElement, [args.element]);
-      if (opens) adopt((await chrome.tabs.create({ url: opens, active: false, openerTabId: tab.id, windowId: tab.windowId })).id);
-      await settle(args.tabId);
+      did = await watchingDialogs(args, async () => {
+        job.go();
+        const { opens } = await job.act(args, clickElement, [args.element]);
+        if (opens) job.go();
+        if (opens) adopt((await chrome.tabs.create({ url: opens, active: false, openerTabId: tab.id, windowId: tab.windowId })).id);
+        await settle(args.tabId, args.settle || undefined);
+      });
     });
-    return { done: true, opened };
+    return { done: true, opened, ...did };
   },
 
-  async type(args) {
+  async type(args, job) {
     const tab = await requireOrigin(args);
+    let result;
+    let did;
     const opened = await keepingNewTabsBehind(tab, args.group, async () => {
-      await runInPage(args, typeIntoElement, [args.element, String(args.text ?? ""), args.submit === true]);
-      await settle(args.tabId);
+      did = await watchingDialogs(args, async () => {
+        job.go();
+        result = await job.act(args, typeIntoElement, [args.element, String(args.text ?? ""), args.submit === true]);
+        await settle(args.tabId, args.settle || undefined);
+      });
     });
-    return { done: true, opened };
+    return { ...result, opened, ...did };
   },
 
-  async scroll(args) {
+  async scroll(args, job) {
     await requireOrigin(args);
-    await runInPage(args, scrollPage, [args.direction === "up" ? "up" : "down", Number(args.pages) || 1]);
-    await sleep(300);
-    return { done: true };
+    job.go();
+    const direction = ["up", "left", "right"].includes(args.direction) ? args.direction : "down";
+    const result = await runInPage(args, scrollPage, [direction, Number(args.pages) || 1, args.element ?? 0]);
+    await sleep((result[direction] && args.settle) || 300); // what loads as it comes into view
+    const now = await runInPage(args, scrollPage, [direction, 0, args.element ?? 0]);
+    return { ...now, moved: result.moved };
   },
 };

@@ -3,6 +3,8 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +18,8 @@ type desktopArgs struct {
 }
 
 // getDesktopState shows one display plus the desktop's own controls: menu bar status
-// items, Dock items and the front app's menu titles.
+// items, Dock items and the front app's menu titles; on Windows the taskbar's buttons and
+// its notification area's icons.
 func (e *Engine) getDesktopState(a desktopArgs) Result {
 	screens, err := platform.Screens()
 	if err != nil || a.Display < 0 || a.Display >= len(screens) {
@@ -32,8 +35,12 @@ func (e *Engine) getDesktopState(a desktopArgs) Result {
 
 	var b strings.Builder
 	b.WriteString("Displays:")
+	unit := "pt"
+	if runtime.GOOS == "windows" {
+		unit = "px" // Windows counts the monitors' own pixels
+	}
 	for i, s := range screens {
-		fmt.Fprintf(&b, " %d = %dx%d pt at %d,%d;", i, int(s.W), int(s.H), int(s.X), int(s.Y))
+		fmt.Fprintf(&b, " %d = %dx%d %s at %d,%d;", i, int(s.W), int(s.H), unit, int(s.X), int(s.Y))
 	}
 	var r Result
 	shot := false
@@ -54,13 +61,25 @@ func (e *Engine) getDesktopState(a desktopArgs) Result {
 		{"status", "Menu bar status items"},
 		{"dock", "Dock"},
 	}
+	if runtime.GOOS == "windows" {
+		sections = sections[1:]
+		sections[0].title = "Notification area (hidden icons only while their flyout, opened from the taskbar, is open)"
+		sections[1].title = "Taskbar"
+		if slices.ContainsFunc(items, func(it platform.DesktopItem) bool { return it.Kind == "notice" }) {
+			sections = append(sections, struct{ key, title string }{"notice", "Notifications shown now"})
+		}
+	}
 	for _, kind := range sections {
+		longest := 60
+		if kind.key == "notice" {
+			longest = 500 // a notification's name is all it says
+		}
 		fmt.Fprintf(&b, "\n%s:\n", kind.title)
 		for _, it := range items {
 			if it.Kind != kind.key {
 				continue
 			}
-			fmt.Fprintf(&b, "  %d %s", it.ID, strconv.Quote(clip(it.Label, 60)))
+			fmt.Fprintf(&b, "  %d %s", it.ID, strconv.Quote(clip(it.Label, longest)))
 			if it.App != "" {
 				fmt.Fprintf(&b, " (%s)", it.App)
 			}
@@ -76,6 +95,9 @@ func (e *Engine) getDesktopState(a desktopArgs) Result {
 		}
 	}
 	b.WriteString("Desktop items open menus or switch apps, which takes keyboard focus: click them with app=\"desktop\", the element id and allow_focus_change=true.\n")
+	if runtime.GOOS == "windows" {
+		b.WriteString("A flyout or menu an icon opens is read with get_app_state on the program that shows it. Notifications are listed while they show; the clock opens the notification center.\n")
+	}
 	r.Text = b.String()
 	return r
 }
@@ -92,7 +114,7 @@ func (e *Engine) desktopPress(session string, id int, action string, allow bool)
 	if err != nil {
 		return errorResult("%v; call get_desktop_state again", err)
 	}
-	if err := waitUserIdle(); err != nil {
+	if err := e.waitUserIdle(); err != nil {
 		return errorResult("%v", err)
 	}
 	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, 0) // menu bar and Dock: above all windows
@@ -100,13 +122,14 @@ func (e *Engine) desktopPress(session string, id int, action string, allow bool)
 		action = "AXPress"
 	}
 	before, front := appsNow(), platform.FrontmostPID()
-	if err := platform.AXPerform(0, 0, id, action); err != nil {
+	took, err := performed(axPerform((target{ended: e.ended}).input(), id, action))
+	if err != nil {
 		e.cursorFail(session)
 		return errorResult("%v", err)
 	}
 	e.cursorClick(session)
 	settle()
-	note := fmt.Sprintf("Pressed desktop item %d %q.", id, n.Label)
+	note := fmt.Sprintf("Pressed desktop item %d %q%s.", id, n.Label, took)
 	for pid, a := range appsNow() {
 		if _, was := before[pid]; !was || pid != front && pid == platform.FrontmostPID() {
 			note += fmt.Sprintf(" %s shows now: get_app_state app=\"%d\" reads it.", a.Name, pid)
@@ -126,13 +149,19 @@ func appsNow() map[int]platform.App {
 
 // waitUserIdle waits until there has been no keyboard or mouse input anywhere for a
 // second, before an action that takes focus away from whatever the user is doing.
-func waitUserIdle() error {
+func (e *Engine) waitUserIdle() error {
 	deadline := time.Now().Add(5 * time.Second)
 	for platform.UserIdleSeconds() < 1.0 {
+		if err := e.ended(); err != nil {
+			return err
+		}
 		if time.Now().After(deadline) {
 			return errors.New("the user is typing or using the mouse; this action takes focus, so it waits for a pause. Retry shortly")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return nil
+	if err := wordFinished(platform.KeyboardPID(), deadline); err != nil {
+		return err
+	}
+	return e.ended()
 }

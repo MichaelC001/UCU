@@ -28,6 +28,8 @@ type Agent struct {
 	Available bool   `json:"available"`
 	// Connecting: the user clicked, and it is not done yet.
 	Connecting bool `json:"connecting"`
+	// Places are where it is installed, on a computer that has Linux systems too.
+	Places []Place `json:"places,omitempty"`
 }
 
 var (
@@ -165,6 +167,9 @@ func List() []Agent {
 	defer integrationsMu.Unlock()
 	if time.Since(integrationsAt) >= 5*time.Second {
 		integrationsLast = listHere()
+		for i, a := range integrationsLast {
+			integrationsLast[i] = elsewhere(a)
+		}
 		integrationsAt = time.Now()
 	}
 	out := slices.Clone(integrationsLast)
@@ -174,7 +179,7 @@ func List() []Agent {
 	return out
 }
 
-// listHere reports the agents as they are now.
+// listHere reports the agents installed on the computer itself.
 func listHere() []Agent {
 	home, _ := os.UserHomeDir()
 	return []Agent{
@@ -192,7 +197,7 @@ func listHere() []Agent {
 	}
 }
 
-// connectHere adds ucu to an agent.
+// connectHere adds ucu to an agent installed on the computer itself.
 func connectHere(id string) error {
 	home, _ := os.UserHomeDir()
 	switch id {

@@ -51,3 +51,8 @@ func runClaude(claude string, args ...string) *exec.Cmd {
 	cmd.Env = append(os.Environ(), "PATH="+searchPath())
 	return cmd
 }
+
+// Only a computer with Windows has the same agents in other systems as well (wsl.go).
+func elsewhere(a Agent) Agent       { return a }
+func connectElsewhere(string) error { return nil }
+func lookElsewhere()                {}

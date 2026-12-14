@@ -85,6 +85,23 @@ func AXKeysTo(pid int, wid uint32, change bool) uint32 {
 	return uint32(C.ucu_ax_keys_to(C.int(pid), C.uint32_t(wid), cbool(change)))
 }
 
+// KeysLand: AppKit takes the focus from a view that is hidden or taken out of its window, so
+// keys do not go to one that is not shown.
+func KeysLand(pid int, wid uint32) error { return nil }
+
+// KeysIn: the app tells which element has the focus.
+func KeysIn(pid int, wid uint32, id int) bool { return true }
+
+// AXRowWords is what the row an element is in says now, text by text, or nil outside a row.
+func AXRowWords(pid int, wid uint32, id int) []string {
+	if Quiet(pid) {
+		return nil
+	}
+	var out []string
+	_ = decode(C.ucu_ax_row_words(C.int(pid), C.uint32_t(wid), C.int(id)), &out)
+	return out
+}
+
 // AXHits reports what a hit test at a screen point says about an element: 1 when it
 // gives the element, a part of it or its container; 0 when something else lies there; 2 when
 // another window of the app does; -1 when the app gives no answer.
@@ -120,6 +137,10 @@ func AXFocused(pid int, wid uint32) *Node {
 	return n
 }
 
+// Composing reports whether the app's focused field holds a word the input method has not
+// finished, such as half-typed Pinyin.
+func Composing(pid int) bool { return !Quiet(pid) && C.ucu_ax_composing(C.int(pid)) != 0 }
+
 // AXSuggestionOf tells whether an element a page names as its focused one is a suggestion
 // shown for a text field, which keeps the keys: 1 when it is, 0 when it is none, and -1 when
 // it is in a list the page does not tie to the field.
@@ -129,6 +150,14 @@ func AXSuggestionOf(pid int, wid uint32, at, field int) int {
 	}
 	return int(C.ucu_ax_suggestion_of(C.int(pid), C.uint32_t(wid), C.int(at), C.int(field)))
 }
+
+// AXWithin is whether an element is below another, or is it, in the app's tree.
+func AXWithin(pid int, wid uint32, inner, outer int) bool {
+	return !Quiet(pid) && C.ucu_ax_inside(C.int(pid), C.uint32_t(wid), C.int(inner), C.int(outer)) != 0
+}
+
+// AXItemOf is what a click on an element is for (see Windows').
+func AXItemOf(_ int, _ uint32, n *Node) *Node { return n }
 
 // AXForeign reports whether another process draws the element in this window (System
 // Settings' open panel): such content takes accessibility actions only, no events.
@@ -158,15 +187,21 @@ func AXForeignCancel(pid int, wid uint32) int {
 }
 
 // AXPerform runs an accessibility action such as "AXPress" on an element.
-func AXPerform(pid int, wid uint32, id int, action string) error {
+func (t Target) AXPerform(id int, action string) error {
+	pid, wid := t.PID, t.Window
+
 	if Quiet(pid) {
 		return ErrQuiet
 	}
 	c, free := cstr(action)
 	defer free()
 	var cerr *C.char
+	start := time.Now()
+	if err := t.check(); err != nil {
+		return err
+	}
 	if C.ucu_ax_perform(C.int(pid), C.uint32_t(wid), C.int(id), c, &cerr) == 0 {
-		return takeError(cerr, "action failed")
+		return unanswered(takeError(cerr, "action failed"), start)
 	}
 	return nil
 }
@@ -174,7 +209,9 @@ func AXPerform(pid int, wid uint32, id int, action string) error {
 // AXSetValue writes an element's value attribute, or chooses the option a pop-up button has
 // by that name. The button's menu opens for it and takes the user's keys for a moment, so
 // that waits until they pause.
-func AXSetValue(pid int, wid uint32, id int, value string) error {
+func (t Target) AXSetValue(id int, value string) error {
+	pid, wid := t.PID, t.Window
+
 	if Quiet(pid) {
 		return ErrQuiet
 	}
@@ -183,7 +220,7 @@ func AXSetValue(pid int, wid uint32, id int, value string) error {
 		return err
 	}
 	if n.Web && n.TextInput && !Chromium(pid) {
-		return setPageField(pid, wid, n, value)
+		return t.setPageField(n, value)
 	}
 	if n.Role == "AXPopUpButton" && !n.Web {
 		for deadline := time.Now().Add(5 * time.Second); UserIdleSeconds() < 1; time.Sleep(100 * time.Millisecond) {
@@ -191,6 +228,9 @@ func AXSetValue(pid int, wid uint32, id int, value string) error {
 				return errors.New("the user is typing or using the mouse, and the list takes the keyboard while it is open, so it waits for a pause. Retry shortly")
 			}
 		}
+	}
+	if err := t.check(); err != nil {
+		return err
 	}
 	return axSetValue(pid, wid, id, value)
 }
@@ -206,7 +246,8 @@ func axSetValue(pid int, wid uint32, id int, value string) error {
 }
 
 // AXMenu presses a menu bar item by its title path, e.g. ["File", "Save"].
-func AXMenu(pid int, path []string) error {
+func (t Target) AXMenu(path []string) error {
+	pid := t.PID
 	if Quiet(pid) {
 		return ErrQuiet
 	}
@@ -214,9 +255,13 @@ func AXMenu(pid int, path []string) error {
 	c, free := cstr(string(b))
 	defer free()
 	var cerr *C.char
+	start := time.Now()
+	if err := t.check(); err != nil {
+		return err
+	}
 	switch C.ucu_ax_menu(C.int(pid), c, &cerr) {
 	case 0:
-		return takeError(cerr, "menu command failed")
+		return unanswered(takeError(cerr, "menu command failed"), start)
 	case -1:
 		C.free(unsafe.Pointer(cerr))
 		return ErrMenuDisabled
@@ -229,19 +274,28 @@ func AXForget(pid int, wid uint32) { C.ucu_ax_forget(C.int(pid), C.uint32_t(wid)
 
 // AXInsertText inserts text at an element's insertion point without key events,
 // so input methods cannot compose it. Focus the element first.
-func AXInsertText(pid int, wid uint32, id int, text string) error {
+func (t Target) AXInsertText(id int, text string) error {
+	pid, wid := t.PID, t.Window
+
 	if Quiet(pid) {
 		return ErrQuiet
 	}
 	c, free := cstr(text)
 	defer free()
 	var cerr *C.char
+	start := time.Now()
+	if err := t.check(); err != nil {
+		return err
+	}
 	if C.ucu_ax_insert_text(C.int(pid), C.uint32_t(wid), C.int(id), c, &cerr) == 0 {
-		return takeError(cerr, "text insertion failed")
+		return unanswered(takeError(cerr, "text insertion failed"), start)
 	}
 	if strings.Contains(text, "://") && !strings.ContainsAny(text, " \n") {
 		for range 6 { // Safari completes it within 150 ms
 			time.Sleep(50 * time.Millisecond)
+			if err := t.check(); err != nil {
+				return err
+			}
 			if C.ucu_ax_drop_completion(C.int(pid), C.uint32_t(wid), C.int(id), c) != 0 {
 				break
 			}
@@ -252,7 +306,9 @@ func AXInsertText(pid int, wid uint32, id int, text string) error {
 
 // AXSpliceValue inserts text at the caret by rewriting the element's value; web pages
 // receive it as an input event. Works without key events, input methods or the clipboard.
-func AXSpliceValue(pid int, wid uint32, id int, text string) error {
+func (t Target) AXSpliceValue(id int, text string) error {
+	pid, wid := t.PID, t.Window
+
 	if Quiet(pid) {
 		return ErrQuiet
 	}
@@ -262,8 +318,12 @@ func AXSpliceValue(pid int, wid uint32, id int, text string) error {
 	c, free := cstr(text)
 	defer free()
 	var cerr *C.char
+	start := time.Now()
+	if err := t.check(); err != nil {
+		return err
+	}
 	if C.ucu_ax_splice_value(C.int(pid), C.uint32_t(wid), C.int(id), c, &cerr) == 0 {
-		return takeError(cerr, "value write failed")
+		return unanswered(takeError(cerr, "value write failed"), start)
 	}
 	return nil
 }
@@ -321,8 +381,49 @@ func AXMenus(pid int, path []string) ([]MenuItem, error) {
 	return out, err
 }
 
+// AXChosen, AXChoose, AXSelectRange, AXSelectAll and AXTakesWhole are for Windows, whose lists and fields
+// have no such way in common; here their values, keys and clicks do it.
+func AXChosen(pid int, wid uint32, id int) (chosen string, ok bool) { return "", false }
+
+func (t Target) AXChoose(id int, option string) error {
+
+	return errors.New("not available on macOS")
+}
+
+func (t Target) AXSelectRange(id int, x, y float64, atPoint bool) (n int, handled bool, err error) {
+
+	return 0, false, nil
+}
+
+func (t Target) AXSelectAll(id int) (bool, error) { return false, nil }
+
+func AXTakesWhole(pid int, wid uint32, id int) bool { return false }
+
 // AXToggleSelected is for where lists have an action that adds an item to what is selected;
 // here a click with Command does it.
-func AXToggleSelected(pid int, wid uint32, id int) error {
-	return errors.New("macOS has no action for that")
+func (t Target) AXToggleSelected(id int, x, y float64, atPoint bool) (handled, verified, selected bool, err error) {
+
+	return false, false, false, nil
+}
+
+// unanswered tells a request the app took and did not answer within the time set for its
+// messages (half a second or one) from one that failed at once: the error is the same,
+// kAXErrorCannotComplete.
+func unanswered(err error, start time.Time) error {
+	if strings.Contains(err.Error(), "(AX error -25204)") && time.Since(start) > 400*time.Millisecond {
+		return ErrNoAnswer
+	}
+	return err
+}
+
+// StandsAlone reports whether a window is one an app works in, as a document's, and not a
+// dialog or panel that came over another.
+func StandsAlone(pid int, wid uint32) bool {
+	return !Quiet(pid) && C.ucu_ax_stands_alone(C.int(pid), C.uint32_t(wid)) != 0
+}
+
+// BelongsTo reports whether a window of the app is wid, or a sheet, popover, menu or the like
+// of it: what may lie over a place in wid that is clicked.
+func BelongsTo(pid int, wid, other uint32) bool {
+	return C.ucu_belongs_to(C.int(pid), C.uint32_t(wid), C.uint32_t(other)) != 0
 }

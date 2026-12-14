@@ -1,10 +1,10 @@
 # 目录与文件职责
 
 ```
-cmd/ucu/main.go              命令行入口：mcp、call、tools、doctor、setup、log、pause、resume、stop、daemon
+cmd/ucu/main.go              命令行入口：mcp、call、script、tools、doctor、setup、log、pause、resume、stop、daemon
 cmd/ucu/requests.go          ucu requests：把等用户处理的事告诉接入的程序（不写进帮助，不给智能体看）
 cmd/ucu/replay.go            record 与 replay：开始和结束录制，按角色和标签重新定位后回放
-cmd/ucu/system_darwin.go     命令行里和系统有关的部分：是不是从图标打开的、权限相关的帮助和 ucu setup、ucu extension 显示扩展文件夹和加载步骤
+cmd/ucu/system_*.go          命令行里两个系统不同的部分：是不是从图标打开的、权限相关的帮助和 ucu setup、ucu extension 显示扩展文件夹和加载步骤
 internal/
   version/version.go         版本号，以及用来识别守护进程的“程序身份”
   identity/                  UCU 的身份：包标识、浏览器通信名、扩展公钥、命令名（见 docs/release.md）
@@ -14,22 +14,27 @@ internal/
     daemon.go                守护进程：unix socket、单实例锁、空闲退出、AppKit 主循环；一条连接上的工具调用并行执行，按请求编号回复；连接断开或客户端取消某次调用时，这次调用不再等用户；工具内部出错只让该次调用失败；各种退出方式共用一个收尾
     client.go                客户端：连接、按身份替换旧守护进程（自己的程序文件已被更新换掉时不替换）、自动启动；多个调用共用一条连接，各自按编号等回复；不等了就告诉守护进程取消
     update.go                自动更新的时机：每小时看一次是否该检查，空闲时或“立即更新”时安装，交给新版本并确认它接手，失败时拿回锁和通信文件
-    proc_darwin.go           单实例锁、日志重定向、启动守护进程（经 LaunchServices）、取本地连接对端的进程号
-    permissions_darwin.go    ucu doctor 里的权限和 ucu setup
+    proc_darwin.go / proc_windows.go  单实例锁、日志重定向、启动守护进程（Mac 经 LaunchServices，Windows 用 UCU.exe；从打包的程序里启动时以资源管理器为父进程）、本程序是不是在打包的程序里运行、取本地连接对端的进程号
+    permissions_*.go         ucu doctor 里的权限和 ucu setup；Windows 不需要权限
   update/                    自动更新（见 docs/updates.md）
     update.go                更新源、每天一次的检查、下载（核对大小和摘要）、版本比较
     verify.go                校验下载的程序：包标识、版本号、团队的开发者身份签名、公证
     install.go               复制到 UCU.app 旁边，原子对换；新版不接手时换回
+    install_windows.go       Windows 上还不安装更新
   mcp/server.go              MCP stdio 服务（JSON-RPC），把调用转发给守护进程；智能体取消调用时转告守护进程，不再回复
   l10n/                      界面文字的翻译：按 UCU 或系统的语言读 Localizable.strings，Go 和原生界面共用（见 docs/localization.md）
     l10n.go                  查译文、带参数的文字
-    l10n_darwin.go           从 UCU.app 的资源里读
+    l10n_darwin.go           Mac：从 UCU.app 的资源里读
+    l10n_windows.go          Windows：按系统界面语言读 UCU.exe 旁边 l10n 文件夹里的译文
+    strings.go               解析 .strings 格式
   journal/journal.go         动作日志：每次调用一行 JSON，文字只记长度（批量调用的各步也一样），网址去掉查询参数；按文件位置跟随新记录
+  journal/oldkeys.go         升级后第一次启动时，去掉旧日志和录制里打字的按键
   browser/                   浏览器扩展的连接
     hub.go                   守护进程一侧：保存扩展的连接，发送标签页命令并等待回复
     commands.go              扩展的每条命令各自的参数和返回结构（字段名与 background.js 一致）
     host.go                  本机通信程序（由 Chrome 启动，在扩展和守护进程之间中转，握手报文由命令入口用守护进程的请求结构生成）；扩展文件的落地
-    register_darwin.go       清单写进 Chrome 的文件夹，浏览器进程号取父进程，随 UCU.app 带的扩展
+    register_darwin.go       Mac：清单写进 Chrome 的文件夹，浏览器进程号取父进程，随 UCU.app 带的扩展
+    register_windows.go      Windows：清单写进数据目录，在注册表里给 Chrome 和 Edge 各登记一份；浏览器进程号从 Chrome 传来的窗口句柄取
   control/                   用户的决定：不依赖界面细节的策略部分
     config.go                设置文件（暂停快捷键、危险操作确认、始终允许和始终拒绝的应用与网站）
     sites.go                 网站的决定可以覆盖整个主域名（按公共后缀表算），“允许所有网站”，窗口里手动添加的网站；拒绝优先于任何允许
@@ -46,10 +51,18 @@ internal/
     hosted.go                系统设置里没有界面元素的密码框：从截图识别、重读、真实键盘填写
     rules.go                 始终允许的规则和共用的密码：钥匙串存取、自动填入
   agents/agents.go           在窗口里一键接入 Claude Code（MCP）、Codex（config.toml）、Antigravity（mcp_config.json）、pi（mcp.json）
-  agents/find_darwin.go      Claude Code、Codex 装在哪里、接入时写哪个 ucu 命令
-  agents/connect.go          接入一个智能体，以及正在接入的状态
+  agents/find_*.go           两个系统上 Claude Code、Codex 装在哪里、接入时写哪个 ucu 命令
+  agents/places.go           同一个智能体装在几处（Windows 和 WSL 里的各个 Linux）时，全部接上才算已接入；正在接入的状态
+  agents/wsl.go              WSL 里的智能体：在 Linux 里用用户自己的身份读写设置的脚本，以及和 Windows 共用 Codex 文件夹时的写法
+  agents/wsl_windows.go      列出 WSL 里的 Linux、在里面运行脚本；没在运行的不启动，用上次看到的结果（数据目录的 wsl.json）
   fileutil/fileutil.go       整文件写入（写到一半失败时原文件不变）
-  fileutil/app_darwin.go     程序所在的 UCU.app
+  fileutil/app_*.go          程序所在的 UCU.app 或安装文件夹；Windows 上窗口程序和命令行是两个文件，各在哪里
+  script/                    在单独的进程里运行一段 JavaScript 程序，与操作应用无关
+    api.js                   程序能用的函数，都变成发给守护进程的请求
+    worker.go                子进程：运行程序，内存和计算时间的上限
+    run.go                   守护进程一侧：启动子进程、回答请求、到时限或取消时结束它
+    protocol.go              两边的消息和限额
+    rejections.go            找出没人等待的异步错误和它的行号
   engine/                    工具逻辑，与具体系统接口无关的部分
     engine.go                调用入口（每次调用带着智能体是否还在等）、每个应用轮流执行、让步于用户、光标调用、动作前的准备；会察觉电脑操作的应用名单（只用截图和事件操作）
     target.go                应用和窗口解析：按名称、包标识或进程号找应用，按编号或标题找窗口，没有窗口时请应用打开一个
@@ -66,11 +79,15 @@ internal/
     webpress.go              网页里的拖动和长按：扩展在网页里合成事件，或临时显示标签页后经 Chrome 窗口发后台事件、用真实鼠标
     webpage.go               读取网页：调用扩展的快照，页面跳到别的网站时重新检查授权；把结果写成给智能体的文字
     webgroup.go              智能体开的标签页所在的标签组：组名、按光标颜色选的分组颜色、每个会话的组编号和它开过的标签页；会话结束时关掉这些标签页
+    webtabs.go               标签页列表（按用户最近使用的时间排序、未授权的给标题）、打开网址（已经开着的原样返回）、在窗口里显示标签页并换回
+    webdialog.go             网页的对话框：命令没有答复时在窗口里寻找、读出和回答
     session.go               会话结束：光标退场，清掉该会话的比较记录、客户端、使用说明记录和用户的决定，关掉它开的、还在组里的标签页
     webconfirm.go            网页上的点击和填写：危险操作和支付页面的确认，与桌面工具同一套判断
     website.go               网站：授权的单位，请求和查询授权
     text.go                  type_text、press_key、set_value，兼顾输入法的文字输入
     field.go                 字进哪个框：指定的窗口接收按键，指定的框有焦点才打；密码框的写入和结果判断
+    input.go                 每次发送前统一检查授权、暂停、窗口、输入框、按键和指针位置
+    pressguard.go            连续切换焦点后判断按键是否需要询问，保护密码框中的按键
     system.go                list_apps（带窗口数目）、list_windows（不指定应用时只给所有窗口的标题）、open_app、perform_action、invoke_menu、get_app_state 参数、manage_window
     verify.go                动作前后对比：元素树、截图局部像素、打开或关闭的窗口
     focus.go                 会打开菜单的操作：授权检查、等待用户停手、20 秒自动关闭；后台动作后的焦点保护，前台操作开始时作废
@@ -83,19 +100,32 @@ internal/
     hints.go                 各类应用的使用说明，每个会话第一次读取该应用时附上
     find.go                  find、wait_for，以及按文字指定元素（target）
     batch.go                 batch：一次调用执行多步
+    program.go               run_script：运行智能体写的程序，限额、终止的原因、最后的报告
+    program_ops.go           程序的每种请求怎样变成普通的工具调用；填写、选择、勾选后读回核对
+    spot.go                  按下前核对元素还在那个位置；列表移动了就等它停住，按新位置再按
+    program_aim.go           程序按原文或正则表达式寻找元素，辨别列表是否完整和稳定，找不到时提示相近文字
+    program_web.go           程序里操作网页的请求：寻找元素、每步之后的状态、把标签页交给窗口操作
+    program_record.go        程序保存过的元素还在不在原来那一行
+    program_items.go         Windows 的列表怎样读成行和单元格；同一个文件的条目和名称列只算一个
+    program_help.go          run_script 的工具说明，和程序里 help() 给出的用法
     beside.go                用户和智能体在同一浏览器的两个窗口里时，哪些能在后台做，哪些要等用户停手
     pick.go                  网页的下拉框和日期框：按键选、填，再核对
+    desk / explorer / form / program / chrome / code_windows_test.go  在 Windows 上自己开窗口跑的测试：资源管理器、老式 .NET 窗口、一次写一小段程序、Chrome 的两个窗口、VS Code（见 docs/windows.md）
     zoom.go                  截图局部放大；标注截图用的元素框
     keys.go                  按键组合解析（随键盘布局变化）
     coords.go                截图像素与屏幕坐标换算、截图尺寸规则
-  platform/                  cgo + Objective-C，只做系统调用
-    types.go                 类型：元素、快照、应用、窗口、显示器、按键、系统弹窗等
-    names.go                 程序的别名（微信、WeChat、Weixin 是同一个）；先用应用自带的各语言名字
-    words_darwin.go          给智能体和用户看的文字里系统自己的词：系统名、菜单栏、访达、快捷键
+  platform/                  只做系统调用，Mac 和 Windows 各一份，函数和类型相同（见 docs/windows.md）
+    types.go                 两个系统共用的类型：元素、快照、应用、窗口、显示器、按键、系统弹窗等
+    names.go                 程序的别名（微信、WeChat、Weixin 是同一个），两个系统共用；Mac 上先用应用自带的各语言名字，Windows 上先用开始菜单里的名字
+    words_*.go               给智能体和用户看的文字里两个系统不同的词：系统名、菜单栏或通知区域、访达或文件资源管理器、快捷键
     handlers.go              界面回调（面板选项、暂停快捷键、网页输入）的登记与分发
+    titles.go                窗口标题写的是不是这个文件：打开文件后靠它确认，免得读到用户别的内容
     putback.go / tug.go      应用自己跑到前面被放回的次数；反复回到前面的不再放回
-    datadir_darwin.go        UCU 的数据目录（在应用支持文件夹）
-    keys_darwin.go           键名到键码、回车等常用键、快捷键用的修饰键、是否按键输入文字
+    renumber.go              每次读取都换编号的行，保留原来的编号
+    addresses_test.go        检查 Windows 源码里把地址交给系统的写法（写错会丢结果或崩溃）
+    datadir_darwin.go / datadir_windows.go  UCU 的数据目录（Mac 在应用支持文件夹，Windows 在用户目录的 .ucu）
+    keys_darwin.go / keys_windows.go  键名到键码、回车等常用键、快捷键用的修饰键、是否按键输入文字
+    —— Mac（cgo + Objective-C）——
     bridge.h                 Go 调用的 C 接口，按定义所在的文件分组，写明返回值约定
     util.h                   Objective-C 共用的辅助函数：释放池、JSON 读写、PNG 编解码、等待异步结果、主线程执行、前台事件的标记
     skylight.h               运行时取用的系统私有调用（SkyLight、进程管理），以及发给进程的事件记录的字节布局
@@ -138,8 +168,54 @@ internal/
     cursor.m                 单个会话的光标：跟着光标走的小窗口、排在目标窗口上方并进入它的空间、淡入淡出、点击波纹、跟着按压的路径走
     cursor_motion.m          光标的运动：弧线、弹簧、飞行时转头、雾的拖尾、静止时的转头、按住时缩小，不涉及绘制
     cursor_art.m             光标的绘制（箭头、白边、蓝色的雾和亮处的压暗层、波纹），实时显示和离屏预览共用
-    admin_darwin.go          以管理员身份运行的程序：Mac 上没有这一类
+    —— Windows（纯 Go，不用 cgo）——
+    page_windows.go          Chromium 网页在后台的点击和键盘：默认操作、把键盘交回网页、用户是不是在同一浏览器的另一个窗口
+    covered_windows.go       窗口被完全盖住时让 Chromium 继续显示网页
+    front_windows.go         后台操作期间守住用户的前台窗口，放回跑到前面的应用
+    document_windows.go      打开文件和文件夹：由哪个应用打开、没有关联程序时交给用户、关掉“选择一个应用”
+    identity_windows.go      授权记的是哪个程序：商店应用按包，其余看签名和程序所在的位置
+    flash_windows.go         熄掉 UCU 自己的输入点亮的任务栏图标
+    taskbar_windows.go       从屏幕上看哪些任务栏按钮亮着（有新消息）
+    quiet_windows.go         名单里的程序一律不发界面读取请求
+    admin_darwin.go / admin_windows.go  以管理员身份运行的程序、正在等用户回答的管理员确认框
+    win32_windows.go         系统函数表、窗口句柄的常用查询、枚举窗口、等目标处理完消息
+    sysdialog_windows.go     系统凭据框（“Windows 安全中心”）的读取、填密码和按按钮
+    annotate_windows.go      在截图上画元素框和编号
+    com_windows.go           COM 调用、BSTR、VARIANT、SAFEARRAY
+    uia_windows.go           UI Automation：缓存整棵子树一次读完、属性、调用和切换等模式、写值、选区、滚动
+    composing_windows.go     用户是否正打着没上屏的字；Chromium 报告的旧词不算
+    keybox_windows.go        按键之前核对焦点：不进藏起来的标签页，没有焦点时给窗口的主文本框
+    caret_windows.go         文字里的选区和光标：读出来、写完文字后放到刚写的字后面
+    ax_windows.go            元素树快照（控件类型映射成 Mac 的角色名，编号按运行时标识稳定）、命中测试、动作、写值、插入文字
+    app_windows.go           按显示器缩放、应用和窗口列表（任务切换器的规则）、显示器、空闲时间
+    desktops_windows.go      窗口是不是开在别的虚拟桌面上（和挂起的商店应用一样被系统隐去，要问外壳才分得开）
+    choice_windows.go        程序用的下拉框选择、按住 Shift 选一段、滑块写数字
+    items.go                 认出以类型名代替名称的列表条目（WPF）
+    launch_windows.go        找程序、后台启动、打开网址、默认浏览器
+    startmenu_windows.go     开始菜单里的应用：显示的名字、入口、程序
+    capture_windows.go       窗口截图（先取系统合成的画面，不行再用 PrintWindow，全黑时改用屏幕复制）、整块显示器截图
+    wgc_windows.go           系统的窗口捕获（Windows.Graphics.Capture）：Direct3D 设备、无边框的一次性捕获、读回像素
+    menu_windows.go          菜单：传统菜单栏直接读和发命令，应用自己画的菜单经 UI Automation 逐级展开后点选
+    ocr_windows.go           文字识别（Windows.Media.Ocr），等待系统异步操作、读系统字符串和列表
+    input_windows.go         后台点击、滚动、拖动、按键和文字：投递窗口消息给最深的子窗口；调用期间临时禁用目标窗口，防止它抢前台
+    foreground_windows.go    前台兜底：调到前台、真实鼠标和键盘（带标记，文字按字符发送，不经键盘布局和输入法）、某点处的窗口、调用方的进程链
+    window_windows.go        窗口管理：最小化、移动、调整大小、关闭，都不激活
+    keychain_windows.go      凭据管理器存取
+    overlay_windows.go       光标：每个会话一个分层小窗口（鼠标穿透、不激活），排在目标窗口正上方；独立线程的帧循环（跟随系统合成的节奏，没有光标显示时停下）；会话颜色取自壁纸；UCU 自己复制屏幕时把光标排除在外
+    cursor_motion_windows.go 光标的运动：cursor_motion.m 的 Go 版，常数和弹簧相同，长度按显示器缩放换算
+    cursor_art_windows.go    光标的绘制：cursor_art.m 的形状和颜色，用 Go 逐像素画成分层窗口要的预乘 BGRA；窗口看不到下面的内容，雾改用固定的浅色压暗
+    control_windows.go       还没做的部分（剪贴板、系统弹窗）的占位；锁屏检查
+    desktop_windows.go       任务栏和托盘（含打开着的隐藏图标溢出区）里能按的元素，get_desktop_state 用
+    hotkey_windows.go        暂停快捷键：低级键盘钩子看所有应用里按的键（连按 Esc，或 Ctrl+Alt+Win+P），按键照常放行，UCU 自己发的键跳过
+    ui_windows.go            界面（MyGo）：主线程的事件循环、守护进程推来的状态、托盘图标和它的弹出面板（popover.m 的布局）
+    ui_banner_windows.go     授权横幅（panel.m）：不抢焦点，在指针所在显示器右下角向上叠放，倒计时、“更多”按钮
+    ui_window_windows.go     UCU 主窗口（window.m、form.m）：分组设置页，各部分只在显示的内容变了时重画
+    ui_approvals_windows.go  主窗口里的应用和网站两张列表（approvals.m）：管理模式、整个域名、允许所有网站、手动添加网站
+    ui_art_windows.go        界面的图：托盘图标、程序的图标、代替 SF Symbols 的系统图标字体
+    ui_marks_windows.go      接入智能体一栏里各家的标志（harness_icon.m 的路径）
+    ucu_icon.png             UCU 的图标，横幅角标和主窗口用；是 integrations/chrome/icon128.png 的副本
 test/e2e/                    端到端测试（构建标签 e2e）
+test/pages/                  虚构的网页（报名表、订单列表、嵌入别的网站、对话框、遮挡），记下真正做成了什么；端到端测试用，也可以单独运行（go run ./test/pages 结果文件）给真实的智能体用
   harness_test.go            测试框架：编译测试程序（按内容缓存在用户缓存目录的 ucu-e2e-fixtures，每次运行复制一份）、启动应用、调用 ucu、检查是否打扰用户；每个测试结束时关掉它打开的应用，整套测试结束、到时限或被外部结束时结束本次启动的全部进程，撤销对系统的改动
   relay_test.go              接入协议的测试客户端：读事件、发回答，等待都有期限
   mcp_test.go                MCP 的测试客户端，随测试结束
@@ -157,6 +233,14 @@ test/e2e/                    端到端测试（构建标签 e2e）
   visual_test.go             录制光标运动并生成逐帧拼图（UCU_E2E_RECORD=1 时运行）
   fixtures/                  测试程序（AppKit、SwiftUI、WebKit、网页、Electron）、监视进程、点击面板按钮和按 Esc 的辅助程序；window.swift 是它们共用的建窗口代码
   setup.sh                   下载 Chrome for Testing 和 Electron 到 .cache
+test/windows/front.ps1       Windows 实测用：输出前台窗口、鼠标位置、按着的修饰键和空闲秒数，测试前后各记一次
+test/windows/fgwatch.ps1     Windows 实测用：在给定的秒数里每 2 毫秒查一次前台窗口，记下每一次切换（不记标题），查后台操作有没有让应用跑到前台
+test/windows/credprobe.ps1   Windows 实测用：打开系统的凭据框（内容虚构），查别的程序能看到什么、能不能填密码框和按取消，最后自己关掉；带 -Wait 时不动它，等接入方代答后打印收到的内容；会到前台，用户离开时才跑
+test/windows/region.ps1      Windows 实测用：按进程名或标题把一个测试窗口所在的屏幕区域存成 PNG（含光标），只用于内容是虚构的窗口
+test/windows/fixture/        Windows 实测用的经典窗口（菜单栏、输入框、按钮、长列表），收到的每个操作写进 %TEMP%\ucu-<程序名>.jsonl；make windows-test 编译
+test/windows/packaged/       Windows 实测用：让自己在一个打包的程序（商店应用，默认记事本）里运行，核对从那里启动和连接 UCU 的结果和外面一样；make windows-test 编译
+test/windows/scaledwindow/    自动测试用的窗口：按指定的高分屏支持方式显示标准列表、滑块和自己画的嵌套子窗口，记下收到的鼠标坐标
+test/windows/webfixture/     Windows 实测用的网页服务：在系统分配的端口上提供 test/e2e/fixtures/web，网页收到的事件写进 %TEMP%\ucu-web.jsonl；make windows-test 编译
 test/visual/
   cursor_preview.m           离屏渲染光标的外观和运动（make cursor-preview）
   window_preview.m           用假数据离屏画出整个 UCU 窗口，中英文、深浅色各一张（make window-preview，输出到 bin/window-preview，要有一块比窗口高的屏幕）；首页的窗口图也由它画（make readme-window，输出到 docs/images），官网的深色窗口图用 make site-window（输出到 bin/site-window）
@@ -164,6 +248,7 @@ test/visual/
   frames.swift               把录屏拆成逐帧拼图
 docs/reference.md            参考（英文；中文在 reference.zh-CN.md）：接入、命令行、工具、设置、浏览器扩展、已知限制
 docs/how-it-works.md         工作原理（英文；中文在 how-it-works.zh-CN.md）：架构和各项做法
+docs/windows.md              Windows 版：和 Mac 的不同、各部分的做法、实测得到的系统行为、编译与测试
 docs/images/                 首页用的图：开头的横幅、截图（中英两套）、系统框示意、录屏
 docs/design.md               每项做法的来源与取舍
 docs/requests.md             把等用户处理的事告诉别的程序：接口与现状
@@ -172,16 +257,20 @@ docs/localization.md         界面语言：怎么做的、怎样加一种语言
 packaging/Info.plist         UCU.app 的信息文件（无程序坞图标的代理应用，开发语言为英文）
 packaging/l10n/              界面译文，一种语言一个 <语言>.lproj/Localizable.strings；英文是代码里的原文，en.lproj 为空表
 packaging/AppIcon.icns       应用图标（make icon 生成）
+packaging/windows/installer.nsi  Windows 安装程序的脚本：装到用户的程序文件夹，开始菜单、系统的应用列表、卸载；make windows-installer 编译
+packaging/windows/winres.json  编进 Windows 程序的图标、清单（按显示器缩放）和版本信息，公司名在编译时填入
+packaging/windows/icon.ico   Windows 图标（make icon 生成，没有 Mac 图标四周的留白）；make_ico.go 把各尺寸合成一个文件
 packaging/make_icon.m        绘制应用图标和浏览器扩展图标：深色圆角方形、蓝色的雾、与虚拟光标相同的箭头
 scripts/sign.sh              用团队的开发证书签名 UCU.app（加固运行时）；没有证书时临时签名
 scripts/devid.sh             把签好的 UCU.app 经 Xcode 归档导出，换成开发者身份签名（苹果联网代签）；make install 和发布共用
 scripts/identity.sh          给脚本读取身份设置
-scripts/release.sh           发布：开发者身份签名、苹果公证、生成 dist/UCU.zip 和 dist/UCU.dmg，可上传到 GitHub 发布页
+scripts/release.sh           发布：开发者身份签名、苹果公证、生成 Mac 的 UCU.zip、UCU.dmg 和 Windows 的 UCU-Setup-amd64.exe，可上传到 GitHub 发布页
 scripts/check-public.sh      推送前检查：提交的作者、说明、改动和文件里有个人信息就拒绝推送；也检查发布的程序
 LICENSE                      MIT 许可证
 CONTRIBUTING.md              参与开发的说明（英文；CONTRIBUTING.zh-CN.md 是中文）
 docs/release.md              身份、签名、发布、发布说明的格式、推送前检查和给 OrZen 的安装约定
-docs/updates.md              自动更新：检查、校验、替换、重启、扩展重新加载，怎么验证
+docs/updates.md              Mac 自动更新：检查、校验、替换、重启、扩展重新加载，怎么验证
+docs/web-tests.md            浏览器实测步骤：在假网页上让真实的智能体做哪些事、怎样算通过
 CHANGELOG.md                 各版本的发布说明（英文在前、中文在后），发版脚本从这里取
 ```
 
@@ -195,3 +284,9 @@ CHANGELOG.md                 各版本的发布说明（英文在前、中文在
 | `icon16/32/48/128.png` | 扩展图标，与应用图标相同（make icon 生成） |
 | `groups.js` | 标签组：把智能体开的标签页放进它会话的组（组编号由守护进程记住并随命令传来，扩展重载后仍进同一组）；会话结束时关掉它开的、还在组里的标签页，组里其余的移出组，要关的是窗口最后的标签页时先留一个新标签页；建组和关闭排在同一个队列里 |
 | `page.js` | 注入网页执行的函数：把页面读成带编号的文字（编号在元素存在期间不变，可只返回变化的行），按编号点击和填写（点的是在新标签页打开的链接或表单时，不让网页自己开，把地址交给扩展），滚动，元素在网页里的位置（给光标用），按路径合成指针、鼠标和拖放事件（拖动和长按） |
+| `collect.js` | 注入网页执行的读取：列出文字、元素、行和可滚动的区域，嵌入的页面只给出位置 |
+| `listing.js` | 把各个页面读到的内容合成一份带编号的文字，和上次相比只给变化 |
+| `frames.js` | 嵌入的页面：它们的网站和从属关系、在哪个页面里执行、把各页面读到的内容拼在嵌入的位置上 |
+| `numbers.js` | 元素编号：一个标签页里每个号只用一次，用到哪里存在扩展自己的数据库里；也存这份扩展的身份，用来分辨两个浏览器 |
+| `dialogs.js` | 命令执行期间记下网页弹出的对话框、得到的回答和设下的定时器，结束后恢复网页原来的函数 |
+| `used.js` | 用户最近使用每个标签页的时间，不算智能体自己的切换 |

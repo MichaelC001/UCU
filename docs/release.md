@@ -1,6 +1,6 @@
 # 身份、签名与发布
 
-UCU 只有一个版本：公司标识、公证、开源（2026-11-29 定）。原先计划的“个人版 + 公开版”两条线，用户在 2026-11-29 改成只留这一个，个人层的计划作废。
+这份说明记录身份设置、签名、打包和发布方法。改动发布产物、更新方式或发布脚本时一起更新。
 
 ## 定下的事
 
@@ -32,7 +32,21 @@ macOS 把三项权限（辅助功能、录屏与系统录音、输入监控）�
 1. `scripts/sign.sh`：用团队的开发证书签名，开启加固运行时。`make app` 用它。证书按主题里的团队编号认（用 RFC 2253 格式读，系统自带的和另装的证书工具结果一样），按指纹签名，续期后新旧两张同名证书并存也不会认错。没有团队证书的机器改为临时签名，权限每次都要重新授予。
 2. `scripts/devid.sh`：把签好的 UCU.app 装进一个手工生成的 Xcode 归档，让 Xcode 按“开发者身份”方式导出，由 Xcode 里登录的苹果账号请苹果代签（要联网）；导出后核对签名者、加固运行时和时间戳，先复制到旁边再替换原来的 UCU.app。
 3. `make install`：`make app`，再 `scripts/devid.sh`，装到“应用程序”文件夹（先复制到旁边、校验签名，再换下旧版，中途失败旧版还在），命令链接到 `~/.local/bin/ucu`。本机一次约 30 秒。装出来的和下载版签名要求相同，只是没有公证（本机装的不带下载标记，用不着）。
-4. `scripts/release.sh`：去掉本机路径编译，写入检查更新的地址（GitHub“最新版”接口，见 [updates.md](updates.md)），`scripts/devid.sh` 签名，对签好的程序扫描个人信息（读全部字节，签名块也在内），交苹果公证、装订，打成 `dist/UCU.zip` 和 `dist/UCU.dmg`（磁盘映像已公证装订，映像本身没有签名，没有私钥）。公证没通过时打印苹果的结果和日志。`--publish` 才上传到 GitHub 发布页，发布说明取 `CHANGELOG.md` 里这个版本的一节（没有就拒绝发布），并且在构建前先核对 GitHub 上的标签 `v<版本>` 指向当前提交；其他参数一律报错。
+4. Mac 发布包去掉本机路径编译，写入检查更新的地址（GitHub“最新版”接口，见 [updates.md](updates.md)），`scripts/devid.sh` 签名，对签好的程序扫描个人信息（读全部字节，签名块也在内），交苹果公证、装订，打成 `dist/UCU.zip` 和 `dist/UCU.dmg`（磁盘映像已公证装订，映像本身没有签名，没有私钥）。公证没通过时打印苹果的结果和日志。发布脚本带 `--publish` 才上传到 GitHub 发布页，发布说明取 `CHANGELOG.md` 里这个版本的一节（没有就拒绝发布），并且在构建前先核对 GitHub 上的标签 `v<版本>` 指向当前提交；其他参数一律报错。
+
+## Windows 安装包和自动更新
+
+Mac 和 Windows 共用 `internal/version/version.go` 里的版本号。发布脚本把同一个版本号交给两边的程序和安装包。Mac 上安装 NSIS（`brew install makensis`）后，可以只编译 Windows 发布包：
+
+```sh
+"$HOME/Library/Application Support/BuildQueue/bin/buildqueue" run --release -- make windows-release
+```
+
+这个目标生成 `bin/UCU-Setup-amd64.exe`。Go 编译去掉本机路径，检查脚本会扫描压缩前的程序和资源，也会扫描最终安装包。安装包的压缩数据有时会随机拼出像邮箱的字串，通用邮箱规则用于压缩前的文件；安装包仍检查本机路径、明确列出的个人信息和密钥。Windows 安装包没有代码签名，Windows 版没有自动更新。
+
+发布脚本把 `UCU-Setup-amd64.exe` 和 Mac 的 `UCU.zip`、`UCU.dmg` 放进 `dist/`。发布时，三个文件放在同一版的发布页。
+
+Mac 已发布的 0.2.0 至 0.2.5 都把 `UCU.zip` 写成固定附件名。更新程序逐个检查附件名，完全相同才下载，所以多出 Windows 安装包也会继续取 Mac 的压缩包。依据是 [附件名](https://github.com/aha-duoduoduo/UCU/blob/v0.2.5/internal/update/update.go#L40-L44)和 [挑选附件的代码](https://github.com/aha-duoduoduo/UCU/blob/v0.2.5/internal/update/update.go#L126-L139)。签名、公证和版本校验照常进行，见 [自动更新](updates.md)。
 
 ## 发布说明
 
@@ -80,9 +94,9 @@ UCU 0.1.0 不会自己更新：请手动下载安装一次这个版本。
 
 ## 推送前的个人信息检查
 
-`scripts/check-public.sh`：推送前的钩子装在仓库公共的 `.git/hooks/pre-push`（`scripts/check-public.sh install`），扫描要推送的提交（文件内容和作者信息），扫到个人的名字、邮箱、路径、证书名、密钥就拒绝推送。个人的字符串列在 `.git/info/personal-patterns`，不进仓库，没有这个文件就拒绝推送。发布时也用它扫描编出的程序。
+`scripts/check-public.sh`：推送前的钩子装在仓库公共的 `.git/hooks/pre-push`（`scripts/check-public.sh install`），扫描要推送的提交（文件内容和作者信息），扫到个人的名字、邮箱、路径、证书名、密钥就拒绝推送。个人的字符串列在 `.git/info/personal-patterns`，不进仓库，没有这个文件就拒绝推送。发布时也用它扫描编出的程序。第三方许可证原样保留的公开联系地址列入精确例外。
 
-## 给 OrZen 的安装约定
+## 给 OrZen 的 Mac 安装约定
 
 - 发布产物：`UCU.zip`（顶层就是 `UCU.app`，已签名、公证并装订公证结果）和给人手动下载的 `UCU.dmg`。
 - 下载地址：最新版 https://github.com/aha-duoduoduo/UCU/releases/latest/download/UCU.zip ，指定版本 `https://github.com/aha-duoduoduo/UCU/releases/download/v<版本>/UCU.zip`。文件名固定不带版本号。

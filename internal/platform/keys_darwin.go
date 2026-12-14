@@ -20,6 +20,9 @@ const (
 	KeyKeypadEnter = 76
 )
 
+// FocusReadsWindow is false: the app is asked which element has the focus.
+const FocusReadsWindow = false
+
 // ShortcutFlag is the modifier of menu shortcuts (Command-A, Command-V).
 const ShortcutFlag = FlagCommand
 

@@ -84,13 +84,31 @@ func replay(args []string) int {
 		fmt.Fprintln(os.Stderr, "ucu:", err)
 		return 1
 	}
+	// The daemon takes old keys out as it starts: read before that, the steps have them still.
+	var c daemon.Client
+	defer c.Close()
+	if _, err := c.Do(daemon.Request{Op: "hello"}); err != nil {
+		fmt.Fprintln(os.Stderr, "ucu:", err)
+		return 1
+	}
 	steps, err := readSteps(filepath.Join(dir, "steps.jsonl"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ucu:", err)
 		return 1
 	}
-	var c daemon.Client
-	defer c.Close()
+	gone := 0
+	for _, s := range steps {
+		var a map[string]any
+		if s.N < from || json.Unmarshal(s.Args, &a) != nil {
+			continue
+		}
+		if _, without := engine.KeysGone(a); without {
+			gone++
+		}
+	}
+	if gone > 0 {
+		fmt.Printf("%d of these steps pressed keys this recording no longer has, as they may have been a password. They cannot be replayed: each is handed to you.\n", gone)
+	}
 	for _, s := range steps {
 		if s.N < from {
 			continue
@@ -155,7 +173,8 @@ func planStep(c *daemon.Client, s engine.Step) (string, map[string]any, error) {
 		return "", nil, err
 	}
 	if s.Mark == nil {
-		return s.Tool, a, nil
+		tool, a := engine.Unplaced(s.Tool, a)
+		return tool, a, nil
 	}
 	resp, err := c.Do(daemon.Request{Op: "locate", Mark: s.Mark})
 	if err != nil {

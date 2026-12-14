@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>ucu</title>
+<style>
+body { font: 18px sans-serif; margin: 30px }
+select, [role=listbox] { width: 240px; font: inherit }
+[role=listbox] { border: 1px solid }
+[role=option] { padding: 8px }
+[aria-selected=true] { background: #2563eb; color: white }
+</style>
+<select id="native" multiple size="3" aria-label="Native list">
+  <option selected>Amber</option><option>Brown</option><option>Cream</option>
+</select>
+<p>Custom list</p>
+<div id="custom" role="listbox" aria-label="Custom list" aria-multiselectable="true">
+  <div role="option" aria-selected="true" tabindex="0">Red</div>
+  <div role="option" aria-selected="false" tabindex="0">Green</div>
+  <div role="option" aria-selected="false" tabindex="0">Blue</div>
+</div>
+<script>
+const page = new URLSearchParams(location.search).get("w");
+document.title = "ucu " + page;
+const send = (event, value) =>
+  fetch("/event", {method: "POST", body: JSON.stringify({Page: page, Event: event, Value: value})});
+const native = document.getElementById("native");
+const nativeSelection = () => [...native.selectedOptions].map(o => o.value).join("+");
+native.onchange = () => send("native", nativeSelection());
+native.addEventListener("click", () => requestAnimationFrame(() => send("native-state", nativeSelection())));
+for (const event of ["mousedown", "mouseup", "blur", "input", "change"]) {
+  native.addEventListener(event, e =>
+    send("native-trace", event + "|" + nativeSelection() + "|" + document.hasFocus()), true);
+}
+const custom = document.getElementById("custom");
+const options = [...custom.children];
+custom.onclick = e => {
+  const option = e.target.closest("[role=option]");
+  if (!option) return;
+  const mode = e.ctrlKey ? "ctrl" : e.shiftKey ? "shift" : "plain";
+  send("click", option.textContent + "|" + mode);
+  setTimeout(() => {
+    if (mode === "plain") options.forEach(item => item.setAttribute("aria-selected", "false"));
+    option.setAttribute("aria-selected", String(mode !== "ctrl" || option.getAttribute("aria-selected") !== "true"));
+    send("selection", options.filter(item => item.getAttribute("aria-selected") === "true").map(item => item.textContent).join("+"));
+  }, 1000);
+};
+</script>

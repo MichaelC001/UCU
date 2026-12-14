@@ -165,6 +165,46 @@ static NSSet<NSNumber *> *ucu_open_window_ids(NSArray<NSNumber *> *wids) {
     return open;
 }
 
+uint32_t ucu_parent_window(uint32_t wid) {
+    static int (*connection)(void);
+    static CFTypeRef (*query)(int cid, CFArrayRef wids, int options);
+    static CFTypeRef (*copyWindows)(CFTypeRef query);
+    static bool (*advance)(CFTypeRef iterator);
+    static uint32_t (*parentID)(CFTypeRef iterator);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        connection = ucu_resolve(kUCUSkyLight, "SLSMainConnectionID");
+        query = ucu_resolve(kUCUSkyLight, "SLSWindowQueryWindows");
+        copyWindows = ucu_resolve(kUCUSkyLight, "SLSWindowQueryResultCopyWindows");
+        advance = ucu_resolve(kUCUSkyLight, "SLSWindowIteratorAdvance");
+        parentID = ucu_resolve(kUCUSkyLight, "SLSWindowIteratorGetParentID");
+    });
+    if (!connection || !query || !copyWindows || !advance || !parentID) return 0;
+    id found = CFBridgingRelease(query(connection(), (__bridge CFArrayRef)@[@(wid)], 1));
+    id iterator = found ? CFBridgingRelease(copyWindows((__bridge CFTypeRef)found)) : nil;
+    if (!iterator || !advance((__bridge CFTypeRef)iterator)) return 0;
+    uint32_t parent = parentID((__bridge CFTypeRef)iterator);
+    return parent == wid ? 0 : parent;
+}
+
+// What the window server knows of a window, nil when there is none. One that an app closed and
+// kept is told like a tab that is not in front. kCGWindowListOptionIncludingWindow leaves out
+// minimized windows, those of a hidden app and such tabs (macOS 27.2, 2026-12-14).
+NSDictionary *ucu_window_info(uint32_t wid) {
+    const void *ids[] = {(const void *)(uintptr_t)wid};
+    CFArrayRef list = CFArrayCreate(NULL, ids, 1, NULL);
+    NSArray *windows = CFBridgingRelease(CGWindowListCreateDescriptionFromArray(list));
+    CFRelease(list);
+    return windows.firstObject;
+}
+
+// Whether a window is on the level of documents and modal panels, rather than a menu's.
+BOOL ucu_normal_window(uint32_t wid) {
+    NSDictionary *w = ucu_window_info(wid);
+    int layer = [w[(__bridge NSString *)kCGWindowLayer] intValue];
+    return w && (layer == 0 || layer == kCGModalPanelWindowLevel);
+}
+
 // The windows every app has open, front to back.
 char *ucu_open_windows_json(void) {
     UCU_POOL;
@@ -214,6 +254,11 @@ char *ucu_windows_at(double x, double y) {
                          @"x": @(r.origin.x), @"y": @(r.origin.y), @"w": @(r.size.width), @"h": @(r.size.height)}];
     }
     return ucu_json(out);
+}
+
+int ucu_launched(int pid) {
+    UCU_POOL;
+    return [NSRunningApplication runningApplicationWithProcessIdentifier:pid].finishedLaunching;
 }
 
 // The front process by the window server, asking no app: NSWorkspace.frontmostApplication

@@ -46,6 +46,10 @@ func (e *Engine) askUser(session string, a askArgs) Result {
 	if err != nil {
 		return Result{Text: "The user finished; " + err.Error()}
 	}
-	defer e.lockApp(appKey(t.app), session)()
+	free, err := e.lockApp(appKey(t.app), session)
+	if err != nil {
+		return errorResult("the user finished; %v", err)
+	}
+	defer free()
 	return e.state(t, "The user finished; this is the app now.", appArgs{Screenshot: a.Screenshot}.optsFor(session, false))
 }

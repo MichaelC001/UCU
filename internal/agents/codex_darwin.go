@@ -1,19 +1,12 @@
 package agents
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 )
-
-type codexState struct {
-	Path string `json:"path"`
-	// Nil has not been considered yet; an empty string records the user's choice.
-	Approval *string `json:"approval,omitempty"`
-}
 
 var codexSettingsMu sync.Mutex
 
@@ -55,13 +48,9 @@ func syncCodexApproval(path string, connect bool) error {
 	defer codexSettingsMu.Unlock()
 
 	statePath := filepath.Join(Dir, "codex-integration.json")
-	var state codexState
-	if raw, err := readCodexSettings(statePath); err != nil {
+	state, err := readCodexState(statePath)
+	if err != nil {
 		return err
-	} else if raw != nil {
-		if err := json.Unmarshal(raw, &state); err != nil {
-			return err
-		}
 	}
 	if state.Path != "" && state.Path != path {
 		return fmt.Errorf("Codex settings are managed in another profile")
@@ -139,23 +128,4 @@ func isLocalCodexEntry(server codexDocument, command string) bool {
 	}
 	target, err := filepath.EvalSymlinks(command)
 	return err == nil && oldTarget == target
-}
-
-func (s codexState) save(path string) error {
-	if s.Approval == nil {
-		err := os.Remove(path)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	data, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	before, err := readCodexSettings(path)
-	if err != nil {
-		return err
-	}
-	return writeCodexSettings(path, before, data)
 }

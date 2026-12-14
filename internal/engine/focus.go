@@ -19,11 +19,11 @@ const menuAutoClose = 20 * time.Second
 
 // focusGate checks an action that takes keyboard focus: it needs explicit permission and
 // waits until the user pauses typing or moving the mouse.
-func focusGate(allowed bool, what string) error {
+func (e *Engine) focusGate(allowed bool, what string) error {
 	if !allowed {
 		return errors.New(what + " takes keyboard focus while it is open; pass allow_focus_change=true to proceed")
 	}
-	return waitUserIdle()
+	return e.waitUserIdle()
 }
 
 // menuWatch closes menus an agent opened but left open, so focus returns to the user.

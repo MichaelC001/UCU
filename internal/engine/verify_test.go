@@ -2,10 +2,12 @@ package engine
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,10 +67,72 @@ func TestTextInAnotherFieldIsNotConfirmed(t *testing.T) {
 		return &platform.Snapshot{Nodes: []platform.Node{{ID: 1, Role: "AXTextField", Value: user}, {ID: 2, Role: "AXTextField", Value: search}}}
 	}
 	p := &probe{px: -1, py: -1, nodes: listingOf(nodes("me", "").Nodes), field: 2}
-	if v := p.verdict(nodes("me typed", ""), nil, ""); strings.Contains(v, "confirmed") {
+	if v, _ := p.verdict(nodes("me typed", ""), nil, ""); strings.Contains(v, "confirmed") {
 		t.Errorf("text in another field: %s", v)
 	}
-	if v := p.verdict(nodes("me", "typed"), nil, ""); !strings.Contains(v, "confirmed") {
+	if v, _ := p.verdict(nodes("me", "typed"), nil, ""); !strings.Contains(v, "confirmed") {
 		t.Errorf("text in the field: %s", v)
+	}
+}
+
+// Of an app that Windows scales up itself, a double click for row 8 opened row 4, the thumb of
+// a slider stayed where it was, and both were "confirmed" (2026-12-14): by another row becoming
+// selected, and by the focus. So were a double click a .NET list did not take for one, and a
+// slider that stopped under the user's pointer.
+func TestWrongRowAndLostDragAreNotConfirmed(t *testing.T) {
+	const none, row4, row8 = 0, 4, 8
+	nodes := func(selected, focused int) *platform.Snapshot {
+		s := &platform.Snapshot{Nodes: []platform.Node{{ID: 1, Role: "AXList"}}}
+		for id := 2; id <= 9; id++ {
+			s.Nodes = append(s.Nodes, platform.Node{ID: id, Role: "AXCell", Label: fmt.Sprint("Row ", id), Depth: 1, Selected: id == selected},
+				platform.Node{ID: id + 100, Role: "AXStaticText", Label: fmt.Sprint("Text ", id), Depth: 2})
+		}
+		s.Nodes = append(s.Nodes, platform.Node{ID: 200, Role: "AXSlider", Value: "0", Focused: focused == 200},
+			platform.Node{ID: 201, Role: "AXButton", Focused: focused == 201})
+		return s
+	}
+	w0 := windowsOf
+	defer func() { windowsOf = w0 }()
+	windowsOf = func(int) ([]platform.Window, error) { return nil, nil }
+	before := nodes(none, 201)
+	for _, c := range []struct {
+		clicked, selected int
+		confirmed         bool
+	}{{row8, row4, false}, {row8 + 100, row4, false}, {row8, row8, true}, {row8 + 100, row8, true}, {201, row4, true}} {
+		p := &probe{px: -1, py: -1, nodes: listingFrom(before), clicked: c.clicked}
+		if v, did := p.verdict(nodes(c.selected, 201), nil, ""); did == nil || *did != c.confirmed {
+			t.Errorf("a click for %d selected %d: %s", c.clicked, c.selected, v)
+		}
+	}
+	twice := &probe{px: -1, py: -1, nodes: listingFrom(before), clicked: row8, twice: true}
+	if v, did := twice.verdict(nodes(row8, 201), nil, ""); did != nil {
+		t.Errorf("a double click that only selected its row: %s", v)
+	}
+	// A file dragged from the background is selected and stays, and the status bar counts it.
+	bar := func(s *platform.Snapshot, text string) *platform.Snapshot {
+		s.Nodes = append(s.Nodes, platform.Node{ID: 300, Role: "AXStaticText", Value: text})
+		return s
+	}
+	file := &probe{px: -1, py: -1, nodes: listingFrom(bar(nodes(none, 201), "8 items")), drag: true, dragged: row4, pointer: true}
+	if v, did := file.verdict(bar(nodes(row4, 201), "1 of 8"), nil, ""); did != nil || !strings.Contains(v, "cut and paste") {
+		t.Errorf("a file that was only selected: %s", v)
+	}
+	left := bar(nodes(none, 201), "7 items")
+	left.Nodes = slices.DeleteFunc(left.Nodes, func(n platform.Node) bool { return n.ID == row4 })
+	if v, did := file.verdict(left, nil, ""); did == nil || !*did {
+		t.Errorf("a file that was moved: %s", v)
+	}
+	p := &probe{px: -1, py: -1, nodes: listingFrom(before), drag: true}
+	if v, did := p.verdict(nodes(none, 200), nil, ""); did != nil {
+		t.Errorf("a drag that moved only the focus: %s", v)
+	}
+	moved := nodes(none, 200)
+	moved.Nodes[len(moved.Nodes)-2].Value = "50"
+	if v, did := p.verdict(moved, nil, ""); did == nil || !*did {
+		t.Errorf("a drag that moved the slider: %s", v)
+	}
+	p.pointer = true
+	if v, did := p.verdict(moved, nil, ""); did != nil {
+		t.Errorf("a slider moved under the user's pointer: %s", v)
 	}
 }

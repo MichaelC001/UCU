@@ -184,6 +184,29 @@ char *ucu_ax_focused(int pid, uint32_t wid) {
     }
 }
 
+int ucu_ax_composing(int pid) {
+    UCU_POOL;
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 1.0);
+    id focused = ucu_attr(app, kAXFocusedUIElementAttribute);
+    CFRelease(app);
+    if (!focused) return 0;
+    AXUIElementRef field = (__bridge AXUIElementRef)focused;
+    id marked = ucu_attr(field, CFSTR("AXTextInputMarkedRange"));
+    CFRange r = {0, 0};
+    if (marked && CFGetTypeID((__bridge CFTypeRef)marked) == AXValueGetTypeID())
+        return AXValueGetValue((__bridge AXValueRef)marked, kAXValueCFRangeType, &r) && r.length > 0;
+    // Chromium has no marked range to tell (Electron, macOS 27.2, 2026-12-13): the window of
+    // the input method at the caret does.
+    id selected = ucu_attr(field, kAXSelectedTextRangeAttribute);
+    CFTypeRef bounds = NULL;
+    CGRect caret;
+    if (!selected || AXUIElementCopyParameterizedAttributeValue(field, kAXBoundsForRangeParameterizedAttribute, (__bridge CFTypeRef)selected, &bounds) != kAXErrorSuccess) return 0;
+    BOOL known = AXValueGetValue(bounds, kAXValueCGRectType, &caret);
+    CFRelease(bounds);
+    return known && ucu_candidates_near(caret);
+}
+
 // Chromium names the option aria-activedescendant points at as the focused element, says it
 // has the focus, and that the field, which gets the keys, has none (measured 2026-12-12).
 // What tells is that the field links to the list the option is in.
@@ -204,6 +227,46 @@ int ucu_ax_suggestion_of(int pid, uint32_t wid, int at, int field) {
             listed = listed || [ucu_attr((__bridge AXUIElementRef)cur, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXListRole];
         }
         return listed ? -1 : 0;
+    }
+}
+
+static void ucu_words_in(AXUIElementRef el, NSMutableArray<NSString *> *words, int depth, int *left) {
+    if (--*left < 0) return;
+    NSString *role = ucu_attr(el, kAXRoleAttribute) ?: @"";
+    BOOL text = [role isEqualToString:(__bridge id)kAXStaticTextRole] || ucu_is_text_input(role, ucu_attr(el, kAXSubroleAttribute));
+    id value = text ? ucu_value_json(ucu_attr(el, kAXValueAttribute), role, ucu_attr(el, kAXSubroleAttribute)) : nil;
+    NSString *s = [value isKindOfClass:NSString.class] && [value length] ? value : ucu_label(el, role);
+    if (s.length) [words addObject:s];
+    if (text || depth <= 0) return;
+    for (id child in (NSArray *)ucu_attr(el, kAXChildrenAttribute) ?: @[]) ucu_words_in((__bridge AXUIElementRef)child, words, depth - 1, left);
+}
+
+// What the row an element is in says, text by text, of its first 40 elements.
+char *ucu_ax_row_words(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        id cur = el ? (__bridge id)el : nil;
+        for (int i = 0; cur && i < 5; i++) {
+            NSString *role = ucu_attr((__bridge AXUIElementRef)cur, kAXRoleAttribute);
+            if ([role isEqual:(__bridge id)kAXRowRole]) {
+                NSMutableArray *words = [NSMutableArray array];
+                int left = 40;
+                ucu_words_in((__bridge AXUIElementRef)cur, words, 5, &left);
+                return ucu_json(words);
+            }
+            if ([role isEqual:(__bridge id)kAXWindowRole]) break;
+            cur = ucu_attr((__bridge AXUIElementRef)cur, kAXParentAttribute);
+        }
+        return NULL;
+    }
+}
+
+int ucu_ax_inside(int pid, uint32_t wid, int inner, int outer) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, inner, NULL, NULL), box = ucu_lookup(pid, wid, outer, NULL, NULL);
+        return el && box && ucu_ax_within(el, box, 60);
     }
 }
 
@@ -289,10 +352,14 @@ int ucu_ax_perform(int pid, uint32_t wid, int ident, const char *action, char **
         for (NSString *raw in ucu_actions(el)) {
             if ([raw hasPrefix:@"Name:"] && [ucu_action_label(raw) isEqualToString:wanted]) { name = raw; break; }
         }
+        BOOL offered = [ucu_actions(el) containsObject:name];
         AXError e = AXUIElementPerformAction(el, (__bridge CFStringRef)name);
         // Content another process draws in this window (see ucu_ax_foreign) acts and still
         // answers this error (Open in System Settings' open panel, measured on macOS 27).
         if (e == kAXErrorAttributeUnsupported && ucu_owner_differs(el, pid)) return 1;
+        // A row of Finder that opens its folder is gone with the list it was in, and the open
+        // was answered with -25205 all the same (macOS 27.2, 2026-12-14).
+        if (offered && (e == kAXErrorAttributeUnsupported || e == kAXErrorInvalidUIElement) && ucu_actions(el).count == 0) return 1;
         if (e != kAXErrorSuccess) {
             NSMutableArray *available = [NSMutableArray array];
             for (NSString *raw in ucu_actions(el)) [available addObject:ucu_action_label(raw)];

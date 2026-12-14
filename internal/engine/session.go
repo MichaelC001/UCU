@@ -22,6 +22,7 @@ func (e *Engine) EndSession(session string) {
 	e.seenMu.Unlock()
 	e.closeSessionTabs(session)
 	e.clients.Delete(session)
+	e.stores.Delete(session)
 	e.hinted.Range(func(k, _ any) bool {
 		if strings.HasPrefix(k.(string), session+"|") {
 			e.hinted.Delete(k)

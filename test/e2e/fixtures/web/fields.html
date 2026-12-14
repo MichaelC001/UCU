@@ -4,12 +4,17 @@
 <textarea id="notes" aria-label="Notes"></textarea><br>
 <input id="seats" type="number" value="1" aria-label="Seats"><br>
 <select id="session" aria-label="Session"><option>None</option><option>Morning</option><option>Evening</option></select><br>
+<input id="restless" aria-label="Restless"> <input id="next" aria-label="Next"> <input id="closed" aria-label="Closed" disabled><br>
 <script>
 const host = new URLSearchParams(location.search).get('host') || '?';
 const log = (type, extra) => fetch('/log', {method: 'POST', body: JSON.stringify(Object.assign({host, type}, extra))});
-for (const id of ['notes', 'seats', 'session']) {
+for (const id of ['notes', 'seats', 'session', 'restless', 'next']) {
   const field = document.getElementById(id);
   field.addEventListener('input', e => log(id, {trusted: e.isTrusted, value: field.value}));
 }
+const held = e => (e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey ? 'shift+' : '');
+document.getElementById('notes').addEventListener('keydown', e => log('keydown', {trusted: e.isTrusted, key: held(e) + e.key + ' ' + e.code + (e.isComposing ? ' composing' : '')}));
+// The page moves the focus on as this field gets it.
+document.getElementById('restless').onfocus = () => setTimeout(() => document.getElementById('next').focus(), 0);
 log('load', {});
 </script></body></html>

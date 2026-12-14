@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="common.css">
+<script src="common.js"></script>
+<title>考勤系统</title>
+<h1>考勤系统</h1>
+<form onsubmit="event.preventDefault(); sent(this, `已登录。本月出勤 18 天，请假 1 天。`)">
+<label for="user">账号</label><input id="user" name="user" type="text" required>
+<label for="password">密码</label><input id="password" name="password" type="password" required>
+<button>登录</button>
+</form>
+</html>

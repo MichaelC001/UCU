@@ -2,7 +2,10 @@ package browser
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -29,8 +32,8 @@ func TestFramesRoundTrip(t *testing.T) {
 }
 
 // serveExtension links a stand-in for the extension to hub: answer gives the reply to
-// each command, by its name and arguments as sent. The returned function unlinks it.
-func serveExtension(hub *Hub, answer func(command string, args json.RawMessage) map[string]any) func() {
+// each command, by its name and arguments as sent, name is the browser profile. The returned function unlinks it.
+func serveExtension(hub *Hub, name string, answer func(command string, args json.RawMessage) map[string]any, away ...int) func() {
 	toExtension, commands := io.Pipe()
 	replies, fromExtension := io.Pipe()
 	go hub.Serve(json.NewDecoder(replies), commands, 0)
@@ -45,6 +48,10 @@ func serveExtension(hub *Hub, answer func(command string, args json.RawMessage) 
 			if dec.Decode(&c) != nil {
 				return
 			}
+			if c.Command == "hello" {
+				_, _ = fmt.Fprintf(fromExtension, `{"id":%q,"ok":true,"result":{"instance":%q,"away":%d}}`+"\n", c.ID, name, append(away, -1)[0])
+				continue
+			}
 			reply := answer(c.Command, c.Args)
 			reply["id"] = c.ID
 			line, _ := json.Marshal(reply)
@@ -54,16 +61,19 @@ func serveExtension(hub *Hub, answer func(command string, args json.RawMessage) 
 	return func() { fromExtension.Close() }
 }
 
+// on is the hub as a call that nothing ends reaches it.
+func on(hub *Hub) Calls { return hub.For(context.Background(), nil, nil) }
+
 // The hub sends a command down the link and hands back the extension's reply; errors
 // keep the extension's code, which the engine acts on (origin_changed).
 func TestHubCallsTheExtension(t *testing.T) {
 	linkWait = 50 * time.Millisecond
 	hub := NewHub()
-	if _, err := hub.Tabs("s", nil); Code(err) != "no_extension" {
+	if _, _, err := on(hub).Tabs("s"); Code(err) != "no_extension" {
 		t.Fatalf("no extension linked: %v", err)
 	}
 	hub.Expect()
-	defer serveExtension(hub, func(command string, args json.RawMessage) map[string]any {
+	defer serveExtension(hub, "a", func(command string, args json.RawMessage) map[string]any {
 		if command == "snapshot" {
 			return map[string]any{"ok": false, "code": OriginChanged, "error": "the tab moved"}
 		}
@@ -72,10 +82,10 @@ func TestHubCallsTheExtension(t *testing.T) {
 		return map[string]any{"ok": true, "result": map[string]any{"tabId": at.TabID, "url": "https://example.com/"}}
 	})()
 
-	if got, err := hub.Tab(7); err != nil || got.ID != 7 || got.URL != "https://example.com/" {
+	if got, err := on(hub).Tab(7); err != nil || got.ID != 7 || got.URL != "https://example.com/" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	if _, err := hub.Snapshot(At{TabID: 7, ExpectOrigin: "https://example.com"}, "s", 1000, false); Code(err) != OriginChanged {
+	if _, err := on(hub).Snapshot(At{TabID: 7, ExpectOrigin: "https://example.com"}, Reading{Session: "s", MaxChars: 1000}); Code(err) != OriginChanged {
 		t.Fatalf("the extension's error code must survive: %v", err)
 	}
 }
@@ -87,7 +97,7 @@ func TestCommandsAsTheExtensionReadsThem(t *testing.T) {
 	hub := NewHub()
 	var mu sync.Mutex
 	sent := map[string]string{}
-	defer serveExtension(hub, func(command string, args json.RawMessage) map[string]any {
+	defer serveExtension(hub, "a", func(command string, args json.RawMessage) map[string]any {
 		mu.Lock()
 		sent[command] = string(args)
 		mu.Unlock()
@@ -99,14 +109,14 @@ func TestCommandsAsTheExtensionReadsThem(t *testing.T) {
 		return map[string]any{"ok": true, "result": map[string]any{"done": true}}
 	})()
 
-	tabs, err := hub.Tabs("s1", nil)
+	tabs, _, err := on(hub).Tabs("s1")
 	if err != nil || len(tabs) != 1 || tabs[0].ID != 4 || tabs[0].Origin != "" || !tabs[0].Focused || tabs[0].Group != "" {
 		t.Fatalf("tabs: %+v, %v", tabs, err)
 	}
-	if err := hub.Navigate(At{TabID: 4}, "https://example.com/"); err != nil {
+	if _, err := on(hub).Navigate(At{TabID: 4}, "https://example.com/"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hub.Type(At{TabID: 4, ExpectOrigin: "https://example.com"}, 9, "hi", true, Group{Session: "s1", Title: "Codex", Color: "blue"}); err != nil {
+	if _, err := on(hub).Type(At{TabID: 4, ExpectOrigin: "https://example.com"}, 9, "hi", true, 0, Group{Session: "s1", Title: "Codex", Color: "blue"}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -122,26 +132,33 @@ func TestCommandsAsTheExtensionReadsThem(t *testing.T) {
 	}
 }
 
+// afterHello answers the hub's first command, which asks for the profile, and returns the id
+// of the one after it.
+func afterHello(commands *json.Decoder, replies io.Writer) string {
+	var c struct{ ID, Command string }
+	_ = commands.Decode(&c)
+	if c.Command == "hello" {
+		_, _ = fmt.Fprintf(replies, `{"id":%q,"ok":true,"result":{"instance":"a"}}`+"\n", c.ID)
+		_ = commands.Decode(&c)
+	}
+	return c.ID
+}
+
 // A reply that comes in on a new link for a command sent on the old one (the extension or
 // the daemon reconnected while the command ran) is not taken for the new link's reply.
 func TestHubDropsRepliesMeantForAnotherLink(t *testing.T) {
 	linkWait = time.Second
 	hub := NewHub()
-	type command struct {
-		ID string `json:"id"`
-	}
-
 	toOld, oldCommands := io.Pipe()
 	oldReplies, fromOld := io.Pipe()
 	go hub.Serve(json.NewDecoder(oldReplies), oldCommands, 0)
 	stale := make(chan string, 1)
 	go func() { // takes one command and goes away without answering
-		var c command
-		_ = json.NewDecoder(toOld).Decode(&c)
-		stale <- c.ID
+		c := afterHello(json.NewDecoder(toOld), fromOld)
+		stale <- c
 		fromOld.Close()
 	}()
-	if _, err := hub.Tab(1); Code(err) != "no_extension" {
+	if _, err := on(hub).Tab(1); Code(err) != "no_extension" {
 		t.Fatalf("the link went away: %v", err)
 	}
 	old := <-stale
@@ -151,17 +168,16 @@ func TestHubDropsRepliesMeantForAnotherLink(t *testing.T) {
 	defer fromNew.Close()
 	go hub.Serve(json.NewDecoder(newReplies), newCommands, 0)
 	go func() {
-		var c command
-		_ = json.NewDecoder(toNew).Decode(&c)
+		c := afterHello(json.NewDecoder(toNew), fromNew)
 		for _, answer := range []map[string]any{
 			{"id": old, "ok": true, "result": map[string]any{"title": "old"}},
-			{"id": c.ID, "ok": true, "result": map[string]any{"title": "new"}},
+			{"id": c, "ok": true, "result": map[string]any{"title": "new"}},
 		} {
 			line, _ := json.Marshal(answer)
 			_, _ = fromNew.Write(append(line, '\n'))
 		}
 	}()
-	if got, err := hub.Tab(1); err != nil || got.Title != "new" {
+	if got, err := on(hub).Tab(1); err != nil || got.Title != "new" {
 		t.Fatalf("got %+v, %v; the late reply of the old link must be dropped", got, err)
 	}
 }
@@ -180,7 +196,7 @@ func TestHubCallsEndInTimeWhenTheLinkStopsReading(t *testing.T) {
 	var calls sync.WaitGroup
 	for range 2 {
 		calls.Go(func() {
-			if _, err := hub.Tab(1); err == nil {
+			if _, err := on(hub).Tab(1); err == nil {
 				t.Error("a call on a link that reads nothing cannot succeed")
 			}
 		})
@@ -243,5 +259,193 @@ func TestSyncDirCopiesFoldersAndRemovesWhatIsGone(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dst, rel)); !os.IsNotExist(err) {
 			t.Errorf("%s should be removed: %v", rel, err)
 		}
+	}
+}
+
+// A click that opens a dialog gets no answer until the dialog has one: the wait ends with
+// what holds it up, and the click's own answer, with the tabs it opened, is not lost.
+func TestHeldCommandIsAnsweredLater(t *testing.T) {
+	hub := NewHub()
+	toExtension, commands := io.Pipe()
+	replies, fromExtension := io.Pipe()
+	defer fromExtension.Close()
+	go hub.Serve(json.NewDecoder(replies), commands, 0)
+	got := make(chan string, 1)
+	go func() {
+		commands := json.NewDecoder(toExtension)
+		got <- afterHello(commands, fromExtension)
+		_, _ = io.Copy(io.Discard, toExtension)
+	}()
+	open := errors.New("a dialog is open")
+	_, err := hub.For(context.Background(), nil, func(at At, _ string, _ time.Duration) error {
+		if at.TabID != 5 {
+			t.Errorf("asked about tab %d", at.TabID)
+		}
+		return open
+	}).Click(At{TabID: 5}, 1, false, 0, Group{})
+	var held *Held
+	if !errors.As(err, &held) || !errors.Is(err, open) {
+		t.Fatalf("the click returned %v", err)
+	}
+	var acted Answer
+	if done, _ := held.Wait(10*time.Millisecond, &acted); done {
+		t.Fatal("answered before the extension did")
+	}
+	_, _ = fmt.Fprintf(fromExtension, `{"id":%q,"ok":true,"result":{"opened":[{"tabId":8}]}}`+"\n", <-got)
+	if done, err := held.Wait(5*time.Second, &acted); !done || err != nil || len(acted.Opened) != 1 || acted.Opened[0].ID != 8 {
+		t.Errorf("%v %v %+v", done, err, acted)
+	}
+}
+
+// A tab chosen in one browser is worked in there or not at all: when that browser's extension
+// goes away, the other one's tab of the same number, perhaps of another account, is not it.
+func TestTabStaysWithItsBrowser(t *testing.T) {
+	linkWait = 50 * time.Millisecond
+	hub := NewHub()
+	var mu sync.Mutex
+	clicked := map[string]string{}
+	browser := func(name string) func() {
+		return serveExtension(hub, name, func(command string, args json.RawMessage) map[string]any {
+			switch command {
+			case "tabs":
+				return map[string]any{"ok": true, "result": map[string]any{"tabs": []any{map[string]any{"tabId": 7, "title": name}}}}
+			case "click":
+				mu.Lock()
+				clicked[name] += string(args)
+				mu.Unlock()
+			}
+			return map[string]any{"ok": true, "result": map[string]any{"tabId": 7, "title": name}}
+		})
+	}
+	click := func(tab int) error {
+		_, err := on(hub).Click(At{TabID: tab}, 1, false, 0, Group{})
+		return err
+	}
+	closeA := browser("a")
+	tabsA, _, err := on(hub).Tabs("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser("b")()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		hub.mu.Lock()
+		n := len(hub.links)
+		hub.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second browser did not link")
+		}
+	}
+	if err := click(tabsA[0].ID); err != nil || !strings.Contains(clicked["a"], `"tabId":7`) {
+		t.Fatalf("%v, clicked %v", err, clicked)
+	}
+	closeA()
+	for ; ; time.Sleep(5 * time.Millisecond) {
+		hub.mu.Lock()
+		n := len(hub.links)
+		hub.mu.Unlock()
+		if n == 1 {
+			break
+		}
+	}
+	if err := click(tabsA[0].ID); Code(err) != "no_browser" || clicked["b"] != "" {
+		t.Fatalf("%v, clicked %v", err, clicked)
+	}
+	tabsB, _, err := on(hub).Tabs("s")
+	if err != nil || tabsB[0].ID == tabsA[0].ID {
+		t.Fatalf("the other browser's tab is given out as %v, %v", tabsB, err)
+	}
+	if err := click(tabsB[0].ID); err != nil || !strings.Contains(clicked["b"], `"tabId":7`) {
+		t.Fatalf("%v, clicked %v", err, clicked)
+	}
+	defer browser("a")() // its extension was only reloaded
+	for deadline := time.Now().Add(5 * time.Second); click(tabsA[0].ID) != nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the tab is not found again in its browser")
+		}
+	}
+}
+
+// A call given up while the browser has its command tells the browser to leave it, and the
+// agent that it may have been done.
+func TestCancelReachesTheBrowser(t *testing.T) {
+	linkWait = time.Second
+	hub := NewHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	left := make(chan string, 1)
+	toExtension, commands := io.Pipe()
+	replies, fromExtension := io.Pipe()
+	defer fromExtension.Close()
+	go hub.Serve(json.NewDecoder(replies), commands, 0)
+	go func() {
+		dec := json.NewDecoder(toExtension)
+		id := afterHello(dec, fromExtension)
+		cancel()
+		var c struct {
+			Command string
+			Args    struct{ Call string }
+		}
+		for dec.Decode(&c) == nil && c.Command == "hello" { // it may come after the click
+		}
+		left <- fmt.Sprint(c.Command, " ", c.Args.Call == id)
+	}()
+	_, err := hub.For(ctx, nil, nil).Click(At{TabID: 5}, 1, false, 0, Group{})
+	if Code(err) != "unknown" {
+		t.Errorf("the click returned %v", err)
+	}
+	select {
+	case got := <-left:
+		if got != "cancel true" {
+			t.Errorf("sent %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the browser was not told")
+	}
+	if _, err := hub.For(ctx, nil, nil).Click(At{TabID: 5}, 1, false, 0, Group{}); Code(err) != "stopped" {
+		t.Errorf("a command of a call that has ended: %v", err)
+	}
+}
+
+// The daemon may end, or start anew, with a press under way. Chrome keeps the host and the
+// extension linked then: the host has to tell the extension to stop.
+func TestHostStopsTheExtensionWhenTheDaemonEnds(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ucu") // a socket's path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	daemon, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chromeOut, hostIn := io.Pipe()
+	hostOut, toChrome := io.Pipe()
+	defer hostIn.Close()
+	go RunHost(socket, []byte(`{"op":"browser_link"}`), chromeOut, toChrome)
+	conn, err := daemon.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(conn, `{"id":"1","command":"press"}`+"\n")
+	if frame, err := ReadFrame(hostOut); err != nil || !strings.Contains(string(frame), "press") {
+		t.Fatalf("relayed %s, %v", frame, err)
+	}
+	conn.Close()
+	daemon.Close()
+	got := make(chan string, 1)
+	go func() {
+		frame, _ := ReadFrame(hostOut)
+		got <- string(frame)
+	}()
+	select {
+	case frame := <-got:
+		if !strings.Contains(frame, `"command":"cancel"`) || !strings.Contains(frame, `"all":true`) {
+			t.Errorf("sent %s", frame)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the extension was not told")
 	}
 }

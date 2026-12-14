@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"ucu/internal/journal"
 	"ucu/internal/l10n"
 	"ucu/internal/platform"
 )
@@ -138,6 +140,13 @@ func markFor(raw json.RawMessage) *Mark {
 	return m
 }
 
+// onlyNamedKeys is whether what a step wrote is keys that type nothing, such as Return, which
+// replay can press again.
+func onlyNamedKeys(v any, written string) bool {
+	s, ok := v.(string)
+	return ok && written == "key" && journal.Keys(s) == strings.Join(strings.Fields(s), " ")
+}
+
 // save writes a step and its screenshot. What was written into a password field is
 // dropped: replay hands that step to the user.
 func (r *recorder) save(tool string, args json.RawMessage, m *Mark, res Result) {
@@ -147,10 +156,13 @@ func (r *recorder) save(tool string, args json.RawMessage, m *Mark, res Result) 
 		return
 	}
 	r.n++
-	if written := toolsByName[tool].writes; written != "" && m != nil && m.Secure {
+	if m != nil && res.secure {
+		m.Secure = true
+	}
+	if written := toolsByName[tool].writes; written != "" {
 		var a map[string]any
-		if json.Unmarshal(args, &a) == nil {
-			delete(a, written)
+		if json.Unmarshal(args, &a) == nil && (m == nil || m.Secure || hasKey(a, "x") || hasKey(a, "y")) && !onlyNamedKeys(a[written], written) { // a point is refused: its field is not known
+			maps.DeleteFunc(a, func(k string, _ any) bool { return strings.EqualFold(k, written) })
 			args, _ = json.Marshal(a)
 		}
 	}
@@ -168,6 +180,16 @@ func (r *recorder) save(tool string, args json.RawMessage, m *Mark, res Result) 
 	_, err = f.Write(append(b, '\n'))
 	r.keep(err)
 	r.keep(f.Close())
+}
+
+// hasKey looks for an argument as the tools read them, in any case.
+func hasKey(args map[string]any, key string) bool {
+	for k := range args {
+		if strings.EqualFold(k, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // keep remembers the first error saving a step, for the stop to report.
@@ -204,9 +226,42 @@ func Replanned(tool string, m Mark, args, found map[string]any) (string, map[str
 			}
 		}
 	}
-	if m.Secure && spec.writes != "" {
+	if keys, gone := KeysGone(args); gone {
+		return handOver(keys, args["app"], args["window"])
+	}
+	if _, kept := args[spec.writes]; m.Secure && spec.writes != "" && !kept {
 		return "ask_user", map[string]any{"app": args["app"], "window": args["window"],
 			"message": l10n.T("The replay reached a password step (recordings do not keep passwords). Please type it here.")}
+	}
+	return tool, args
+}
+
+// KeysGone are the keys of a step that types characters no longer kept (journal.RemoveOldKeys).
+func KeysGone(args map[string]any) (keys string, gone bool) {
+	for k, v := range args {
+		if s, ok := v.(string); ok && strings.EqualFold(k, "key") && journal.KeysRemoved(s) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// handOver has the user press what the recording no longer tells.
+func handOver(keys string, app, window any) (string, map[string]any) {
+	out := map[string]any{"message": fmt.Sprintf(l10n.T("This step pressed keys the recording no longer has, as they may have been a password: %s. Please press them yourself."),
+		journal.TellRemoved(keys, func(n int) string { return fmt.Sprintf(l10n.T("(%d characters)"), n) }))}
+	for k, v := range map[string]any{"app": app, "window": window} {
+		if v != nil {
+			out[k] = v
+		}
+	}
+	return "ask_user", out
+}
+
+// Unplaced is Replanned for a step whose app was not known as it was recorded.
+func Unplaced(tool string, args map[string]any) (string, map[string]any) {
+	if keys, gone := KeysGone(args); gone {
+		return handOver(keys, args["app"], nil)
 	}
 	return tool, args
 }

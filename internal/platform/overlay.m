@@ -107,8 +107,7 @@ NSArray<NSNumber *> *ucu_window_spaces(uint32_t wid) {
 }
 
 NSInteger ucu_window_level(uint32_t wid) {
-    NSArray *info = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, wid));
-    NSNumber *layer = [info.firstObject objectForKey:(id)kCGWindowLayer];
+    NSNumber *layer = ucu_window_info(wid)[(id)kCGWindowLayer];
     return layer ? layer.integerValue : NSNormalWindowLevel;
 }
 

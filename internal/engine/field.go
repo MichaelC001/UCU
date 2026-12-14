@@ -33,6 +33,20 @@ func aimKeys(t target, a appArgs) error {
 	return fmt.Errorf("the keys of %s go to its window %d, not to window %d, so nothing was sent; click in window %d first, or name the field to type into", t.app.Name, other, t.win.ID, t.win.ID)
 }
 
+// landKeys has the keys of a call that names no field go to a box that is shown, before
+// anyone asks which has the focus (platform.KeysLand). The app the user has in front keeps
+// its focus.
+func landKeys(t target, a appArgs) error {
+	if a.Foreground || inFront(t.app.PID) {
+		return nil
+	}
+	platform.KeysFor(t.app.PID, t.win.ID)
+	if err := platform.KeysLand(t.app.PID, t.win.ID); err != nil {
+		return fmt.Errorf("%w; nothing was sent", err)
+	}
+	return nil
+}
+
 // keyForKeys has a Chromium window take keys in the background. Where a field got the focus
 // through accessibility, without a click in the window, its app had no key window and dropped
 // every key sent (Chrome 154, macOS 27.2, 2026-12-12).
@@ -88,8 +102,8 @@ type textField interface {
 	insert(line string) error // at the caret
 	splice(line string) error // into the value
 	ready() error             // nil when keys sent to the app go into the field
-	keys(line string)         // as key events no input method composes
-	enter()                   // Return
+	keys(line string) error   // as key events no input method composes
+	enter() error             // Return
 }
 
 type axField struct {
@@ -98,39 +112,42 @@ type axField struct {
 }
 
 func (f axField) insert(line string) error {
-	return platform.AXInsertText(f.t.app.PID, f.t.win.ID, f.n.ID, line)
+	return f.t.inputFor(f.n).AXInsertText(f.n.ID, line)
 }
 
 func (f axField) splice(line string) error {
-	return platform.AXSpliceValue(f.t.app.PID, f.t.win.ID, f.n.ID, line)
+	return f.t.inputFor(f.n).AXSpliceValue(f.n.ID, line)
 }
 
 // keys types a password of a Chromium page one character at a time, as a password field has
 // no input method (see PagesDropStrings).
-func (f axField) keys(line string) {
+func (f axField) keys(line string) error {
 	pid := f.t.app.PID
 	if platform.PagesDropStrings && secret(f.n) && f.n.Web && platform.Chromium(pid) {
-		typeRunes(pid, line, platform.Keymap())
-		return
+		return typeRunes(f.t, line, platform.Keymap())
 	}
-	typeStrings(pid, line)
+	return typeStrings(f.t, line)
 }
 
-func (f axField) enter() {
-	pressCombo(f.t.app.PID, KeyCombo{Code: platform.KeyReturn})
+func (f axField) enter() error {
+	to, err := f.t.keyRoute(platform.KeyReturn, false)
+	if err != nil {
+		return err
+	}
+	pressCombo(to, KeyCombo{Code: platform.KeyReturn})
 	time.Sleep(60 * time.Millisecond)
+	return nil
 }
 
-// ready looks whether the text field has the focus. An app that tells nothing of its focus
-// gets text all the same, but no password.
+// ready lets delayed focus settle before the per-key checks. A password needs positive evidence.
 func (f axField) ready() error {
 	if platform.BesideUser(f.t.win.ID) {
 		return errBeside
 	}
-	if err := f.t.reached(f.n); err != nil {
+	keyForKeys(f.t)
+	if err := platform.KeysLand(f.t.app.PID, f.t.win.ID); err != nil {
 		return err
 	}
-	keyForKeys(f.t)
 	where, err := f.focus()
 	if where == untold && secret(f.n) {
 		return errors.New("the app does not say that this field has the keyboard focus, so the password could end up somewhere else; type it with foreground=true, or have the user do it (ask_user)")
@@ -147,7 +164,7 @@ func (f axField) focus() (destination, error) {
 	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(40 * time.Millisecond) {
 		n := *f.n
 		n.Focused = false // as it was when the agent looked
-		if now, err := platform.AXInfo(f.t.app.PID, f.t.win.ID, f.n.ID); err == nil {
+		if now, err := seeNode(f.t, f.n.ID); err == nil {
 			n = *now
 		}
 		where, at := f.look(&n)
@@ -167,8 +184,11 @@ func (f axField) focus() (destination, error) {
 // the field as it reads now.
 func (f axField) look(n *platform.Node) (destination, *platform.Node) {
 	pid, wid := f.t.app.PID, f.t.win.ID
-	at := platform.AXFocused(pid, wid)
+	at := focusedIn(pid, wid)
 	where := keysGo(n, at)
+	if where == intoField && at != nil && at.TextInput && at.ID != n.ID && !f.t.remakes(n) && !partOf(pid, wid, n, at) {
+		where = elsewhere // two fields, one over the other
+	}
 	if where == elsewhere && at.Web && !at.TextInput && at.Role != "AXWebArea" {
 		switch platform.AXSuggestionOf(pid, wid, at.ID, f.n.ID) {
 		case 1:
@@ -178,6 +198,51 @@ func (f axField) look(n *platform.Node) (destination, *platform.Node) {
 		}
 	}
 	return where, at
+}
+
+// isWithin is whether an element is below another in the app's tree; a variable for tests.
+var isWithin = platform.AXWithin
+
+// partOf is whether the field and what has the focus, both for text, are one: a box and the text
+// in it, or an editor and a part of it. A place in common does not make them so: a search box
+// that popped up within the frame of the field took the rest of a text (review of 2026-12-14).
+func partOf(pid int, wid uint32, n, at *platform.Node) bool {
+	box := func(n *platform.Node) bool { return n.Role == "AXComboBox" || n.Role == "AXIncrementor" }
+	return box(n) && isWithin(pid, wid, at.ID, n.ID) || (box(at) || at.Rich && n.Rich) && isWithin(pid, wid, n.ID, at.ID)
+}
+
+// keepsKeys is asked before each character of a password: a page may move the focus at the
+// first one, and the user may click in another field; the rest would show there. What the app
+// said of the focus as the typing began is what it has to go on saying: many pages and system
+// dialogs tell nothing of it, and are typed into as before.
+func (f axField) keepsKeys(knew bool) func() error {
+	return func() error {
+		// Nothing is sent while the app tells of no focus for a moment, as it may between two.
+		for deadline := time.Now().Add(200 * time.Millisecond); ; time.Sleep(20 * time.Millisecond) {
+			n := *f.n
+			n.Focused = false
+			now, err := seeNode(f.t, n.ID)
+			if err == nil {
+				if !secret(now) {
+					return errors.New("the field is no longer protected")
+				}
+				n = *now
+			}
+			where, at := f.look(&n)
+			if err == nil && at != nil && at.TextInput && at.ID != n.ID && at.Role == n.Role {
+				where = elsewhere // two fields, one over the other
+			}
+			if where == intoField {
+				knew = true
+			}
+			if (where == intoField || where == untold && !knew) && platform.KeysIn(f.t.app.PID, f.t.win.ID, n.ID) {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return errors.New("the keyboard focus left the password field")
+			}
+		}
+	}
 }
 
 // holdsKeys reports whether the field has the keyboard already. It then keeps its caret, and
@@ -197,7 +262,7 @@ func (f axField) holdsKeys() bool {
 }
 
 // secret reports a password field.
-func secret(n *platform.Node) bool { return n.Sub == "AXSecureTextField" }
+func secret(n *platform.Node) bool { return n != nil && n.Sub == "AXSecureTextField" }
 
 // relays reports a page's field that passes on what is typed and keeps none of it: the
 // hidden field of a code editor (Monaco: an editing context, or a text area before) and of a
@@ -270,19 +335,32 @@ func writeSecret(f textField, web bool, text string) (string, error) {
 			if err := f.ready(); err != nil {
 				return "", fmt.Errorf("%w; the password is in the field, and Return was not pressed", err)
 			}
-			f.enter()
+			if err := f.enter(); err != nil {
+				return "", err
+			}
+		}
+		if line == "" {
+			continue
+		}
+		err := errors.New("a page's field takes no insertion")
+		if !web {
+			err = f.insert(line)
+			method = "accessibility text insertion"
+		}
+		if err != nil && !errors.Is(err, platform.ErrNoAnswer) {
+			err = f.splice(line)
+			method = "accessibility value"
 		}
 		switch {
-		case line == "":
-		case !web && f.insert(line) == nil:
-			method = "accessibility text insertion"
-		case f.splice(line) == nil:
-			method = "accessibility value"
-		default:
+		case errors.Is(err, platform.ErrNoAnswer):
+			return "", errWriting(line)
+		case err != nil:
 			if err := f.ready(); err != nil {
 				return "", fmt.Errorf("%w; nothing was typed", err)
 			}
-			f.keys(line)
+			if err := f.keys(line); err != nil {
+				return "", fmt.Errorf("%w; part of the password is in the field", err)
+			}
 			method = "text key events"
 		}
 	}
@@ -300,10 +378,14 @@ func typeRelayed(f textField, text string) error {
 			return fmt.Errorf("%w; the lines up to line %d were typed, the rest was not", err, i)
 		}
 		if i > 0 {
-			f.enter()
+			if err := f.enter(); err != nil {
+				return err
+			}
 		}
 		if line != "" {
-			f.keys(line)
+			if err := f.keys(line); err != nil {
+				return fmt.Errorf("line %d: %w", i+1, err)
+			}
 		}
 	}
 	return nil
@@ -324,8 +406,11 @@ func (o *stateOpts) unread() {
 func (o *stateOpts) judge(t target, n *platform.Node, named bool, blank []byte) {
 	if secret(n) {
 		var shown bool
-		if o.verdict, shown = secretVerdict(t, n, blank); shown && o.shot == shotIfUnchanged {
-			o.shot = shotNever
+		if o.verdict, shown = secretVerdict(t, n, blank); shown {
+			o.did = told(true)
+			if o.shot == shotIfUnchanged {
+				o.shot = shotNever
+			}
 		}
 	} else if named && o.probe != nil {
 		o.probe.field = n.ID
