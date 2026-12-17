@@ -271,14 +271,22 @@ func pageAddresses(t target) []string {
 		return nil
 	}
 	var found []string
-	inside := -1 // the depth of the page the nodes are in
-	for _, n := range snap.Nodes {
+	for _, n := range topLevelPages(snap.Nodes) {
+		found = append(found, platform.AXWebURL(t.app.PID, t.win.ID, n.ID))
+	}
+	return found
+}
+
+func topLevelPages(nodes []platform.Node) []*platform.Node {
+	var found []*platform.Node
+	inside := -1
+	for i, n := range nodes {
 		if inside >= 0 && n.Depth > inside {
 			continue
 		}
 		inside = -1
 		if n.Role == "AXWebArea" {
-			found, inside = append(found, platform.AXWebURL(t.app.PID, t.win.ID, n.ID)), n.Depth
+			found, inside = append(found, &nodes[i]), n.Depth
 		}
 	}
 	return found

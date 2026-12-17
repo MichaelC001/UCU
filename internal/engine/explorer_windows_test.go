@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"ucu/internal/platform"
 )
 
@@ -222,6 +224,138 @@ func TestExplorerInBackground(t *testing.T) {
 	}
 	if platform.KeyboardWindow() != user.window {
 		t.Error("the front window was not returned to the user")
+	}
+}
+
+// Two Explorer tabs named alike exposed both file lists to accessibility,
+// including the hidden one, at the same coordinates (Windows 11, 2026-12-17).
+func TestReplayExplorerTabs(t *testing.T) {
+	if windows.RtlGetVersion().BuildNumber < 22621 {
+		t.Skip("File Explorer tabs require Windows 11 22H2")
+	}
+	e, call := testEngine(t)
+	root := t.TempDir()
+	name := fmt.Sprintf("ucu-tabs-%d", time.Now().UnixNano())
+	a, b := filepath.Join(root, "A", name), filepath.Join(root, "B", name)
+	for _, dir := range []string{a, b} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "same item"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const moved = "moved item"
+	if err := os.WriteFile(filepath.Join(b, moved), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	oldPID, oldWin := platform.FrontmostPID(), platform.KeyboardWindow()
+	t.Cleanup(func() { _ = platform.Activate(oldPID, oldWin) })
+	before, err := platform.OpenWindows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("open_app", map[string]any{"app": a})
+	var pid int
+	var win uint32
+	if !within(10*time.Second, func() bool {
+		for _, app := range explorers(t) {
+			wins, _ := platform.Windows(app.PID)
+			for _, w := range wins {
+				if strings.Contains(w.Title, name) {
+					pid, win = app.PID, w.ID
+					return true
+				}
+			}
+		}
+		return false
+	}) {
+		t.Fatal("test folder did not open")
+	}
+	key := func(k string) {
+		call("press_key", onWindow(pid, win, map[string]any{"key": k, "foreground": true}))
+	}
+	bringFront(t, pid, win)
+	if slices.ContainsFunc(before[pid], func(w platform.Window) bool { return w.ID == win }) {
+		key("ctrl+w")
+		t.Skip("Explorer reused a pre-existing window")
+	}
+	t.Cleanup(func() { _ = platform.AXWindow(pid, win, "close", 0, 0, 0, 0) })
+	waitFor := func(dir string) {
+		t.Helper()
+		if !within(6*time.Second, func() bool {
+			path, unknown := platform.AXWindowDocument(pid, win)
+			return !unknown && strings.EqualFold(path, dir)
+		}) {
+			t.Fatalf("Explorer did not show %s", dir)
+		}
+	}
+	waitFor(a)
+	one := windowSize(pid, win).Title
+	key("ctrl+t")
+	if !within(5*time.Second, func() bool { return windowSize(pid, win).Title != one }) {
+		t.Fatal("new tab did not open")
+	}
+	t.Cleanup(func() { key("ctrl+w") })
+	key("ctrl+l")
+	call("type_text", onWindow(pid, win, map[string]any{"text": b, "foreground": true}))
+	key("Return")
+	waitFor(b)
+
+	fileItem := func(label string) int {
+		t.Helper()
+		var id int
+		if !within(5*time.Second, func() bool {
+			snap, err := platform.AXSnapshot(pid, win, 2000, 0, 0)
+			if err != nil {
+				return false
+			}
+			for _, n := range snap.Nodes {
+				if n.Role == platform.ItemRole && n.Label == label {
+					id = n.ID
+					return true
+				}
+			}
+			return false
+		}) {
+			t.Fatalf("file %q did not appear", label)
+		}
+		return id
+	}
+	record := func(label string) *Mark {
+		t.Helper()
+		args, _ := json.Marshal(onWindow(pid, win, map[string]any{"element": fileItem(label)}))
+		m := markFor(args)
+		if m == nil || m.Label != label || !strings.EqualFold(m.Document, b) {
+			t.Fatalf("could not record %q in B: %+v", label, m)
+		}
+		return m
+	}
+	shared, item := record("same item"), record(moved)
+	if found, err := e.Locate(*item); err != nil || found["element"] == nil {
+		t.Fatalf("original file missing in B: %v, %v", found, err)
+	}
+	key("ctrl+Tab")
+	waitFor(a)
+	if windowSize(pid, win).Title != shared.Window {
+		t.Fatal("test needs identical window titles after switching tabs")
+	}
+	if _, err := e.Locate(*shared); err == nil {
+		t.Fatal("replay accepted a different folder with the same title and filename")
+	}
+
+	if err := os.Rename(filepath.Join(b, moved), filepath.Join(a, moved)); err != nil {
+		t.Fatal(err)
+	}
+	fileItem(moved)
+	key("ctrl+Tab")
+	waitFor(b)
+	if found, err := e.Locate(*shared); err != nil || found["element"] == nil {
+		t.Fatalf("replay did not resume in B: %v, %v", found, err)
+	}
+	if found, err := e.Locate(*item); err != nil || found["element"] != nil {
+		t.Fatalf("expected the hidden file to be absent from the current folder: %v, %v", found, err)
 	}
 }
 

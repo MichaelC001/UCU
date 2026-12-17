@@ -85,11 +85,20 @@ func TestReplaySameTitledPages(t *testing.T) {
 	if found, err := e.Locate(*mark); err != nil || found["element"] == nil {
 		t.Fatalf("cannot replay on the original page: %v, %v", found, err)
 	}
-	call("open_url", onWindow(two.pid, two.agent, map[string]any{"url": two.address + "/?w=Agent&n=second"}))
-	if !two.events.got(pageEvent{"Agent", "opened", "second"}) || windowSize(two.pid, two.agent).Title != mark.Window {
-		t.Fatal("the second page did not open with the same title")
+	navigate := func(path, name string) {
+		t.Helper()
+		address := two.address + path + "?w=Agent&n=" + name + "#section"
+		call("open_url", onWindow(two.pid, two.agent, map[string]any{"url": address}))
+		if !two.events.got(pageEvent{"Agent", "opened", name}) || windowSize(two.pid, two.agent).Title != mark.Window {
+			t.Fatalf("page %q did not open with the original title", name)
+		}
 	}
+	navigate("/", "second")
+	if found, err := e.Locate(*mark); err != nil || found["element"] == nil {
+		t.Fatalf("a change to query and fragment prevented replay: %v, %v", found, err)
+	}
+	navigate("/other", "third")
 	if _, err := e.Locate(*mark); err == nil {
-		t.Fatal("replay accepted a different page in the same window")
+		t.Fatal("replay accepted another path with the same page title")
 	}
 }

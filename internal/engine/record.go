@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -440,13 +441,35 @@ func recordedDocument(a platform.App, w platform.Window) (path string, unverifie
 	return "", slices.Contains(codeEditorIDs, id) || filepath.Ext(w.Title) != ""
 }
 
-// A URL can contain private query parameters. Only equality matters for replay.
+// The address bar may contain an unsubmitted edit. Use it only to distinguish
+// the active page from side panels, never as proof that a page has loaded.
 func pageDigest(t target) string {
-	addresses := pageAddresses(t)
-	if !slices.ContainsFunc(addresses, func(s string) bool { return s != "" }) {
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(addresses, "\x00"))))
+	var shown string
+	if field := addressField(snap.Nodes); field != nil {
+		shown, _ = field.Value.(string)
+	}
+	var address string
+	area := -1.0
+	for _, n := range topLevelPages(snap.Nodes) {
+		raw := platform.AXWebURL(t.app.PID, t.win.ID, n.ID)
+		if shown != "" && sameAddress(shown, raw) {
+			address = raw
+			break
+		}
+		if n.W*n.H > area {
+			address, area = raw, n.W*n.H
+		}
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(u.String())))
 }
 
 func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
