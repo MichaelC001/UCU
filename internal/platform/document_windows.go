@@ -58,6 +58,7 @@ const (
 	assocCommand    = 1
 	assocExecutable = 2
 	assocProgID     = 20
+	assocAppID      = 21
 )
 
 // documentClass is the class (ProgID) the user's files with this extension open by.
@@ -104,13 +105,17 @@ func NoAppFor(target string) string {
 
 // association is AssocQueryStringW for an extension, "" when there is none.
 func association(ext string, what uintptr) string {
+	return queryAssociation(ext, what, 0)
+}
+
+func queryAssociation(ext string, what, flags uintptr) string {
 	const ignoreUnknown = 0x400 // ASSOCF_INIT_IGNOREUNKNOWN: not the program that asks which app to use
 	if ext == "" {
 		return ""
 	}
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
-	if hr, _, _ := procAssocQueryStringW.Call(ignoreUnknown, what, uintptr(unsafe.Pointer(utf16Ptr(ext))), 0,
+	if hr, _, _ := procAssocQueryStringW.Call(ignoreUnknown|flags, what, uintptr(unsafe.Pointer(utf16Ptr(ext))), 0,
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))); hr != 0 {
 		return ""
 	}

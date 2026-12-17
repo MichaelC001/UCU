@@ -325,43 +325,17 @@ func URLHandler(url string) (AppInfo, bool) {
 	if !ok {
 		return AppInfo{}, false
 	}
-	k, err := registry.OpenKey(registry.CURRENT_USER,
-		`Software\Microsoft\Windows\Shell\Associations\UrlAssociations\`+strings.ToLower(scheme)+`\UserChoice`, registry.QUERY_VALUE)
-	progID := scheme
-	if err == nil {
-		choice, _, readErr := k.GetStringValue("ProgId")
-		k.Close()
-		if readErr == nil && choice != "" {
-			progID = choice
+	const protocol = 0x1000 // ASSOCF_IS_PROTOCOL
+	if id := queryAssociation(scheme, assocAppID, protocol); strings.Contains(id, "!") {
+		if a, ok := storeApp(id); ok {
+			return a.info(), true
 		}
 	}
-	if progID == scheme {
-		root, err := registry.OpenKey(registry.CLASSES_ROOT, scheme, registry.QUERY_VALUE)
-		if err != nil {
-			return AppInfo{}, false
-		}
-		_, _, err = root.GetStringValue("URL Protocol")
-		root.Close()
-		if err != nil {
-			return AppInfo{}, false
-		}
-	}
-	c, err := registry.OpenKey(registry.CLASSES_ROOT, progID+`\shell\open\command`, registry.QUERY_VALUE)
-	if err != nil {
+	exe := queryAssociation(scheme, assocExecutable, protocol)
+	if !strings.EqualFold(filepath.Ext(exe), ".exe") {
 		return AppInfo{}, false
 	}
-	defer c.Close()
-	cmd, _, err := c.GetStringValue("")
-	if err != nil {
-		return AppInfo{}, false
-	}
-	path := cmd
-	if strings.HasPrefix(cmd, `"`) {
-		path, _, _ = strings.Cut(cmd[1:], `"`)
-	} else if i := strings.Index(strings.ToLower(cmd), ".exe"); i > 0 {
-		path = cmd[:i+4]
-	}
-	return FindApp(path)
+	return FindApp(exe)
 }
 
 // LaunchApp starts an app by name, program file or path, or opens a folder or document in
@@ -559,11 +533,6 @@ func storeFrames() []hwnd {
 func OpenURL(url, app string) (int, error) {
 	if strings.ContainsRune(url, '"') || strings.IndexFunc(url, unicode.IsControl) >= 0 {
 		return 0, errors.New("URL contains a quote or control character; percent-encode it first")
-	}
-	if app == "" {
-		if h, ok := URLHandler(url); ok {
-			app = h.Path
-		}
 	}
 	if app == "" {
 		return shellOpen(command{file: url})

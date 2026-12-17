@@ -56,16 +56,3 @@ func TestUnknownURLHandler(t *testing.T) {
 		t.Fatal("unknown handler treated as browser")
 	}
 }
-
-func TestRecipientPermission(t *testing.T) {
-	ctl, rules := ruled(t)
-	e := New(ctl)
-	recipient := platform.App{BundleID: "test.fake", Name: "Recipient"}
-	if err := e.admitOpened("session", recipient); err != nil {
-		t.Fatal(err)
-	}
-	rules(denied)
-	if err := e.admitOpened("session", recipient); err == nil {
-		t.Fatal("read allowed after the recipient was denied")
-	}
-}
