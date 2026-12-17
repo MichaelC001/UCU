@@ -2,6 +2,48 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.3.1
+
+Windows updates are installed by hand: download and run the new installer from the releases page.
+
+- Added opening mail, phone, settings and other app links, such as `mailto:` and `tel:`, with the app registered for them. You are asked about that app.
+- Improved opening local files: a web page or PDF on your computer opens only in a browser the agent names and you approved.
+- Fixed replay acting on another document, folder or web page with the same title. Replay checks the document, the folder in File Explorer and the site and path of the page, and stops when it cannot tell.
+- Fixed replay running a step twice when it had been retried during recording, and going on after a step whose result was uncertain.
+- Fixed text added at the end of a long field being written twice on Mac.
+- Fixed waiting for an element to disappear in a large window reporting it gone while it was still there.
+- Fixed clicks by element number reaching another window of the same app on Windows.
+- Fixed clicks landing beside the button in zoomed or nested embedded pages.
+- Fixed links that open apps such as VS Code or Zoom on Windows being asked about as the default browser. You are now asked about the app that opens them.
+- Fixed addresses with hidden control characters, `javascript:` or `file:` being opened by `open_url` without the right approval.
+- Fixed two programs in one conversation overwriting each other's saved progress.
+- Fixed the browser extension staying on an old version after an update. It now reloads, and UCU tells you when Chrome has turned it off.
+- Fixed automatic updates on Mac stopping for good after one failed.
+- Fixed a refusal for all apps being overridden by an earlier permission for one app.
+- Fixed connecting Codex on Windows reporting success when its settings file could not be written, and replacing linked settings files instead of editing them.
+- Fixed uninstalling on Windows stopping when settings could not be restored.
+- Fixed text typed into a web page after a pause being kept in logs.
+
+Windows 版需要手动更新，请从发布页下载并运行新版安装包。
+
+- 添加了打开邮件、电话、系统设置和其他应用链接（例如 `mailto:`、`tel:`）的支持，由系统登记的应用打开，询问的也是那个应用。
+- 提升了打开本机文件：电脑上的网页或 PDF 只在智能体指定、并且你同意过的浏览器里打开。
+- 修复了回放作用到同名的另一份文稿、另一个文件夹或另一个网页的问题。回放会核对文稿、资源管理器里的文件夹和网页的网站与路径，无法确认时停下。
+- 修复了录制时重试过的步骤在回放时执行两次，以及结果不明的步骤之后回放仍继续的问题。
+- 修复了 Mac 上在长文本框末尾追加的文字被写入两次的问题。
+- 修复了在大窗口里等待元素消失时，元素还在却报告已消失的问题。
+- 修复了 Windows 上按编号点击时点到同一应用另一个窗口的问题。
+- 修复了在缩放过或嵌套的嵌入页面里点偏到旁边的问题。
+- 修复了 Windows 上打开 VS Code、Zoom 这类应用的链接时，询问的却是默认浏览器的问题。现在询问的是实际打开链接的应用。
+- 修复了带隐藏控制字符、`javascript:` 或 `file:` 的地址未经正确授权就被打开的问题。
+- 修复了同一对话里两段程序互相覆盖已保存进度的问题。
+- 修复了浏览器扩展更新后仍停在旧版本的问题。现在会自动重新加载，Chrome 停用扩展时 UCU 会告诉你。
+- 修复了 Mac 上一次更新失败后自动更新永久停止的问题。
+- 修复了拒绝所有应用的设置被之前对单个应用的允许盖过的问题。
+- 修复了 Windows 上接入 Codex 时设置文件写入失败仍报告成功，以及链接形式的设置文件被替换而不是修改的问题。
+- 修复了 Windows 上无法还原设置时卸载中途停下的问题。
+- 修复了网页里停顿后继续输入的文字被记进日志的问题。
+
 ## 0.3.0
 
 Windows updates are installed by hand: download and run the new installer from the releases page.
