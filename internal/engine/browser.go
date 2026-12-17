@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"ucu/internal/platform"
 )
@@ -111,6 +112,9 @@ func newTab(t target) error {
 func browserPage(u string) bool { return len(u) > 6 && strings.EqualFold(u[:6], "about:") }
 
 func checkURLScheme(raw string) error {
+	if strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return fmt.Errorf("URL contains a control character; remove it or percent-encode it")
+	}
 	u := strings.TrimSpace(raw)
 	scheme, rest, ok := strings.Cut(u, ":")
 	if !ok || strings.ContainsAny(scheme, "/?#[]") || browserPage(u) {

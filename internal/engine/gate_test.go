@@ -56,3 +56,21 @@ func TestUnknownURLHandler(t *testing.T) {
 		t.Fatal("unknown handler treated as browser")
 	}
 }
+
+func TestOpenURLRejectsControlCharacters(t *testing.T) {
+	e := New(nil)
+	for _, address := range []string{
+		"java\tscript://example.invalid",
+		"\x01javascript://example.invalid",
+		"https://example.invalid/\n",
+		"example.invalid/\u0085",
+	} {
+		args, err := json.Marshal(map[string]string{"app": "Chrome", "url": address})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil {
+			t.Errorf("accepted %q", address)
+		}
+	}
+}
