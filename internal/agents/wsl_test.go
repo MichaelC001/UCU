@@ -237,10 +237,13 @@ func TestLinuxInterruptedWrite(t *testing.T) {
 	l := newFakeLinux(t)
 	path := filepath.Join(l.home, ".pi/agent/mcp.json")
 	l.put(path, "original", 0600)
-	sh := func(ctx context.Context, script string) ([]byte, error) {
-		return l.shell(ctx, "ulimit -c 0; ulimit -f 1\n"+script)
+	l.program("bin/cat", "#!/bin/sh\nif [ ! -s \"$HOME/.pi/agent/mcp.json\" ]; then ulimit -c 0; ulimit -f 1; fi\nexec /bin/cat \"$@\"\n")
+	next := strings.Repeat("a", 8192)
+	err := writeLinux(context.Background(), l.shell, linuxAgents[3], []byte("original"), []byte(next))
+	if err != nil {
+		t.Fatalf("write failed, %d bytes remain: %v", len(l.text(".pi/agent/mcp.json")), err)
 	}
-	if err := writeLinux(context.Background(), sh, linuxAgents[3], []byte("original"), []byte(strings.Repeat("a", 8192))); err == nil || l.text(".pi/agent/mcp.json") != "original" {
-		t.Error("interrupted write lost settings")
+	if l.text(".pi/agent/mcp.json") != next {
+		t.Error("incomplete settings")
 	}
 }

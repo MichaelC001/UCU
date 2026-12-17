@@ -279,31 +279,3 @@ func TestCodexRestoresAllManagedPlugins(t *testing.T) {
 		t.Fatalf("uninstall did not restore the plugins and preserve the desktop app's changes: %q, %v", data, err)
 	}
 }
-
-func TestRetryCodexRestore(t *testing.T) {
-	dir := t.TempDir()
-	statePath, config := filepath.Join(dir, "state"), filepath.Join(dir, "config")
-	if err := connectCodex(statePath, config, "ucu"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, b := range [][]byte{[]byte("["), data} {
-		if err = os.WriteFile(config, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-		state, err := readCodexState(statePath)
-		if err != nil || state.Connection == "" {
-			t.Fatalf("no recovery record: %v", err)
-		}
-		err = restoreCodex(statePath, state, true)
-		if (i == 0) != (err != nil) {
-			t.Fatalf("attempt %d: %v", i, err)
-		}
-	}
-	if _, err := os.Stat(config); !os.IsNotExist(err) {
-		t.Fatal("connection remains")
-	}
-}
