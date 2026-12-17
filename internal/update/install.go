@@ -32,9 +32,29 @@ func (u *Updater) Install(target string, start func() error) error {
 		return errors.New("no update is ready")
 	}
 	beside := filepath.Join(filepath.Dir(target), ".UCU-update.app")
+	if filepath.Clean(target) == beside {
+		u.requireManual(v, "recovery")
+		return fmt.Errorf("running from the recovery copy at %s", beside)
+	}
+	if _, err := os.Lstat(beside); err == nil {
+		// The original process can still be running from beside after an unsuccessful swap back.
+		exe, err := os.Stat(filepath.Join(target, "Contents", "MacOS", "ucu"))
+		if err != nil || u.running == nil || !os.SameFile(exe, u.running) {
+			u.requireManual(v, "recovery")
+			return fmt.Errorf("the running app is not at %s; kept %s", target, beside)
+		}
+		if err := u.verify(target, u.current); err != nil {
+			u.requireManual(v, "manual")
+			return fmt.Errorf("cannot verify the running app; kept %s: %w", beside, err)
+		}
+		if err := os.RemoveAll(beside); err != nil {
+			u.requireManual(v, "manual")
+			return fmt.Errorf("cannot remove obsolete copy: %w", err)
+		}
+	}
 	if err := os.Mkdir(beside, 0700); err != nil {
 		if errors.Is(err, os.ErrExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
-			u.requireManual(v)
+			u.requireManual(v, "manual")
 		}
 		return fmt.Errorf("cannot reserve %s for the update (existing copies are kept): %w", beside, err)
 	}
@@ -52,14 +72,14 @@ func (u *Updater) Install(target string, start func() error) error {
 	}
 	if err := swap(beside, target); err != nil {
 		if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
-			u.requireManual(v)
+			u.requireManual(v, "manual")
 		}
 		return fmt.Errorf("exchanging %s for the new version: %w", target, err)
 	}
 	if err := start(); err != nil {
 		if serr := swap(beside, target); serr != nil {
 			keep = true
-			u.requireManual(v)
+			u.requireManual(v, "recovery")
 			return fmt.Errorf("%s did not take over: %w; rollback failed: %w; old app retained at %s", v, err, serr, beside)
 		}
 		u.drop(v)

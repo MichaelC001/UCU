@@ -303,9 +303,9 @@ static UCUMainWindow *ucu_main(void) {
         [views addObject:ucu_text(NSLocalizedString(@"Chrome Extensions", nil), 12, NSFontWeightMedium, NSColor.labelColor)];
         [views addObject:ucu_text(NSLocalizedString(@"Enable Developer mode and reload UCU", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
     }
-    if (state.manualUpdate) {
+    if (state.manualUpdate.length) {
         [views addObject:version];
-        [views addObject:ucu_text(NSLocalizedString(@"Install the update manually", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+        [views addObject:ucu_text([state.manualUpdate isEqual:@"recovery"] ? NSLocalizedString(@"Previous app: .UCU-update.app beside UCU.app", nil) : NSLocalizedString(@"Install the update manually", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
     } else if (state.update.length) {
         UCUButton *update = [UCUButton buttonWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Update to %@", nil), state.update] target:self action:@selector(updateNow:)];
         update.controlSize = NSControlSizeSmall;

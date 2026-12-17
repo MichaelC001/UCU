@@ -49,6 +49,7 @@ const (
 type Updater struct {
 	dir     string
 	current string
+	running os.FileInfo
 	feed    string
 	http    *http.Client
 	verify  func(app, version string) error // Verify; tests put in their own
@@ -65,6 +66,9 @@ func New(dir, current string) *Updater {
 		return nil
 	}
 	u := &Updater{dir: dir, current: current, feed: feed, http: &http.Client{Timeout: 10 * time.Minute}, verify: Verify}
+	if exe, err := os.Executable(); err == nil {
+		u.running, _ = os.Stat(exe)
+	}
 	staged := u.staged()
 	if v, err := bundleVersion(staged); err == nil && Newer(v, current) && v != u.failed() {
 		if err := u.verify(staged, v); err == nil {
@@ -89,16 +93,21 @@ func (u *Updater) Ready() string {
 func (u *Updater) staged() string      { return filepath.Join(u.dir, appName) }
 func (u *Updater) checkedPath() string { return filepath.Join(u.dir, "checked") }
 func (u *Updater) manualPath() string  { return filepath.Join(u.dir, "manual") }
-func (u *Updater) requireManual(version string) {
-	_ = os.WriteFile(u.manualPath(), []byte(version), 0600)
+func (u *Updater) requireManual(version, reason string) {
+	_ = os.WriteFile(u.manualPath(), []byte(version+"\n"+reason), 0600)
 }
-func (u *Updater) Manual() bool {
+
+// Manual tells the UI why automatic installation of this version has stopped.
+func (u *Updater) Manual() string {
 	v := u.Ready()
 	if v == "" {
-		return false
+		return ""
 	}
 	b, _ := os.ReadFile(u.manualPath())
-	return string(b) == v
+	if version, reason, _ := strings.Cut(string(b), "\n"); version == v {
+		return reason
+	}
+	return ""
 }
 
 func (u *Updater) failedPath() string { return filepath.Join(u.dir, "failed") }

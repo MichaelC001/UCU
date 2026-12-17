@@ -68,7 +68,9 @@ func (d *daemon) updateStatus() string {
 	switch {
 	case d.updater == nil:
 		return "Updates: not checked (not a release build)"
-	case d.updater.Manual():
+	case d.updater.Manual() == "recovery":
+		return "Updates: previous app retained as .UCU-update.app beside UCU.app"
+	case d.updater.Manual() != "":
 		return "Updates: install manually; see the daemon log for details"
 	case d.updater.Ready() != "":
 		return "Updates: " + d.updater.Ready() + " downloaded, installed when agents are idle"
@@ -79,7 +81,7 @@ func (d *daemon) updateStatus() string {
 // updateWhenIdle installs a downloaded update when no call runs, nothing waits for the
 // user and no tool call has ended within updateIdle. It reports whether this daemon handed over.
 func (d *daemon) updateWhenIdle() bool {
-	if d.updater == nil || d.updater.Ready() == "" || d.updater.Manual() || d.calls.Load() > 0 || d.ctl.Busy() ||
+	if d.updater == nil || d.updater.Ready() == "" || d.updater.Manual() != "" || d.calls.Load() > 0 || d.ctl.Busy() ||
 		time.Since(time.Unix(0, d.lastCall.Load())) < updateIdle {
 		return false
 	}

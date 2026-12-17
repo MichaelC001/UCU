@@ -145,8 +145,8 @@ static UCUMenuRow *ucu_pop_item(NSString *title, void (^action)(void)) {
             ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Enable Developer mode and reload UCU", nil), 12, NSFontWeightRegular, NSColor.labelColor)], 24)
         ]];
     }
-    if (state.manualUpdate) {
-        [groups addObject:@[ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Install the update manually", nil), 13, NSFontWeightRegular, NSColor.labelColor)], 30)]];
+    if (state.manualUpdate.length) {
+        [groups addObject:@[ucu_pop_line(@[ucu_pop_text([state.manualUpdate isEqual:@"recovery"] ? NSLocalizedString(@"Previous app: .UCU-update.app beside UCU.app", nil) : NSLocalizedString(@"Install the update manually", nil), 13, NSFontWeightRegular, NSColor.labelColor)], 30)]];
     } else if (state.update.length) {
         NSStackView *row = ucu_pop_line(@[ucu_pop_text([NSString stringWithFormat:NSLocalizedString(@"Version %@ Available", nil), state.update], 13, NSFontWeightRegular, NSColor.labelColor)], 30);
         UCUButton *now = [UCUButton buttonWithTitle:NSLocalizedString(@"Update Now", nil) target:self action:@selector(updateNow:)];

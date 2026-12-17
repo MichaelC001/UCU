@@ -73,7 +73,7 @@ type Controller struct {
 
 	activity          map[string]activity // session -> what it last did
 	extensionOutdated bool
-	manualUpdate      bool
+	manualUpdate      string
 	update            string // a newer version, downloaded and checked
 	onPause           []func()
 	hooks             Hooks

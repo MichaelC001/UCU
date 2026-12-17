@@ -93,6 +93,7 @@
 "Quit" = "退出";
 "Chrome Extensions" = "Chrome 扩展程序";
 "Enable Developer mode and reload UCU" = "开启开发者模式并重新加载 UCU";
+"Previous app: .UCU-update.app beside UCU.app" = "旧版在 UCU 旁的 .UCU-update.app";
 "Install the update manually" = "请手动下载安装新版";
 "Version %@ Available" = "有新版本 %@";
 "Update Now" = "立即更新";

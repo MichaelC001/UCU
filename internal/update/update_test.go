@@ -216,7 +216,7 @@ func TestInstall(t *testing.T) {
 		if started || marker(t, target) != "old" {
 			t.Fatalf("started = %v, installed = %q", started, marker(t, target))
 		}
-		if !u.Manual() {
+		if u.Manual() != "manual" {
 			t.Error("a read-only directory would be retried in the background")
 		}
 		if u.Ready() != "9.9.9" {
@@ -229,7 +229,9 @@ func TestInstallPreservesRecoveryCopy(t *testing.T) {
 	dir := t.TempDir()
 	target := fakeApp(t, dir, identity.BundleID, "0.1.0", "old")
 	beside := filepath.Join(dir, ".UCU-update.app")
-	err := ready(t).Install(target, func() error {
+	u := ready(t)
+	u.running, _ = os.Stat(filepath.Join(target, "Contents", "MacOS", "ucu"))
+	err := u.Install(target, func() error {
 		if err := os.Rename(target, target+".broken"); err != nil {
 			t.Fatal(err)
 		}
@@ -241,10 +243,37 @@ func TestInstallPreservesRecoveryCopy(t *testing.T) {
 	if err := os.Rename(target+".broken", target); err != nil {
 		t.Fatal(err)
 	}
-	if err := ready(t).Install(target, func() error { return nil }); err == nil {
+	if err := u.Install(target, func() error { return nil }); err == nil {
 		t.Error("overwrote the recovery copy")
 	}
-	if marker(t, beside) != "old" {
+	if marker(t, beside) != "old" || u.Manual() != "recovery" {
 		t.Error("lost the old app")
+	}
+}
+
+func TestInstallAfterManualReinstall(t *testing.T) {
+	dir := t.TempDir()
+	old := fakeApp(t, dir, identity.BundleID, "0.0.1", "old")
+	beside := filepath.Join(dir, ".UCU-update.app")
+	if err := os.Rename(old, beside); err != nil {
+		t.Fatal(err)
+	}
+	target := fakeApp(t, dir, identity.BundleID, "0.1.0", "reinstalled")
+	u := ready(t)
+	u.running, _ = os.Stat(filepath.Join(target, "Contents", "MacOS", "ucu"))
+	verify := u.verify
+	u.verify = Verify
+	if err := u.Install(target, func() error { return nil }); err == nil || marker(t, beside) != "old" {
+		t.Fatal("an ad-hoc signature allowed deleting the backup")
+	}
+	u.verify = verify
+	if err := u.Install(target, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if marker(t, target) != "new" || u.Manual() != "" {
+		t.Fatal("automatic updates did not resume")
+	}
+	if _, err := os.Stat(beside); !os.IsNotExist(err) {
+		t.Error("obsolete backup remains")
 	}
 }

@@ -29,7 +29,7 @@ type status struct {
 	Integrations         []agents.Agent `json:"integrations"`
 	Version              string         `json:"version"`
 	ExtensionOutdated    bool           `json:"extensionOutdated"`
-	ManualUpdate         bool           `json:"manualUpdate"`
+	ManualUpdate         string         `json:"manualUpdate"`
 	Update               string         `json:"update"` // a newer version ready to install
 }
 
@@ -208,7 +208,7 @@ func (c *Controller) SetExtensionOutdated(stale bool) {
 }
 
 // SetUpdate shows that a newer version is ready to install ("" when none).
-func (c *Controller) SetUpdate(version string, manual bool) {
+func (c *Controller) SetUpdate(version, manual string) {
 	c.mu.Lock()
 	changed := c.update != version || c.manualUpdate != manual
 	c.manualUpdate = manual
