@@ -16,7 +16,9 @@ import (
 
 // Finding and opening tabs. A user often looks at a page, or fills in half a form, and then
 // hands it over: the tab they mean is one they used last. So the list goes by when they last
-// used each, and an address that is open already is not opened again.
+// used each. An address open already in another of their tabs is handed back with what they
+// filled in, and said to be theirs; the one they are looking at is not: an agent that only
+// meant to look something up scrolled and clicked in it before their eyes (2026-12-18).
 
 type webTabsArgs struct {
 	Site   string `json:"site"`
@@ -249,7 +251,7 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 		if tab.Browser != "" {
 			in = " in " + tab.Browser
 		}
-		if e.prog == nil && !a.NewTab {
+		if e.prog == nil && !a.NewTab && !tab.Focused {
 			at, _, err := e.tabAt(session, tab.ID)
 			if err != nil {
 				return e.webFailed(err)
@@ -262,10 +264,18 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 			if use != "" {
 				use = ", " + use
 			}
-			return Result{Text: pageText(tab.ID, page, fmt.Sprintf("This address is open already, in tab %d%s%s: here it is as it stands, with anything filled in. "+
-				"browser_navigate loads it anew; new_tab=true opens another.", tab.ID, in, use))}
+			if tab.OwnGroup {
+				return Result{Text: pageText(tab.ID, page, fmt.Sprintf("This address is open already in tab %d%s, which you opened: here it is as it stands. "+
+					"new_tab=true opens another.", tab.ID, in))}
+			}
+			return Result{Text: pageText(tab.ID, page, fmt.Sprintf("This address is open already in tab %d%s, one of the user's tabs%s: here it is as it stands, with what they filled in. "+
+				"Scrolling, clicking or going to other pages there changes their page. That suits going on with what they started; "+
+				"to only look something up, new_tab=true opens a tab of your own.", tab.ID, in, use))}
 		}
 		already = fmt.Sprintf(" The same address is also open in tab %d%s, the user's.", tab.ID, in)
+		if tab.Focused {
+			already = fmt.Sprintf(" The user has the same address open in tab %d%s, the one they are looking at; this tab is yours.", tab.ID, in)
+		}
 		if tab.OwnGroup {
 			already = fmt.Sprintf(" The same address is also open in tab %d%s, opened by you.", tab.ID, in)
 		}

@@ -338,9 +338,12 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name: "browser_open",
-		Description: "Open an address in a background tab of your own tab group and return the page: for a page that is not open yet. The user's tabs stay as they are. " +
-			"One open already is returned as it stands. The user is asked once per site; your tabs close when you disconnect.",
-		InputSchema: schema([]string{"url"}, map[string]any{"url": pWebURL, "new_tab": prop("boolean", "Open another tab even when the address is open already."),
+		Description: "Open an address in a background tab of your own tab group and return the page. " +
+			"When the user has it open in a tab they are not looking at, that tab comes back as it stands, with what they filled in, and the result says it is theirs: " +
+			"good for going on with what they started, while scrolling or clicking there changes their page. To only look something up, new_tab=true gives you your own tab. " +
+			"The tab the user is looking at is left to them here, and a tab of your own opens; when they ask you to go on in it, find it with browser_tabs. " +
+			"The user is asked once per site; your tabs close when you disconnect.",
+		InputSchema: schema([]string{"url"}, map[string]any{"url": pWebURL, "new_tab": prop("boolean", "Open a tab of your own even when the user has the address open."),
 			"browser": prop("string", "When several are connected: the one to use, as browser_tabs names it; else the one the user used last.")}),
 		run:     bind((*Engine).webOpen),
 		admitBy: bySelf,

@@ -122,7 +122,8 @@ func TestPages(t *testing.T) {
 		call(t, "browser_close", map[string]any{"tab_id": openedTab(t, page)})
 	})
 
-	// The user filled in half of a form and hands it over: it is gone on with where it is.
+	// The user filled in half of a form and hands it over: it is gone on with where it is, found
+	// in the list of tabs (browser_open leaves the tab they are looking at alone).
 	t.Run("HalfFilledForm", func(t *testing.T) {
 		tab := userTab(t, user, pageURL("127.0.0.1", "signup", "half"), "half")
 		inPage(t, user, tab, `(document.querySelector("[name=name]").value = "周宁", document.querySelector("[name=diet]").value = "不吃花生")`, nil)
@@ -130,10 +131,6 @@ func TestPages(t *testing.T) {
 		user.eval(t, "chrome.tabs.query({}).then((tabs) => tabs.length)", &before)
 		if list := call(t, "browser_tabs", map[string]any{}); !strings.HasPrefix(list[strings.Index(list, "tab "):], fmt.Sprintf("tab %d:", tab)) {
 			t.Errorf("the tab the user is looking at comes first:\n%s", list)
-		}
-		out := call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "signup", "half")})
-		if openedTab(t, out) != tab || !strings.Contains(out, "周宁") {
-			t.Errorf("an address that is open is returned as it stands:\n%s", out)
 		}
 		program(t, "", `
 			const t = tab("报名表");
@@ -162,6 +159,23 @@ func TestPages(t *testing.T) {
 		}
 		if found := program(t, "", `const t = tab("图书馆"); t.fill("查找图书", "灯塔", {submit: true}); return t.find(/海边的灯塔/).name;`); !strings.Contains(found, "6 月 18 日") {
 			t.Errorf("found %s", found)
+		}
+	})
+
+	// An agent asked to open an address the user has open does not get the tab they are looking
+	// at: one that only meant to look scrolled and clicked in it (2026-12-18). One they are not
+	// looking at comes back with what they filled in, said to be theirs.
+	t.Run("OpenLeavesTheUsersTab", func(t *testing.T) {
+		other := userTab(t, user, pageURL("127.0.0.1", "signup", "other"), "other")
+		looking := userTab(t, user, pageURL("127.0.0.1", "library", "front"), "front")
+		inPage(t, user, other, `document.querySelector("input").value = "周宁"`, nil)
+		out := call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "library", "front")})
+		if strings.Contains(out, fmt.Sprintf("Tab %d:", looking)) || !strings.Contains(out, fmt.Sprintf("open in tab %d", looking)) || events.count("front", "load") != 2 {
+			t.Errorf("the tab the user looks at was handed over:\n%s", out)
+		}
+		out = call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "signup", "other")})
+		if !strings.Contains(out, fmt.Sprintf("Tab %d:", other)) || !strings.Contains(out, "one of the user's tabs") || !strings.Contains(out, "周宁") || events.count("other", "load") != 1 {
+			t.Errorf("the user's other tab is not returned as theirs:\n%s", out)
 		}
 	})
 

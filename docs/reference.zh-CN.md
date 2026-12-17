@@ -130,7 +130,7 @@ mkdir -p ~/.local/bin && ln -sf /Applications/UCU.app/Contents/MacOS/ucu ~/.loca
 | `list_windows` | 不指定应用时，列出所有应用的窗口标题，只需同意一次；指定应用时，列出它的窗口 |
 | `ask_user` | 把一步交给你（输入密码、两步验证、付款），等你点“完成” |
 | `browser_tabs` | 列出所有连着扩展的浏览器和用户资料里的标签页，你正在看的排第一，其余按你最近使用的时间排序；`site` 或 `active` 用来请求访问某个网站或你正在看的标签页 |
-| `browser_open` / `browser_navigate` / `browser_close` | 在后台新开标签页（放进智能体的标签组）、让标签页跳转、关闭标签页。网址已经开着时，原样返回那个标签页；`new_tab` 另开一个。连着几个浏览器时，新标签页开在你最近用的那个里，也可以用 `browser` 指定 |
+| `browser_open` / `browser_navigate` / `browser_close` | 在后台新开标签页（放进智能体的标签组）、让标签页跳转、关闭标签页。网址已经开在你别的标签页里时，原样返回那个标签页，并写明是你的（`new_tab` 另开一个）；你正在看的标签页不会这样交出去。连着几个浏览器时，新标签页开在你最近用的那个里，也可以用 `browser` 指定 |
 | `browser_read` | 把网页读成文字，包括嵌入的页面，可操作的元素带编号；密码框里的内容不返回 |
 | `browser_click` / `browser_type` / `browser_scroll` | 按编号点击、填写或选择，滚动页面或其中的一块区域；只返回页面上变化的部分。元素被别的内容挡住时不点，结果里说明挡住的是什么（`force` 照样点）；填写后读回核对；滚动后说明哪边还有内容。`browser_click` 可以用 `hold` 长按 |
 | `browser_drag` | 把元素拖到另一个元素上，或拖动一段距离：滑块、卡片、拖放。`mode` 决定网页怎样收到事件（见下文） |
