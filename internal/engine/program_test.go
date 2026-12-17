@@ -255,3 +255,21 @@ func TestStoreStaysWithItsConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestConcurrentProgramStore(t *testing.T) {
+	e := New(nil)
+	started := make(chan struct{})
+	probing(t, func(*Engine, int) Result { close(started); return Result{Text: "ok"} })
+	finished := make(chan Result, 1)
+	go func() {
+		finished <- runProgram(e.For(context.Background(), true), "store.first=1; tool('probe'); sleep(350)")
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first program did not start")
+	}
+	tells(t, runProgram(e.For(context.Background(), true), "store.second=2"), false, "Done")
+	tells(t, <-finished, false, "Done")
+	tells(t, runProgram(e, "return store.first+store.second"), false, "Returned: 3")
+}

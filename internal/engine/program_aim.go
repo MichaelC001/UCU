@@ -600,6 +600,13 @@ func choose(nodes []platform.Node, a lookArgs) (found []platform.Node, why strin
 		found = nil
 	}
 	if a.All {
+		if a.Aim != nil && a.Aim.Nth != nil {
+			i := *a.Aim.Nth
+			if i < 0 || i >= len(found) {
+				return nil, ""
+			}
+			return found[i : i+1], ""
+		}
 		return found, ""
 	}
 	if a.rows != nil && a.Want != "write" && a.Want != "check" && a.Want != "choose" {

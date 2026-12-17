@@ -124,6 +124,11 @@ func (e *Engine) runScript(session string, a scriptArgs) Result {
 	p.e = &Engine{core: e.core, ctx: ctx, prog: p}
 	var kept json.RawMessage
 	if e.lasting {
+		turn := e.turnOf("program:" + session)
+		if !turn.take(ctx, session) {
+			return errorResult("%v", ctx.Err())
+		}
+		defer turn.give()
 		store, _ := e.stores.Load(session)
 		kept, _ = store.(json.RawMessage)
 	}
