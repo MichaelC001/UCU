@@ -138,20 +138,20 @@ func automation() (*uiaClient, error) {
 		obj.call(uiaPutTransactionTimeout, 3000)
 		c := &uiaClient{obj: obj}
 		var err error
-		if c.subtree, err = c.cacheRequest(treeScopeSubtree); err == nil {
-			c.element, err = c.cacheRequest(treeScopeElement)
+		if c.subtree, err = c.cacheRequest(treeScopeSubtree, cachedProps); err == nil {
+			c.element, err = c.cacheRequest(treeScopeElement, cachedProps)
 		}
 		uia, uiaErr = c, err
 	})
 	return uia, uiaErr
 }
 
-func (c *uiaClient) cacheRequest(scope int) (*comObject, error) {
+func (c *uiaClient) cacheRequest(scope int, properties []int) (*comObject, error) {
 	var req *comObject
 	if hr := c.obj.call(uiaCreateCacheRequest, uintptr(unsafe.Pointer(&req))); failed(hr) {
 		return nil, hrError("cache request", hr)
 	}
-	for _, p := range cachedProps {
+	for _, p := range properties {
 		req.call(3, uintptr(p)) // AddProperty
 	}
 	req.call(7, uintptr(scope)) // put_TreeScope

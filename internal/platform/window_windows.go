@@ -14,9 +14,6 @@ const (
 	wmClose       = 0x0010
 )
 
-// UI Automation has no window attribute identifying a document file.
-func AXWindowDocument(pid int, wid uint32) string { return "" }
-
 // AXWindow minimizes, restores, moves, resizes, raises or closes a window without
 // activating it. x,y and w,h are the frame the user sees.
 func AXWindow(pid int, wid uint32, action string, x, y, w, h float64) error {

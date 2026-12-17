@@ -8,6 +8,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -123,7 +125,7 @@ func markFor(raw json.RawMessage) *Mark {
 		return nil
 	}
 	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title, WindowID: t.win.ID,
-		Document: platform.AXWindowDocument(t.app.PID, t.win.ID)}
+		Document: recordedDocument(t.app, t.win)}
 	if a.From != 0 || a.To != 0 {
 		var rows map[int]*rowText
 		endpoint := func(id flexInt) *Mark {
@@ -390,6 +392,26 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 	return out, nil
 }
 
+// An editor can switch documents without changing the process, window or title.
+// On Windows only known non-document apps may reuse a window without a file path.
+func titleOnlyApp(a platform.App) bool {
+	id := strings.ToLower(a.BundleID)
+	switch id {
+	case "weixin.exe", "wechat.exe", "wechatappex.exe", "systemsettings.exe", "calculatorapp.exe",
+		"ms-teams.exe", "slack.exe", "discord.exe", "telegram.exe", "whatsapp.exe", "outlook.exe",
+		"olk.exe", "opera.exe", "arc.exe", "chromium.exe", "zen.exe":
+		return true
+	}
+	return slices.Contains(browserIDs, id)
+}
+
+func recordedDocument(a platform.App, w platform.Window) string {
+	if runtime.GOOS == "windows" && titleOnlyApp(a) {
+		return ""
+	}
+	return platform.AXWindowDocument(a.PID, w.ID)
+}
+
 func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 	var app platform.App
 	var win platform.Window
@@ -401,6 +423,9 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 	for _, a := range apps {
 		if appKey(a) != m.App {
 			continue
+		}
+		if runtime.GOOS == "windows" && m.Document == "" && !titleOnlyApp(a) {
+			return app, win, fmt.Errorf("the recording has no verified document path for %q. Check the file and complete this step manually before continuing", m.Window)
 		}
 		wins, err := platform.Windows(a.PID)
 		if err != nil {
@@ -414,7 +439,7 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 			if m.Document == "" && !same && (m.Window == "" || w.Title != m.Window) {
 				continue
 			}
-			if platform.AXWindowDocument(a.PID, w.ID) != m.Document {
+			if recordedDocument(a, w) != m.Document {
 				continue
 			}
 			if same {
