@@ -166,3 +166,17 @@ func TestSiteInput(t *testing.T) {
 		t.Errorf("adding a whole domain: %+v", c)
 	}
 }
+
+func TestDenyAllOverridesExistingGrants(t *testing.T) {
+	c := Config{Allow: []string{"app", AllSites}}
+	c.decide("*", false)
+	for _, id := range []string{"app", "other", "site:https://example.com"} {
+		if c.allowed(id) || !c.denied(id) {
+			t.Errorf("still accessible: %s", id)
+		}
+	}
+	c.forget("*")
+	if !c.allowed("app") || c.allowed("other") {
+		t.Fatal("lost individual grants")
+	}
+}

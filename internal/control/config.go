@@ -148,7 +148,7 @@ func (c Config) allowed(id string) bool {
 		strings.HasPrefix(id, SitePrefix) && slices.Contains(c.Allow, AllSites)
 }
 
-func (c Config) denied(id string) bool { return covers(c.Deny, id) }
+func (c Config) denied(id string) bool { return slices.Contains(c.Deny, "*") || covers(c.Deny, id) }
 
 // decide sets what every agent may do with id from now on.
 func (c *Config) decide(id string, allow bool) {
