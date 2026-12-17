@@ -112,11 +112,16 @@ func newTab(t target) error {
 // browser that is named can be taken to.
 func browserPage(u string) bool { return len(u) > 6 && strings.EqualFold(u[:6], "about:") }
 
+func localFileURL(u string) bool {
+	scheme, _, ok := strings.Cut(strings.TrimSpace(u), ":")
+	return ok && strings.EqualFold(scheme, "file")
+}
+
 // A bare host and port also start with a name and a colon. A short telephone
 // number, unlike a port, must still go to the registered phone application.
 func applicationLink(u string) bool {
 	scheme, rest, ok := strings.Cut(u, ":")
-	if !ok || strings.HasPrefix(rest, "//") || browserPage(u) {
+	if !ok || strings.HasPrefix(rest, "//") || browserPage(u) || localFileURL(u) {
 		return false
 	}
 	prefix, err := url.Parse(scheme + ":")
@@ -139,9 +144,6 @@ func checkURLScheme(raw string) error {
 	if !ok || strings.ContainsAny(scheme, "/?#[]") || browserPage(u) {
 		return nil
 	}
-	if strings.EqualFold(scheme, "file") {
-		return fmt.Errorf("open_url does not accept file: URLs; use open_app for local files")
-	}
 	if strings.EqualFold(scheme, "javascript") {
 		return fmt.Errorf("open_url cannot run JavaScript")
 	}
@@ -155,7 +157,7 @@ func checkURLScheme(raw string) error {
 
 // withScheme adds http:// for local addresses and https:// elsewhere.
 func withScheme(u string) string {
-	if strings.Contains(u, "://") || browserPage(u) || applicationLink(u) {
+	if strings.Contains(u, "://") || browserPage(u) || localFileURL(u) || applicationLink(u) {
 		return u
 	}
 	host := strings.SplitN(u, "/", 2)[0]
@@ -198,6 +200,9 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 		}
 		field := addressField(snap.Nodes)
 		if field == nil {
+			if localFileURL(a.URL) {
+				return fmt.Errorf("no address field found in %s. Specify a browser with a visible address bar", t.app.Name)
+			}
 			return fmt.Errorf("no address field found in the toolbar of %s; leave out app to open the address in the default browser", t.app.Name)
 		}
 		before = pageAddresses(t)

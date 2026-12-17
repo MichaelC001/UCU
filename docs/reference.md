@@ -124,7 +124,7 @@ On Windows, run `bin\ucu.exe` from the installation folder or add its folder to 
 | `invoke_menu` | Runs a menu command by its path, also for apps with no window (File > New, for example) |
 | `list_menus` | Lists an app's menu bar, or a menu's items, shortcuts and whether each is enabled, without opening it |
 | `manage_window` | Minimizes, restores, moves, resizes, closes or raises a window within its app, in the background, reading it back afterwards |
-| `open_url` | Use `open_app` for local files. `file:` URLs are rejected. Application links such as `mailto:` and `tel:` go unchanged to the registered system handler after approval. For web pages, with the browser extension linked, in a background tab of the agent's tab group, leaving your tab as it is; without it, or when another browser is named, in that browser's current tab (`new_tab` opens a new one) |
+| `open_url` | To view a local report or PDF, specify a browser in `app`. Only that browser can receive a `file:` URL after approval. Application links such as `mailto:` and `tel:` go unchanged to the registered system handler after approval. For web pages, with the browser extension linked, in a background tab of the agent's tab group, leaving your tab as it is; without it, or when another browser is named, in that browser's current tab (`new_tab` opens a new one) |
 | `open_app` | Launches an app in the background |
 | `list_apps` | Lists the running apps and how many windows each has open, without asking you |
 | `list_windows` | Without an app, lists the titles of every app's windows, after one approval for all of them; with an app, that app's windows |

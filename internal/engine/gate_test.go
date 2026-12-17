@@ -109,7 +109,49 @@ func TestApplicationLinkApproval(t *testing.T) {
 	}
 }
 
-func TestOpenURLRejectsLocalFiles(t *testing.T) {
+func TestOpenLocalFileInBrowser(t *testing.T) {
+	spec := "com.apple.safari"
+	if runtime.GOOS == "windows" {
+		spec = "msedge.exe"
+	}
+	info, ok := platform.FindApp(spec)
+	if !ok {
+		t.Fatalf("cannot find %s", spec)
+	}
+	ctl, rules := ruled(t)
+	e := New(ctl)
+	id := platform.Identity(info.BundleID, info.Path)
+	for _, address := range []string{"file:///local/report.html", "FiLe:/local/report.pdf"} {
+		args, _ := json.Marshal(map[string]any{"url": address, "app": spec, "through_extension": true})
+		deny, _ := json.Marshal(map[string][]string{"allow": {"*"}, "deny": {id}})
+		rules(string(deny))
+		if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil {
+			t.Fatal("denied browser was allowed")
+		}
+		allow, _ := json.Marshal(map[string][]string{"allow": {id}})
+		rules(string(allow))
+		key, run, err := e.admit("test", "test", toolsByName["open_url"], args)
+		if err != nil || key != id {
+			t.Fatalf("browser = %q, want %q: %v", key, id, err)
+		}
+		var next urlArgs
+		if json.Unmarshal(run, &next) != nil || next.App == "" || next.Through || withScheme(next.URL) != address {
+			t.Fatalf("file did not go directly to the browser: %s", run)
+		}
+		if next.App != info.Path {
+			app, err := resolveApp(next.App)
+			if err != nil || appKey(app) != id {
+				t.Fatalf("opened by %q instead of %q", next.App, id)
+			}
+		}
+	}
+}
+
+func TestOpenURLRejectsLocalFilesWithoutBrowser(t *testing.T) {
+	other := "com.apple.finder"
+	if runtime.GOOS == "windows" {
+		other = "explorer.exe"
+	}
 	e := New(nil)
 	for _, address := range []string{
 		"file:///local/example.txt",
@@ -117,10 +159,10 @@ func TestOpenURLRejectsLocalFiles(t *testing.T) {
 		" file:example.txt",
 		"file://localhost/local/example.txt",
 	} {
-		for _, app := range []string{"", "Chrome"} {
+		for _, app := range []string{"", other} {
 			args, _ := json.Marshal(map[string]string{"app": app, "url": address})
-			if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil || !strings.Contains(err.Error(), "open_app") {
-				t.Errorf("local file %q (app %q) was not redirected to open_app: %v", address, app, err)
+			if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil || !strings.Contains(err.Error(), "browser") {
+				t.Errorf("local file %q (app %q) was not refused without a browser: %v", address, app, err)
 			}
 		}
 	}

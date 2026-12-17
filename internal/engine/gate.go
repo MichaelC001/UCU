@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ import (
 )
 
 var subjectFor = subjectOf // a variable for tests
+
+var errFileBrowser = errors.New("to view a file: URL, specify a browser such as Chrome in app")
 
 // subjectOf resolves which app (or the screen, or all window titles) a call will see or operate, and pins
 // the app the call then operates: by bundle id, or by pid when that is what the agent
@@ -31,7 +34,10 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 	}
 	_ = json.Unmarshal(args, &a)
 	spec := strings.TrimSpace(a.App)
+	file := how == byAppOrBrowser && localFileURL(a.URL)
 	switch {
+	case file && spec == "":
+		return s, "", false, errFileBrowser
 	case how == byScreen || how == byAppOrDesktop && isDesktop(spec): // for any other tool it is an app's name like another
 		return control.Desktop, "", true, nil
 	case spec == "" && how == byAppOrBrowser && browserPage(a.URL):
@@ -56,8 +62,11 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 		if ownApp(app.Path) { // named by its pid: it is not among the running apps
 			return s, "", false, itself
 		}
+		if file && !slices.Contains(browserIDs, strings.ToLower(app.BundleID)) {
+			return s, "", false, errFileBrowser
+		}
 		pin = app.BundleID
-		if _, numeric := strconv.Atoi(spec); numeric == nil || pin == "" || !platform.AppIDUnique {
+		if _, numeric := strconv.Atoi(spec); file || numeric == nil || pin == "" || !platform.AppIDUnique {
 			pin = strconv.Itoa(app.PID)
 		}
 		return subject(platform.AppInfo{BundleID: app.BundleID, Name: app.Name, Path: app.Path}), pin, true, nil
@@ -68,6 +77,12 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 	if info, found := platform.FindApp(spec); found { // before it runs: open_app, wait_for
 		if ownApp(info.Path) { // runs already, as this daemon, which is why it is not listed
 			return s, "", false, itself
+		}
+		if file {
+			if info.Document != "" || info.Path == "" || !slices.Contains(browserIDs, strings.ToLower(info.BundleID)) {
+				return s, "", false, errFileBrowser
+			}
+			return subject(info), info.Path, true, nil
 		}
 		// The bundle id, where it finds the same app again; on Windows, where it is the
 		// program's file name, it may find none or another one.
@@ -231,7 +246,11 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 			if err := checkURLScheme(a.URL); err != nil {
 				return "", args, err
 			}
-			if applicationLink(a.URL) {
+			if localFileURL(a.URL) {
+				a.URL = strings.TrimSpace(a.URL)
+				a.Through = false
+				args, _ = json.Marshal(a)
+			} else if applicationLink(a.URL) {
 				args, _ = json.Marshal(map[string]string{"url": a.URL})
 			} else if e.throughExtension(a) {
 				args, err := json.Marshal(map[string]any{"app": a.App, "url": a.URL, "new_tab": a.NewTab, "through_extension": true})

@@ -12,7 +12,8 @@ import (
 var (
 	browserIDs = []string{"com.google.chrome", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
 		"com.vivaldi.vivaldi", "org.chromium.chromium", "com.apple.safari", "org.mozilla.firefox",
-		"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "firefox.exe"} // Windows: program file names
+		"com.google.chrome.for.testing", "com.operasoftware.opera", "com.apple.safaritechnologypreview",
+		"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "firefox.exe", "opera.exe", "arc.exe", "chromium.exe", "zen.exe"} // Windows: program file names
 	appHints = map[string]string{
 		"com.apple.finder": "Finder: for file work, prefer your own file tools; use Finder to show things to the user. Here, files selected together (click one row, the others with modifiers: \"cmd\") go into a new folder with ctrl+cmd+n, then its name and Return.",
 		"explorer.exe": "File Explorer: for file work, prefer your own file tools; to show a folder, open_app with its path, as the address bar closes while the app is not in front. " +
