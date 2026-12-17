@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -114,7 +114,8 @@ func (s linuxSystem) seats(winCodex string) map[string]seat {
 	for _, a := range linuxAgents {
 		on := connectedBy(a.id, s.files[a.id])
 		if a.id == "codex" && s.sharesCodex(winCodex) {
-			on = sharedCodexTable.Match(s.files[a.id])
+			doc, _ := readCodexDocument(s.files[a.id])
+			on = on && sharedCodex(doc.table(serverKey))
 		}
 		out[a.id] = seat{Installed: s.has[a.id], Connected: on}
 	}
@@ -174,12 +175,21 @@ func connectLinux(ctx context.Context, sh linuxShell, s linuxSystem, id, exe, wi
 }
 
 // writeLinux puts an agent's settings in place, unless they changed since they were read. The
-// file is written over, not replaced, so it keeps its owner and mode, and a link to it.
+// replacement is staged beside the resolved target so a full filesystem leaves it intact.
 func writeLinux(ctx context.Context, sh linuxShell, a linuxAgent, old, text []byte) error {
+	if a.id == "codex" {
+		if _, err := readCodexDocument(text); err != nil {
+			return err
+		}
+	}
 	enc := base64.StdEncoding.EncodeToString
 	_, err := sh(ctx, asUser+`f="`+a.file+`"
-new=$(mktemp) && was=$(mktemp) || exit 1
+if [ -L "$f" ]; then f=$(realpath "$f") && [ -f "$f" ] || exit 1; fi
+dir=$(dirname "$f") && mkdir -p "$dir" || exit 1
+new=$(mktemp "$dir/.ucu.XXXXXXXX") || exit 1
+was=""
 trap 'rm -f "$new" "$was"' EXIT
+was=$(mktemp) || exit 1
 base64 -d >"$was" <<'END' || exit 1
 `+enc(old)+`
 END
@@ -187,12 +197,23 @@ base64 -d >"$new" <<'END' || exit 1
 `+enc(text)+`
 END
 if [ -e "$f" ]; then
+  [ -f "$f" ] && [ -w "$f" ] || exit 1
+  case $(uname) in
+    Darwin) metadata() { stat -f '%u:%g %Lp %l' "$1"; } ;;
+    *) metadata() { stat -c '%u:%g %a %h' "$1"; } ;;
+  esac
+  info=$(metadata "$f") || exit 1
+  set -- $info
+  [ "$3" = 1 ] || exit 1
+  owner=$(metadata "$new") || exit 1
+  [ "${owner%% *}" = "$1" ] || chown "$1" "$new" || exit 1
+  chmod "$2" "$new" || exit 1
+  [ "$(metadata "$new")" = "$info" ] || exit 1
   cmp -s "$f" "$was" || exit `+strconv.Itoa(exitChanged)+`
 else
-  [ -s "$was" ] && exit `+strconv.Itoa(exitChanged)+`
-  mkdir -p "$(dirname "$f")" && (umask 077; : >"$f") || exit 1
+  [ ! -s "$was" ] || exit `+strconv.Itoa(exitChanged)+`
 fi
-cat "$new" >"$f"
+mv -f "$new" "$f"
 `)
 	return err
 }
@@ -202,7 +223,14 @@ cat "$new" >"$f"
 // command processor is found by name in both, and starts ucu.exe by its Windows path.
 const sharedCodexStart = `command = "cmd.exe"`
 
-var sharedCodexTable = regexp.MustCompile(codexTable.String() + `\s+` + regexp.QuoteMeta(sharedCodexStart))
+func sharedCodex(server codexDocument) bool {
+	args, _ := server["args"].([]any)
+	if server["command"] != "cmd.exe" || len(args) != 4 || args[0] != "/d" || args[1] != "/c" || args[3] != "mcp" {
+		return false
+	}
+	exe, _ := args[2].(string)
+	return strings.EqualFold(filepath.Base(strings.ReplaceAll(exe, "\\", "/")), "ucu.exe")
+}
 
 func shareCodex(ctx context.Context, sh linuxShell, exe, winCodex string) error {
 	out, err := sh(ctx, asUser+`PATH=$all; cd "$HOME"; cmd.exe /d /c `+quoted(exe)+" version </dev/null 2>/dev/null\n")
@@ -220,14 +248,26 @@ func shareCodex(ctx context.Context, sh linuxShell, exe, winCodex string) error 
 	}
 	own := newlines(b, codexEntry(exe))
 	shared := newlines(b, sharedCodexEntry(exe))
-	var next []byte
-	switch {
-	case bytes.Contains(b, []byte(own)):
+	doc, err := readCodexDocument(b)
+	if err != nil {
+		return err
+	}
+	server := doc.table(serverKey)
+	if sharedCodex(server) {
+		return nil
+	}
+	next := replaceBytes(b, len(b), len(b), shared)
+	if server != nil {
+		if server["command"] != exe || !reflect.DeepEqual(server["args"], []any{"mcp"}) || !bytes.Contains(b, []byte(own)) {
+			return errors.New("Codex's settings name ucu in another way; they were left alone")
+		}
 		next = bytes.Replace(b, []byte(own), []byte(shared), 1)
-	case codexTable.Match(b):
-		return errors.New("Codex's settings name ucu in another way; they were left alone")
-	default:
-		next = replaceBytes(b, len(b), len(b), shared)
+		server["command"] = "cmd.exe"
+		server["args"] = []any{"/d", "/c", exe, "mcp"}
+		after, err := readCodexDocument(next)
+		if err != nil || !reflect.DeepEqual(doc, after) {
+			return errors.New("could not isolate UCU's Codex entry")
+		}
 	}
 	return writeCodexSettings(path, b, next)
 }

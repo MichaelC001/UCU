@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -60,7 +59,8 @@ func jsonServers(b []byte) (cfg hujson.Value, servers map[string]json.RawMessage
 // server off and keep it in its file.
 func connectedBy(id string, settings []byte) bool {
 	if id == "codex" {
-		return codexTable.Match(settings)
+		doc, err := readCodexDocument(settings)
+		return err == nil && doc.connected()
 	}
 	_, servers, _ := jsonServers(settings)
 	raw, ok := servers[identity.Command]
@@ -73,9 +73,6 @@ func connected(id, path string) bool {
 	b, err := os.ReadFile(path)
 	return err == nil && connectedBy(id, b)
 }
-
-// codexTable is ucu's table in Codex's settings; one commented out is not there.
-var codexTable = regexp.MustCompile(`(?m)^[ \t]*\[mcp_servers\.` + identity.Command + `\]`)
 
 // codexEntry is ucu's table in Codex's settings.
 func codexEntry(command string) string {
@@ -137,8 +134,19 @@ func withServer(settings []byte, id, command string) ([]byte, error) {
 	return append(bytes.TrimSpace(out), '\n'), nil
 }
 
+func settingsTarget(path string) (string, error) {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return path, nil
+	}
+	return filepath.EvalSymlinks(path)
+}
+
 // addServer is withServer for a file, made if it is not there.
 func addServer(path, id string) error {
+	path, err := settingsTarget(path)
+	if err != nil {
+		return err
+	}
 	b, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err

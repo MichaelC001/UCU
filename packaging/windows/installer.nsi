@@ -33,8 +33,8 @@ UninstPage instfiles
 LoadLanguageFile "${NSISDIR}\Contrib/Language files/English.nlf"
 LoadLanguageFile "${NSISDIR}\Contrib/Language files/SimpChinese.nlf"
 
-LangString CodexRestoreFailed ${LANG_ENGLISH} "Could not restore Codex settings. UCU will still be uninstalled.$\r$\n$\r$\n$1"
-LangString CodexRestoreFailed ${LANG_SIMPCHINESE} "无法恢复 Codex 设置。UCU 将继续卸载。$\r$\n$\r$\n$1"
+LangString CodexRestoreFailed ${LANG_ENGLISH} "Could not restore Codex settings. Fix the settings and retry, or cancel uninstall.$\r$\n$\r$\n$1"
+LangString CodexRestoreFailed ${LANG_SIMPCHINESE} "无法恢复 Codex 设置。请修复设置后重试，或取消卸载。$\r$\n$\r$\n$1"
 
 !define ENTRY "Software\Microsoft\Windows\CurrentVersion\Uninstall\UCU"
 
@@ -87,18 +87,16 @@ Function .onInstSuccess
   ${EndIf}
 FunctionEnd
 
-; Nothing stays: UCU's folder, in the user's own, holds the settings, the logs, the
-; recordings and the extension's files (DataDir in internal/platform).
 Section "Uninstall"
   !insertmacro StopDaemon
-  ${If} ${FileExists} "$INSTDIR\bin\ucu.exe"
-    nsExec::ExecToStack '"$INSTDIR\bin\ucu.exe" restore-codex-for-uninstall'
-    Pop $0
-    Pop $1
-    ${If} $0 != "0"
-      IfSilent +2
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(CodexRestoreFailed)"
-    ${EndIf}
+restore:
+  nsExec::ExecToStack '"$INSTDIR\bin\ucu.exe" restore-codex-for-uninstall'
+  Pop $0
+  Pop $1
+  ${If} $0 != "0"
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CodexRestoreFailed)" /SD IDCANCEL IDRETRY restore
+    SetErrorLevel 1
+    Abort
   ${EndIf}
   !insertmacro MoveAway "$INSTDIR\bin\ucu.exe"
   !insertmacro MoveAway "$INSTDIR\UCU.exe"

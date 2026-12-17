@@ -214,3 +214,33 @@ func TestSharedCodexFolder(t *testing.T) {
 		t.Errorf("disabling did not remove only the managed default: %q", got)
 	}
 }
+
+func TestLinuxCodexProtectedTables(t *testing.T) {
+	l := newFakeLinux(t)
+	ctx := context.Background()
+	path := filepath.Join(l.home, ".codex")
+	l.program("tools/cmd.exe", "#!/bin/sh\necho ucu 1.0\n")
+	for _, tc := range []struct{ data, shared string }{
+		{"mcp_servers = { other = { command = 'other' } }\n", ""},
+		{"[mcp_servers.\"ucu\"]\ncommand = 'custom'\n", path},
+	} {
+		l.put(filepath.Join(path, "config.toml"), tc.data, 0600)
+		s := l.read()
+		s.codex = path
+		if err := connectLinux(ctx, l.shell, s, "codex", ucuOnWindows, tc.shared); err == nil || l.text(".codex/config.toml") != tc.data {
+			t.Errorf("unsafe edit of %s", tc.data)
+		}
+	}
+}
+
+func TestLinuxInterruptedWrite(t *testing.T) {
+	l := newFakeLinux(t)
+	path := filepath.Join(l.home, ".pi/agent/mcp.json")
+	l.put(path, "original", 0600)
+	sh := func(ctx context.Context, script string) ([]byte, error) {
+		return l.shell(ctx, "ulimit -c 0; ulimit -f 1\n"+script)
+	}
+	if err := writeLinux(context.Background(), sh, linuxAgents[3], []byte("original"), []byte(strings.Repeat("a", 8192))); err == nil || l.text(".pi/agent/mcp.json") != "original" {
+		t.Error("interrupted write lost settings")
+	}
+}

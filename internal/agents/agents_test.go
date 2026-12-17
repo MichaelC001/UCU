@@ -77,3 +77,33 @@ func TestAddServerToAntigravity(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectThroughSymlink(t *testing.T) {
+	for _, id := range []string{"pi", "antigravity", "codex"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "settings")
+		target := filepath.Join(dir, "managed")
+		data := []byte("{}")
+		if id == "codex" {
+			data = []byte("model='example'\n")
+		}
+		if err := os.WriteFile(target, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Skip(err)
+		}
+		var err error
+		if id == "codex" {
+			err = connectCodex(filepath.Join(dir, "state"), path, "ucu")
+		} else {
+			err = addServer(path, id)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Readlink(path); err != nil || !connected(id, target) {
+			t.Errorf("%s replaced the link", id)
+		}
+	}
+}

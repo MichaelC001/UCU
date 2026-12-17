@@ -57,13 +57,9 @@ func syncCodexApproval(path string, connect bool) error {
 	}
 
 	profile := path
-	// A dotfiles checkout can own the config via a symlink. Replace its target, not the link.
-	if _, err := os.Lstat(path); err == nil {
-		target, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return err
-		}
-		path = target
+	path, err = settingsTarget(path)
+	if err != nil {
+		return err
 	}
 	data, err := readCodexSettings(path)
 	if err != nil {

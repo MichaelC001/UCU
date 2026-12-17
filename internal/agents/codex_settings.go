@@ -150,6 +150,13 @@ func writeCodexSettings(path string, before, after []byte) error {
 	if bytes.Equal(before, after) && (after == nil) == (before == nil) {
 		return nil
 	}
+	if _, err := readCodexDocument(after); err != nil {
+		return err
+	}
+	path, err := settingsTarget(path)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
