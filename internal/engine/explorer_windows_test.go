@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 // destination window took the foreground during paste; the foreground was also empty for
 // over a minute during folder creation in a real Codex run.
 func TestExplorerInBackground(t *testing.T) {
-	_, call := testEngine(t)
+	e, call := testEngine(t)
 
 	// Names without an extension: File Explorer may hide those.
 	stamp := fmt.Sprint(time.Now().UnixNano() % 1e6)
@@ -177,10 +178,20 @@ func TestExplorerInBackground(t *testing.T) {
 	call("press_key", in(a, map[string]any{"key": "Return"}))
 	exists("a file renamed", filepath.Join(from, "ucu renamed"))
 
+	args, _ := json.Marshal(in(a, map[string]any{"key": "ctrl+a"}))
+	mark := markFor(args)
+	if mark == nil {
+		t.Fatal("could not record the source folder")
+	}
+	if _, err := e.Locate(*mark); err != nil {
+		t.Errorf("cannot replay in the original folder: %v", err)
+	}
 	call("click", in(a, map[string]any{"target": "ucu inner"}))
 	call("press_key", in(a, map[string]any{"key": "Return"}))
 	if !within(5*time.Second, func() bool { return window("ucu inner") == a }) {
 		t.Error("Return did not open the folder selected")
+	} else if _, _, err := locateRecordedWindow(*mark); err == nil {
+		t.Error("replay would select files in a different folder in the original window")
 	}
 	call("press_key", in(a, map[string]any{"key": "alt+up"}))
 	if !within(5*time.Second, func() bool { return window(fromName) == a }) {

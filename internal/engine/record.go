@@ -404,14 +404,21 @@ func titleOnlyApp(a platform.App) bool {
 		"weixin.exe", "wechat.exe", "wechatappex.exe", "qq.exe", "tim.exe", "wxwork.exe", "wecom.exe",
 		"dingtalk.exe", "feishu.exe", "lark.exe",
 		"ms-teams.exe", "slack.exe", "discord.exe", "telegram.exe", "whatsapp.exe", "outlook.exe",
-		"olk.exe", "opera.exe", "arc.exe", "chromium.exe", "zen.exe":
+		"olk.exe":
 		return true
 	}
 	return slices.Contains(browserIDs, id)
 }
 
+func fileExplorer(a platform.App) bool {
+	return runtime.GOOS == "windows" && strings.EqualFold(a.BundleID, "explorer.exe")
+}
+
 // A tab switch can change the document without changing the process, window or title.
 func recordedDocument(a platform.App, w platform.Window) (path string, unverified bool) {
+	if fileExplorer(a) {
+		return platform.AXWindowDocument(a.PID, w.ID)
+	}
 	if runtime.GOOS == "windows" && titleOnlyApp(a) {
 		return "", false
 	}
@@ -454,20 +461,34 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 				continue
 			}
 			same := a.PID == m.PID && w.ID == m.WindowID
-			if m.Document == "" && !same && (m.Window == "" || w.Title != m.Window) {
-				continue
-			}
-			if runtime.GOOS == "windows" && m.Document == "" && !same && !titleOnlyApp(a) {
-				uncertain = true
-				continue
-			}
-			path, unverified := recordedDocument(a, w)
-			if unverified {
-				uncertain = true
-				continue
-			}
-			if path != m.Document {
-				continue
+			if fileExplorer(a) {
+				match := m.Window != "" && w.Title == m.Window
+				if match && m.Document != "" {
+					path, uncertain := recordedDocument(a, w)
+					match = !uncertain && path == m.Document
+				}
+				if !match {
+					if same {
+						return app, win, fmt.Errorf("return to the recorded folder %q in File Explorer before resuming", m.Window)
+					}
+					continue
+				}
+			} else {
+				if m.Document == "" && !same && (m.Window == "" || w.Title != m.Window) {
+					continue
+				}
+				if runtime.GOOS == "windows" && m.Document == "" && !same && !titleOnlyApp(a) {
+					uncertain = true
+					continue
+				}
+				path, unverified := recordedDocument(a, w)
+				if unverified {
+					uncertain = true
+					continue
+				}
+				if path != m.Document {
+					continue
+				}
 			}
 			if same {
 				return a, w, nil
