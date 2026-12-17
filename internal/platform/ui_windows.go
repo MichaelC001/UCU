@@ -23,17 +23,18 @@ import (
 
 // uiState is control's status, by its JSON names.
 type uiState struct {
-	Paused       bool
-	Shortcut     string
-	Shortcuts    [][2]string
-	Confirm      bool
-	Approvals    []uiApproval
-	AllSites     bool `json:"all_sites"`
-	Activity     []uiActivity
-	Rules        []uiRule
-	Integrations []uiIntegration
-	Version      string
-	Update       string
+	Paused            bool
+	Shortcut          string
+	Shortcuts         [][2]string
+	Confirm           bool
+	Approvals         []uiApproval
+	AllSites          bool `json:"all_sites"`
+	Activity          []uiActivity
+	Rules             []uiRule
+	Integrations      []uiIntegration
+	Version           string
+	Update            string
+	ExtensionOutdated bool
 }
 
 type uiActivity struct {
@@ -231,12 +232,12 @@ func uiRefresh() {
 	if st.Paused {
 		look = "paused"
 	}
-	if st.Update != "" {
+	if st.Update != "" || st.ExtensionOutdated {
 		look += "+update"
 	}
 	if look != gui.trayIcon {
 		gui.trayIcon = look
-		if err := gui.tray.SetIcon(trayIconPNG(st.Paused, st.Update != ""), true); err != nil {
+		if err := gui.tray.SetIcon(trayIconPNG(st.Paused, st.Update != "" || st.ExtensionOutdated), true); err != nil {
 			log.Printf("tray icon: %v", err)
 		}
 	}
@@ -353,6 +354,12 @@ func panelView() {
 						ui.Text(a.Client).Style(popWho)
 					})
 				}
+				ui.Box().Style(popGapAfter)
+			}
+			if st.ExtensionOutdated {
+				ui.Text(l10n.T("Browser Extensions")).Style(popText)
+				ui.Text(tr("Enable Developer mode")).Style(popText)
+				ui.Text(tr("Switch UCU on and reload it")).Style(popText)
 				ui.Box().Style(popGapAfter)
 			}
 			if st.Update != "" {

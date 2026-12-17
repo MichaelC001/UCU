@@ -301,11 +301,14 @@ static UCUMainWindow *ucu_main(void) {
     NSTextField *version = ucu_text([NSString stringWithFormat:NSLocalizedString(@"Version %@", nil), state.version], 11, NSFontWeightRegular, NSColor.tertiaryLabelColor);
     if (state.extensionOutdated) {
         [views addObject:ucu_text(NSLocalizedString(@"Chrome Extensions", nil), 12, NSFontWeightMedium, NSColor.labelColor)];
-        [views addObject:ucu_text(NSLocalizedString(@"Enable Developer mode and reload UCU", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+        [views addObject:ucu_text(NSLocalizedString(@"Enable Developer mode", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+        [views addObject:ucu_text(NSLocalizedString(@"Switch UCU on and reload it", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
     }
     if (state.manualUpdate.length) {
         [views addObject:version];
-        [views addObject:ucu_text([state.manualUpdate isEqual:@"recovery"] ? NSLocalizedString(@"Previous app: .UCU-update.app beside UCU.app", nil) : NSLocalizedString(@"Install the update manually", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+        [views addObject:ucu_text([state.manualUpdate isEqual:@"recovery"] ? NSLocalizedString(@"Old copy beside UCU.app: .UCU-update.app", nil) : NSLocalizedString(@"Install the update manually", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+        if ([state.manualUpdate isEqual:@"recovery"])
+            [views addObject:ucu_text(NSLocalizedString(@"Show hidden files in Finder with ⇧⌘.", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
     } else if (state.update.length) {
         UCUButton *update = [UCUButton buttonWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Update to %@", nil), state.update] target:self action:@selector(updateNow:)];
         update.controlSize = NSControlSizeSmall;

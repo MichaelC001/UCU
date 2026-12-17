@@ -463,10 +463,14 @@ func TestOldExtensionReply(t *testing.T) {
 }
 
 func TestDisabledExtensionUpdate(t *testing.T) {
-	h := NewHub()
-	h.Build = "new"
+	home := t.TempDir()
 	status := make(chan bool, 4)
-	h.Outdated = func(stale bool) { status <- stale }
+	start := func() *Hub {
+		h := NewHub()
+		h.WatchExtension(home, "new", func(stale bool) { status <- stale })
+		return h
+	}
+	h := start()
 	handshake := func(build string) {
 		t.Helper()
 		ext, host := net.Pipe()
@@ -487,7 +491,7 @@ func TestDisabledExtensionUpdate(t *testing.T) {
 		}
 		select {
 		case stale := <-status:
-			if stale != (build != h.Build) {
+			if stale != (build != "new") {
 				t.Fatalf("stale=%t for %q", stale, build)
 			}
 		case <-time.After(3 * time.Second):
@@ -502,5 +506,20 @@ func TestDisabledExtensionUpdate(t *testing.T) {
 		t.Fatal("lost the reload notice when the outdated extension disconnected")
 	default:
 	}
+	h = start()
+	select {
+	case stale := <-status:
+		if !stale {
+			t.Fatal("notice cleared before the extension reconnected")
+		}
+	default:
+		t.Fatal("no notice after a daemon restart")
+	}
 	handshake("new")
+	start()
+	select {
+	case <-status:
+		t.Fatal("notice returned after a successful update")
+	default:
+	}
 }

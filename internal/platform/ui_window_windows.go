@@ -118,7 +118,7 @@ func windowView() {
 			ap.section()
 			redrawOn(func() any { return gui.state.Get().Rules }, rulesSection)
 			redrawOn(func() any { return gui.state.Get().Integrations }, integrationsSection)
-			redrawOn(func() any { st := gui.state.Get(); return []any{st.Version, st.Update} }, footer)
+			redrawOn(func() any { st := gui.state.Get(); return []any{st.Version, st.Update, st.ExtensionOutdated} }, footer)
 		})
 	})
 }
@@ -315,6 +315,11 @@ func integrationsSection(st uiState) {
 }
 
 func footer(st uiState) {
+	if st.ExtensionOutdated {
+		ui.Text(l10n.T("Browser Extensions")).Style(sectionTitle)
+		ui.Text(tr("Enable Developer mode")).Style(sectionNote)
+		ui.Text(tr("Switch UCU on and reload it")).Style(sectionNote)
+	}
 	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.Width(s.Fill))).Children(func() {
 		ui.Text(tr("Version %@", st.Version)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75))
 		if st.Update != "" {

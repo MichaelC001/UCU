@@ -14,11 +14,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
 
+	"ucu/internal/fileutil"
 	"ucu/internal/identity"
 )
 
@@ -59,7 +63,7 @@ func Code(err error) string {
 // (Codex on Windows, 2026-12-12).
 func (h *Hub) errNoExtension() *Error {
 	return &Error{Code: "no_extension", Message: fmt.Sprintf("the UCU browser extension is not connected: "+
-		"%s must be running with it installed. If the user wants it, you can install it with these tools: open %s "+
+		"%s must be running with it installed. If installed, enable Developer mode on the extensions page, switch UCU on and reload UCU. If missing and the user wants it, you can install it with these tools: open %s "+
 		"(open_url with app and new_tab=true), turn on %s, click Load unpacked and give the folder %s "+
 		"in the chooser. Leave Developer mode on: the extension stops without it"+browserWithoutExtension, browsers, extensionsPage, developerMode, h.Folder)}
 }
@@ -121,10 +125,11 @@ func (l *link) forget(id string) {
 // Hub holds the extension links: each browser profile with the extension connects once, and
 // all of them are used (browsers.go).
 type Hub struct {
-	Build    string
-	Outdated func(bool)
-	Name     func(pid int) string // browser name for a process
-	Folder   string               // where Chrome loads the extension from, set before the hub is used
+	build     string
+	outdated  func(bool)
+	stalePath string
+	Name      func(pid int) string // browser name for a process
+	Folder    string               // where Chrome loads the extension from, set before the hub is used
 
 	mu       sync.Mutex
 	links    []*link
@@ -149,6 +154,25 @@ type place struct {
 
 func NewHub() *Hub {
 	return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait), tabs: map[int]place{}, groups: map[groupOf]int{}, profiles: map[string][]string{}, stale: map[string]bool{}}
+}
+
+// WatchExtension restores pending reload notices before the first browser connects.
+func (h *Hub) WatchExtension(home, build string, notify func(bool)) {
+	h.Folder = Folder(home)
+	h.build, h.outdated = build, notify
+	h.stalePath = filepath.Join(home, "extension-outdated.json")
+	var stale map[string]bool
+	data, err := os.ReadFile(h.stalePath)
+	if err == nil {
+		err = json.Unmarshal(data, &stale)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("read extension status: %v", err)
+	}
+	if err == nil && len(stale) > 0 {
+		h.stale = stale
+		notify(true)
+	}
 }
 
 // Expect has calls wait for a link again: a browser has just been opened.
@@ -209,18 +233,32 @@ func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
 }
 
 func (h *Hub) extensionStatus(instance string, stale bool) {
-	if h.Outdated == nil {
+	if h.outdated == nil {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	before := len(h.stale)
 	if stale {
 		h.stale[instance] = true
 	} else {
 		delete(h.stale, instance)
 		delete(h.stale, "") // An extension predating profile IDs can only be identified once updated.
 	}
-	h.Outdated(len(h.stale) != 0)
+	if len(h.stale) == before {
+		return
+	}
+	var err error
+	if len(h.stale) == 0 {
+		err = os.Remove(h.stalePath)
+	} else {
+		data, _ := json.Marshal(h.stale)
+		err = fileutil.WriteWhole(h.stalePath, data)
+	}
+	if err != nil {
+		log.Printf("save extension status: %v", err)
+	}
+	h.outdated(len(h.stale) != 0)
 }
 
 // name asks the extension which profile it is in: an id it keeps. One from before it did is
@@ -231,9 +269,9 @@ func (l *link) name(h *Hub) {
 		Build    string `json:"build"`
 	}
 	c := Calls{hub: h, ctx: context.Background()}
-	err := c.send(l, "hello", At{}, map[string]string{"build": h.Build}, &r)
-	if h.Build != "" && (err == nil || Code(err) == "unknown_command") {
-		h.extensionStatus(r.Instance, err != nil || r.Build != h.Build)
+	err := c.send(l, "hello", At{}, map[string]string{"build": h.build}, &r)
+	if h.build != "" && (err == nil || Code(err) == "unknown_command") {
+		h.extensionStatus(r.Instance, err != nil || r.Build != h.build)
 	}
 	l.who = fmt.Sprintf("%s/%d", r.Instance, l.pid)
 	if r.Instance == "" {
@@ -556,7 +594,7 @@ func (h *Held) ForgetWhen(over func() bool) {
 func (r reply) read(command string, result any) error {
 	if !r.OK {
 		if r.Code == "unknown_command" {
-			return &Error{Code: r.Code, Message: "The connected UCU extension is outdated. Open the browser’s extensions page, enable Developer mode and reload UCU. If it still shows the old version, load the extension folder shown by ucu extension."}
+			return &Error{Code: r.Code, Message: "The connected UCU extension is outdated. Open the browser’s extensions page, enable Developer mode, switch UCU on and reload UCU. If it still shows the old version, load the extension folder shown by ucu extension."}
 		}
 		if r.Error == "" {
 			r.Error = "the browser extension failed"

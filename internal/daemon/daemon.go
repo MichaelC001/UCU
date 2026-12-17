@@ -170,9 +170,6 @@ func Serve(app bool) error {
 	platform.SetQuietApps(engine.QuietApps)
 	d.ctl = control.New()
 	d.eng = engine.New(d.ctl)
-	d.eng.Browser.Folder = browser.Folder(control.Home())
-	d.eng.Browser.Build = version.Build
-	d.eng.Browser.Outdated = d.ctl.SetExtensionOutdated
 	d.ctl.Start(control.Hooks{
 		RealInput: d.eng.RealInputToDialog,
 		Opened:    func() { d.resident.Store(true) },
@@ -182,6 +179,7 @@ func Serve(app bool) error {
 			d.stop()
 		},
 	})
+	d.eng.Browser.WatchExtension(control.Home(), version.Build, d.ctl.SetExtensionOutdated)
 	// Before any call is answered: nothing else writes these files.
 	if err := journal.RemoveOldKeys(journal.LogFiles(LogPath()), recordings(), filepath.Join(Dir(), "keys-removed")); err != nil {
 		log.Printf("typed keys are still in older logs or recordings, and the next start tries again: %v", err)
