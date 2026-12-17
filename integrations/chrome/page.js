@@ -346,8 +346,26 @@ export function coverOf(expectOrigin, number, index, at) {
     el = globalThis.__ucu?.byId.get(number);
     if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
   } else {
-    el = [...document.querySelectorAll("iframe,frame")].find((frame) => frame.contentWindow === window[index]);
-    if (!el) return { done: true, x: 0, y: 0 };
+    const frameIn = (root) => {
+      for (const child of root.querySelectorAll("*")) {
+        if (child.matches("iframe,frame")) {
+          if (index >= 0 && child.contentWindow === window[index]) return child;
+          // Chrome 154 omits shadow frames from window.frames. A same-origin
+          // frame can still be identified by the slot in its isolated world.
+          if (index < 0 && at.slot) {
+            try {
+              if (child.contentWindow?.__ucu?.slot === at.slot) return child;
+            } catch { /* A cross-origin frame cannot be identified this way. */ }
+          }
+        }
+        if (child.shadowRoot) {
+          const nested = frameIn(child.shadowRoot);
+          if (nested) return nested;
+        }
+      }
+    };
+    el = frameIn(document);
+    if (!el) return { error: "stale_element", message: "cannot locate the embedded page; read the page again" };
   }
   const labels = [...(el.labels ?? [])];
   if (number) {
@@ -369,7 +387,10 @@ export function coverOf(expectOrigin, number, index, at) {
     const style = getComputedStyle(el);
     const scaleX = rect.width / (el.offsetWidth || rect.width);
     const scaleY = rect.height / (el.offsetHeight || rect.height);
+    if (!scaleX || !scaleY) return { error: "hidden", message: "the embedded page is hidden" };
     point = {
+      scaleX: (at.scaleX ?? 1) * scaleX,
+      scaleY: (at.scaleY ?? 1) * scaleY,
       x: rect.left + (el.clientLeft + parseFloat(style.paddingLeft) + at.x) * scaleX,
       y: rect.top + (el.clientTop + parseFloat(style.paddingTop) + at.y) * scaleY,
     };

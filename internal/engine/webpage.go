@@ -67,15 +67,23 @@ func pageText(tab int, page browser.Page, note string) string {
 	}
 	fmt.Fprintf(&b, "Tab %d: %q — %s\n", tab, clip(page.Title, 80), page.URL)
 	if page.Mode == "changes" {
-		switch {
-		case page.Text == "" && page.Gone == 0:
-			b.WriteString(pageUnchanged + "; element numbers are the same.\n")
-			return b.String()
-		case page.Text == "":
-			fmt.Fprintf(&b, "%d line(s) went away; nothing else changed. Element numbers are the same.\n", page.Gone)
-			return b.String()
+		if page.Truncated || page.Above > 0 {
+			fmt.Fprintf(&b, "Only part of the page was compared (%d lines omitted above). Changes outside it are unknown.\n", page.Above)
+			if page.Text == "" {
+				fmt.Fprintf(&b, "%d previously listed line(s) gone. Scroll or raise max_chars to check the rest.\n", page.Gone)
+				return b.String()
+			}
+		} else {
+			switch {
+			case page.Text == "" && page.Gone == 0:
+				b.WriteString(pageUnchanged + "; element numbers are the same.\n")
+				return b.String()
+			case page.Text == "":
+				fmt.Fprintf(&b, "%d line(s) went away; nothing else changed. Element numbers are the same.\n", page.Gone)
+				return b.String()
+			}
 		}
-		fmt.Fprintf(&b, "Changed (other lines and element numbers are as before; %d line(s) went away):\n", page.Gone)
+		fmt.Fprintf(&b, "Changed within the compared lines (%d line(s) went away):\n", page.Gone)
 	} else {
 		if page.PageHeight > page.ViewportHeight {
 			fmt.Fprintf(&b, "Scrolled to %d of %d. ", page.ScrollY, page.PageHeight-page.ViewportHeight)

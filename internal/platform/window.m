@@ -300,7 +300,8 @@ static UCUMainWindow *ucu_main(void) {
     UCUState *state = ucu_status_state();
     NSTextField *version = ucu_text([NSString stringWithFormat:NSLocalizedString(@"Version %@", nil), state.version], 11, NSFontWeightRegular, NSColor.tertiaryLabelColor);
     if (state.extensionOutdated) {
-        [views addObject:ucu_text(NSLocalizedString(@"Reload UCU in Chrome Extensions", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+        [views addObject:ucu_text(NSLocalizedString(@"Chrome Extensions", nil), 12, NSFontWeightMedium, NSColor.labelColor)];
+        [views addObject:ucu_text(NSLocalizedString(@"Enable Developer mode and reload UCU", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
     }
     if (state.manualUpdate) {
         [views addObject:version];

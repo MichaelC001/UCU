@@ -65,28 +65,46 @@ export function listing(lines, { tabId, document, session, maxChars, changesOnly
   const shown = sessions.get(session);
   const text = (list) => list.map((line) => line.text).join("\n");
   if (changesOnly && shown) {
-    const left = new Map(shown);
-    const fresh = slice.filter((line) => {
+    const left = new Map(shown.counts);
+    let fresh = slice.filter((line) => {
       const times = left.get(line.text) ?? 0;
       left.set(line.text, times - 1);
       return times <= 0;
     });
+    const now = counts(lines);
+    let gone = 0;
+    const next = new Map();
+    for (const [line, times] of shown.counts) {
+      const kept = Math.min(times, now.get(line) ?? 0);
+      gone += times - kept;
+      if (kept) next.set(line, kept);
+    }
+    for (const line of fresh) next.set(line.text, (next.get(line.text) ?? 0) + 1);
+
+    // Compare the surviving occurrences in order, including repeated lines.
+    const retained = (list, other) => {
+      const available = counts(other);
+      return list.filter(({ text }) => {
+        const n = available.get(text) ?? 0;
+        if (!n) return false;
+        available.set(text, n - 1);
+        return true;
+      });
+    };
+    const before = retained(shown.slice, slice);
+    const after = retained(slice, shown.slice);
+    if (before.some((line, i) => line.text !== after[i].text)) {
+      let start = 0, end = 0;
+      while (shown.slice[start]?.text === slice[start]?.text) start++;
+      while (shown.slice.at(-end - 1)?.text === slice.at(-end - 1)?.text) end++;
+      fresh = slice.slice(start, slice.length - end);
+    }
     if (fresh.length <= 40 && fresh.length * 2 <= slice.length) {
-      // What the session saw and is still on the page stays seen.
-      const now = counts(lines);
-      const next = new Map();
-      let gone = 0;
-      for (const [line, times] of shown) {
-        const kept = Math.min(times, now.get(line) ?? 0);
-        gone += times - kept;
-        if (kept > 0) next.set(line, kept);
-      }
-      for (const line of fresh) next.set(line.text, (next.get(line.text) ?? 0) + 1);
-      sessions.set(session, next);
-      return { text: text(fresh), mode: "changes", gone, truncated: false, above };
+      sessions.set(session, { slice, counts: next });
+      return { text: text(fresh), mode: "changes", gone, truncated: cut, above };
     }
   }
-  if (peek) return { text: "", mode: "full", gone: 0, truncated: false, above };
-  sessions.set(session, counts(slice));
+  if (peek) return { text: "", mode: "full", gone: 0, truncated: cut, above };
+  sessions.set(session, { slice, counts: counts(slice) });
   return { text: text(slice), mode: "full", gone: 0, truncated: cut, above };
 }

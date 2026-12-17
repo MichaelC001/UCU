@@ -129,6 +129,7 @@ async function onRequest(link, { id, command, args = {} }) {
   }
   try {
     link.postMessage(reply);
+    if (command === "hello" && reply.ok && args.build && args.build !== reply.result.build) await reloadIfUpdated();
   } catch {
     // The link closed while the command ran; nobody waits for the answer.
   }
@@ -315,17 +316,14 @@ const frameOf = (win, shown) => ({ x: win.left, y: win.top, w: win.width, h: win
 const inTab = async (args, point) => {
   if (args.documentId) await sleep(50); // scrolling it into view reaches the page around it a moment later
   return throughParents(args, point, async (where, index, at) => {
-    const { x, y } = await runInPage(where, coverOf, [0, index, at]);
-    return { x, y };
+    return runInPage(where, coverOf, [0, index, at]);
   });
 };
 
 const handlers = {
   /** Which browser profile this is, so that a tab chosen here is not looked for in another. */
-  async hello({ build }) {
-    const loaded = chrome.runtime.getManifest().version_name;
-    if (build && build !== loaded) await reloadIfUpdated();
-    return { build: loaded, instance: await instance(), away: (await lookedAt()).away };
+  async hello() {
+    return { build: chrome.runtime.getManifest().version_name, instance: await instance(), away: (await lookedAt()).away };
   },
 
   /**
@@ -532,13 +530,14 @@ const handlers = {
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { ...spots, visible: false };
     const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);
-    const corner = await inTab(args, { x: 0, y: 0 }); // of the document the element is in
+    const corner = await inTab(args, { x: 0, y: 0, scaleX: 1, scaleY: 1 }); // of the document the element is in
     const { viewportHeight } = await runInPage({ ...args, documentId: undefined }, pointOf, [0]);
     return {
       ...spots,
       inner: part.inner === true,
       visible: true,
       zoom,
+      scale: { x: corner.scaleX, y: corner.scaleY },
       // The page fills the bottom of the window.
       origin: { x: win.left + corner.x * zoom, y: win.top + win.height + (corner.y - viewportHeight) * zoom },
       window: frameOf(win, tab),

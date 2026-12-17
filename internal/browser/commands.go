@@ -436,7 +436,7 @@ type PagePoint struct {
 }
 
 // Spots is where a press goes in a page (spotsOf in page.js) and, when Visible, how the
-// page maps onto the screen: a page point (x, y) is at Origin + (x, y) * Zoom, in Window.
+// page maps onto the screen: Origin plus the point scaled by the enclosing frames and Zoom.
 type Spots struct {
 	From    PagePoint `json:"from"`
 	To      PagePoint `json:"to"`
@@ -446,6 +446,7 @@ type Spots struct {
 	Visible bool      `json:"visible"`
 	Zoom    float64   `json:"zoom"`
 	Origin  PagePoint `json:"origin"`
+	Scale   PagePoint `json:"scale"`
 	Window  Rect      `json:"window"`
 }
 

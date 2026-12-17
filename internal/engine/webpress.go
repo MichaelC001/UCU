@@ -138,7 +138,7 @@ func (w webPress) path(s browser.Spots) press {
 func onScreen(p press, s browser.Spots, v browserView) press {
 	pts := make([]platform.PathPoint, len(p.pts))
 	for i, q := range p.pts {
-		x, y := v.toScreen(s.Origin.X+q.X*s.Zoom, s.Origin.Y+q.Y*s.Zoom)
+		x, y := v.toScreen(s.Origin.X+q.X*s.Zoom*s.Scale.X, s.Origin.Y+q.Y*s.Zoom*s.Scale.Y)
 		pts[i] = platform.PathPoint{X: x, Y: y, At: q.At}
 	}
 	return press{pts: pts, up: p.up}
@@ -192,6 +192,9 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 		if !spots.Visible {
 			return spots, browserView{}, errors.New("the tab does not show in its window, so nothing was pressed")
 		}
+		if spots.Scale.X <= 0 || spots.Scale.Y <= 0 {
+			return spots, browserView{}, errors.New("reload the UCU extension on the browser’s extensions page before using window coordinates")
+		}
 		return spots, browserWindow(pid, spots.Window), nil
 	}
 	_, v, err := look()
@@ -229,7 +232,7 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 				return err
 			}
 			off := func(a, b browser.PagePoint) bool { return math.Hypot(a.X-b.X, a.Y-b.Y) > 2 }
-			if v.win.ID != t.win.ID || v.win.X != t.win.X || v.win.Y != t.win.Y || off(now.From, spots.From) || off(now.To, spots.To) || now.Origin != spots.Origin || now.Zoom != spots.Zoom {
+			if v.win.ID != t.win.ID || v.win.X != t.win.X || v.win.Y != t.win.Y || off(now.From, spots.From) || off(now.To, spots.To) || now.Origin != spots.Origin || now.Zoom != spots.Zoom || now.Scale != spots.Scale {
 				return errors.New("the page or its window moved, so nothing was pressed")
 			}
 		}

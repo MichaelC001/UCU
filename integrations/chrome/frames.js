@@ -180,8 +180,12 @@ export const linesOf = (items) => items.map((item) => ({ text: lineOf(item), bot
 /** The rows of the tab's tables and lists, or of element `within` (collectRows), with unread as in readDocuments. */
 export async function readRows(args, within) {
   const { tabId, documentId } = args;
-  if (documentId) return { rows: (await runInPage(args, collectRows, [0, within])).rows, unread: 0 };
-  if (within) return { rows: (await numberTop(args, collectRows, (first) => [first, within])).rows, unread: 0 };
+  if (documentId || within) {
+    const { rows, loading } = documentId
+      ? await runInPage(args, collectRows, [0, within])
+      : await numberTop(args, collectRows, (first) => [first, within]);
+    return { rows, loading, unread: 0 };
+  }
   const whole = await readDocuments(args, true); // numbers every document
   // One that loads anew in between has rows that are not known.
   const read = await Promise.all([
@@ -189,7 +193,7 @@ export async function readRows(args, within) {
     ...whole.embedded.map((id) => runInPage({ tabId, documentId: id }, collectRows, [0, 0]).catch(() => null)),
   ]);
   const unread = whole.unread + read.filter((one) => !one).length + (read[0].ran === whole.document ? 0 : 1);
-  return { rows: read.flatMap((one) => one?.rows ?? []), unread };
+  return { rows: read.flatMap((one) => one?.rows ?? []), unread, loading: whole.loading || read.some((one) => one?.loading) };
 }
 
 /** Whether the tab's page shows an embedded page of one of the sites in `kept`, or a page with one in it. */
@@ -225,11 +229,13 @@ export async function throughParents({ tabId, expectOrigin, documentId }, point,
   if (!documentId) return point;
   const tree = await frameTree(tabId);
   let frame = [...tree.values()].find((one) => one.documentId === documentId);
-  while (frame && frame.frameId !== 0) {
-    const { index } = await runInPage({ tabId, documentId: frame.documentId }, probeFrame);
+  if (!frame) throw new CommandError("stale_element", "the embedded page moved; read the page again");
+  while (frame.frameId !== 0) {
+    const { index, slot } = await runInPage({ tabId, documentId: frame.documentId }, probeFrame);
     const parent = tree.get(frame.parentFrameId);
+    if (!parent) throw new CommandError("stale_element", "the enclosing page moved; read the page again");
     const where = parent.frameId === 0 ? { tabId, expectOrigin } : { tabId, documentId: parent.documentId };
-    point = await step(where, index, point);
+    point = await step(where, index, { ...point, slot });
     frame = parent;
   }
   return point;

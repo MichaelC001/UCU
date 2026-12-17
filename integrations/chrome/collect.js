@@ -78,7 +78,10 @@ export function collectPage(expectOrigin, slot, first, detail) {
   // the same field or in another, nor what was written there where the page repeats it.
   store.secrets ??= { fields: new WeakSet(), texts: new Set() };
   store.isSecret = (el) => {
-    if (el.type === "password") store.secrets.fields.add(el);
+    if (el.type === "password") {
+      store.secrets.fields.add(el);
+      if (el.value) store.secrets.texts.add(el.value);
+    }
     return store.secrets.fields.has(el) || (el.tagName === "INPUT" && store.secrets.texts.has(el.value));
   };
   store.hush = (text) => {
@@ -397,7 +400,7 @@ export function collectRows(expectOrigin, first, within) {
     }
   };
   visit(root);
-  return { rows, next: store.next };
+  return { rows, next: store.next, loading: document.readyState === "loading" };
 }
 
 /** Has the action of this call that runs in the document go no further (check). */

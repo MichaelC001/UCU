@@ -461,3 +461,46 @@ func TestOldExtensionReply(t *testing.T) {
 		}
 	}
 }
+
+func TestDisabledExtensionUpdate(t *testing.T) {
+	h := NewHub()
+	h.Build = "new"
+	status := make(chan bool, 4)
+	h.Outdated = func(stale bool) { status <- stale }
+	handshake := func(build string) {
+		t.Helper()
+		ext, host := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.Serve(json.NewDecoder(host), host, 1)
+		}()
+		defer host.Close()
+		defer ext.Close()
+		ext.SetDeadline(time.Now().Add(3 * time.Second))
+		var req request
+		if err := json.NewDecoder(ext).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(ext, `{"id":%q,"ok":true,"result":{"instance":"test","build":%q,"away":0}}`+"\n", req.ID, build); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case stale := <-status:
+			if stale != (build != h.Build) {
+				t.Fatalf("stale=%t for %q", stale, build)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("no extension status")
+		}
+		ext.Close()
+		<-done
+	}
+	handshake("old")
+	select {
+	case <-status:
+		t.Fatal("lost the reload notice when the outdated extension disconnected")
+	default:
+	}
+	handshake("new")
+}

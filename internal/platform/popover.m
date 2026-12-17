@@ -140,7 +140,10 @@ static UCUMenuRow *ucu_pop_item(NSString *title, void (^action)(void)) {
 
     // A newer version, downloaded: it is installed when agents are idle, or now.
     if (state.extensionOutdated) {
-        [groups addObject:@[ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Reload UCU in Chrome Extensions", nil), 13, NSFontWeightRegular, NSColor.labelColor)], 30)]];
+        [groups addObject:@[
+            ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Chrome Extensions", nil), 13, NSFontWeightMedium, NSColor.labelColor)], 24),
+            ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Enable Developer mode and reload UCU", nil), 12, NSFontWeightRegular, NSColor.labelColor)], 24)
+        ]];
     }
     if (state.manualUpdate) {
         [groups addObject:@[ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Install the update manually", nil), 13, NSFontWeightRegular, NSColor.labelColor)], 30)]];

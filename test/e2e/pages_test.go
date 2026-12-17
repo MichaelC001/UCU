@@ -207,6 +207,19 @@ func TestPages(t *testing.T) {
 		call(t, "browser_close", map[string]any{"tab_id": tab})
 	})
 
+	t.Run("ExistingPassword", func(t *testing.T) {
+		tab := openedTab(t, call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "library", "reveal")}))
+		defer call(t, "browser_close", map[string]any{"tab_id": tab})
+		inPage(t, user, tab, `(document.body.innerHTML='<input type=password aria-label="Pass" value="private567">',0)`, nil)
+		read := func() string { return call(t, "browser_read", map[string]any{"tab_id": tab}) }
+		webElement(t, read(), "securefield", "Pass")
+		inPage(t, user, tab, `(document.body.innerHTML='<input aria-label="Visible" value="private567">',0)`, nil)
+		out := read()
+		if strings.Contains(out, "private567") || !strings.Contains(out, "Visible") {
+			t.Fatalf("replacement field: %s", out)
+		}
+	})
+
 	// A button that is another one by the time it would be clicked is not clicked: what the
 	// user is asked about is what is done.
 	t.Run("ChangedButton", func(t *testing.T) {

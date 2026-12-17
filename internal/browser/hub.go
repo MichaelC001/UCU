@@ -79,7 +79,6 @@ type reply struct {
 }
 
 type link struct {
-	stale   bool // guarded by the hub mutex
 	since   time.Time
 	pid     int    // the browser process, 0 when the host did not say
 	token   string // starts the ids of the link's commands: a late reply to another link's command matches none
@@ -122,11 +121,10 @@ func (l *link) forget(id string) {
 // Hub holds the extension links: each browser profile with the extension connects once, and
 // all of them are used (browsers.go).
 type Hub struct {
-	// Name is what the browser of a process is called, set before the hub is used.
 	Build    string
 	Outdated func(bool)
-	Name     func(pid int) string
-	Folder   string // where Chrome loads the extension from, set before the hub is used
+	Name     func(pid int) string // browser name for a process
+	Folder   string               // where Chrome loads the extension from, set before the hub is used
 
 	mu       sync.Mutex
 	links    []*link
@@ -134,6 +132,7 @@ type Hub struct {
 	due      time.Time           // until when a call waits for one; later there is no extension
 	tabs     map[int]place       // the tabs given out, by the number they were given
 	groups   map[groupOf]int     // the tab groups of sessions, as last reported
+	stale    map[string]bool     // Chrome can disable a reloading extension before it reconnects.
 	profiles map[string][]string // the profiles seen, by what their browser is called
 }
 
@@ -149,7 +148,7 @@ type place struct {
 }
 
 func NewHub() *Hub {
-	return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait), tabs: map[int]place{}, groups: map[groupOf]int{}, profiles: map[string][]string{}}
+	return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait), tabs: map[int]place{}, groups: map[groupOf]int{}, profiles: map[string][]string{}, stale: map[string]bool{}}
 }
 
 // Expect has calls wait for a link again: a browser has just been opened.
@@ -200,7 +199,6 @@ func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
 	}
 	h.due = time.Now().Add(linkWait)
 	h.mu.Unlock()
-	h.extensionStatus(l, false)
 	l.mu.Lock()
 	l.closed = true
 	for id, ch := range l.pending {
@@ -210,23 +208,19 @@ func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
 	l.mu.Unlock()
 }
 
-func (h *Hub) extensionStatus(l *link, stale bool) {
+func (h *Hub) extensionStatus(instance string, stale bool) {
 	if h.Outdated == nil {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if l.stale == stale {
-		return
+	if stale {
+		h.stale[instance] = true
+	} else {
+		delete(h.stale, instance)
+		delete(h.stale, "") // An extension predating profile IDs can only be identified once updated.
 	}
-	l.stale = stale
-	for _, active := range h.links {
-		if active.stale {
-			h.Outdated(true)
-			return
-		}
-	}
-	h.Outdated(false)
+	h.Outdated(len(h.stale) != 0)
 }
 
 // name asks the extension which profile it is in: an id it keeps. One from before it did is
@@ -238,8 +232,8 @@ func (l *link) name(h *Hub) {
 	}
 	c := Calls{hub: h, ctx: context.Background()}
 	err := c.send(l, "hello", At{}, map[string]string{"build": h.Build}, &r)
-	if h.Build != "" && (Code(err) == "unknown_command" || err == nil && r.Build != h.Build) {
-		h.extensionStatus(l, true)
+	if h.Build != "" && (err == nil || Code(err) == "unknown_command") {
+		h.extensionStatus(r.Instance, err != nil || r.Build != h.Build)
 	}
 	l.who = fmt.Sprintf("%s/%d", r.Instance, l.pid)
 	if r.Instance == "" {
