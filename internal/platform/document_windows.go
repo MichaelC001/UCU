@@ -216,6 +216,8 @@ func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 		if path := documentPath(title); path != "" {
 			return path, false
 		}
+	} else if isExplorer(pid) {
+		return "", false
 	} else if path := documentPath(strings.TrimSuffix(strings.TrimPrefix(title, "*"), " - Notepad++")); path != "" {
 		return path, false
 	}
