@@ -98,6 +98,8 @@ Section "Uninstall"
     ${If} $0 == "0"
       StrCpy $2 1
     ${EndIf}
+  ${ElseIfNot} ${FileExists} "$PROFILE\.ucu\codex-integration.json"
+    StrCpy $2 1
   ${EndIf}
   ${If} $2 == 0
     IfSilent +2

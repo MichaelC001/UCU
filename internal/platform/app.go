@@ -260,6 +260,7 @@ func OpenURL(url, app string) (int, error) {
 	defer fa()
 	var cerr *C.char
 	pid := int(C.ucu_open_url(u, a, &cerr))
+	time.Sleep(800 * time.Millisecond)
 	if pid < 0 {
 		return 0, takeError(cerr, "open failed")
 	}

@@ -39,7 +39,6 @@ func (e *Engine) openURL(session string, a urlArgs) Result {
 	err := e.inUserPause(func() error {
 		var err error
 		pid, err = platform.OpenURL(a.URL, a.App)
-		time.Sleep(800 * time.Millisecond)
 		return err
 	})
 	if err != nil {

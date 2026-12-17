@@ -534,15 +534,29 @@ func OpenURL(url, app string) (int, error) {
 	if strings.ContainsRune(url, '"') || strings.IndexFunc(url, unicode.IsControl) >= 0 {
 		return 0, errors.New("URL contains a quote or control character; percent-encode it first")
 	}
-	if app == "" {
-		return shellOpen(command{file: url})
+	run := command{file: url}
+	var info AppInfo
+	var ok bool
+	if app != "" {
+		info, ok = FindApp(app)
+		if !ok {
+			return 0, fmt.Errorf("no app named %q", app)
+		}
+		run = command{file: info.Path, params: `"` + url + `"`}
 	}
-	info, ok := FindApp(app)
-	if !ok {
-		return 0, fmt.Errorf("no app named %q", app)
-	}
-	if _, err := shellOpen(command{file: info.Path, params: `"` + url + `"`}); err != nil {
+	pid, err := shellOpen(run)
+	if err != nil {
 		return 0, err
+	}
+	time.Sleep(800 * time.Millisecond)
+	if app == "" {
+		if pid != 0 && processPath(pid) != "" {
+			return pid, nil
+		}
+		info, ok = URLHandler(url)
+		if !ok {
+			return 0, nil
+		}
 	}
 	if apps, err := Apps(); err == nil {
 		for _, a := range apps {
