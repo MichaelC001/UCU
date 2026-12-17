@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +38,8 @@ type Mark struct {
 	RX       float64 `json:"rx"` // element center relative to the window, in points
 	RY       float64 `json:"ry"`
 
-	UnverifiedDocument bool `json:"unverified_document,omitempty"`
+	PageDigest         string `json:"page_digest,omitempty"`
+	UnverifiedDocument bool   `json:"unverified_document,omitempty"`
 	// Secure includes input whose destination was not identified.
 	Secure bool  `json:"secure,omitempty"`
 	From   *Mark `json:"from,omitempty"`
@@ -128,6 +130,9 @@ func markFor(raw json.RawMessage) *Mark {
 	}
 	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title, WindowID: t.win.ID}
 	m.Document, m.UnverifiedDocument = recordedDocument(t.app, t.win)
+	if slices.Contains(browserIDs, strings.ToLower(t.app.BundleID)) {
+		m.PageDigest = pageDigest(t)
+	}
 	if a.From != 0 || a.To != 0 {
 		var rows map[int]*rowText
 		endpoint := func(id flexInt) *Mark {
@@ -435,12 +440,24 @@ func recordedDocument(a platform.App, w platform.Window) (path string, unverifie
 	return "", slices.Contains(codeEditorIDs, id) || filepath.Ext(w.Title) != ""
 }
 
+// A URL can contain private query parameters. Only equality matters for replay.
+func pageDigest(t target) string {
+	addresses := pageAddresses(t)
+	if !slices.ContainsFunc(addresses, func(s string) bool { return s != "" }) {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(addresses, "\x00"))))
+}
+
 func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 	var app platform.App
 	var win platform.Window
 	matches := 0
 	needsDocument := fmt.Errorf("could not verify the document for %q. Check the file and complete this step manually before continuing", m.Window)
 	if m.UnverifiedDocument {
+		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(m.App), "explorer.exe") {
+			return app, win, fmt.Errorf("the folder path was unavailable when recording %q. Check the folder and complete this step manually", m.Window)
+		}
 		return app, win, needsDocument
 	}
 	var uncertain bool
@@ -463,7 +480,7 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 			same := a.PID == m.PID && w.ID == m.WindowID
 			if fileExplorer(a) {
 				match := m.Window != "" && w.Title == m.Window
-				if match && m.Document != "" {
+				if match {
 					path, uncertain := recordedDocument(a, w)
 					match = !uncertain && path == m.Document
 				}
@@ -488,6 +505,15 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 				}
 				if path != m.Document {
 					continue
+				}
+				if slices.Contains(browserIDs, strings.ToLower(a.BundleID)) {
+					page := pageDigest(target{app: a, win: w})
+					if page != m.PageDigest || page == "" && (m.Window == "" || w.Title != m.Window) {
+						if same {
+							return app, win, fmt.Errorf("return to the recorded page in %q before resuming", m.Window)
+						}
+						continue
+					}
 				}
 			}
 			if same {

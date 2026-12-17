@@ -271,6 +271,9 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 		return
 	}
 	p := readProps(el)
+	if p.class == explorerTabClass && p.window != activeExplorerTab(hwnd(w.wid)) {
+		return
+	}
 	p.x, p.y = p.x+w.dx, p.y+w.dy
 	if w.windows != nil && p.window != 0 {
 		w.windows[p.window] = true

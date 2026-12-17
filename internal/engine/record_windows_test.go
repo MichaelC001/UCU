@@ -73,3 +73,23 @@ func TestReplayOriginalForm(t *testing.T) {
 		t.Fatalf("cannot replay in the same form: %v, %v", found, err)
 	}
 }
+
+func TestReplaySameTitledPages(t *testing.T) {
+	e, call := testEngine(t)
+	two := startChrome(t)
+	args, _ := json.Marshal(onWindow(two.pid, two.agent, map[string]any{"target": "Count up"}))
+	mark := markFor(args)
+	if mark == nil || mark.Label != "Count up" {
+		t.Fatal("button was not recorded")
+	}
+	if found, err := e.Locate(*mark); err != nil || found["element"] == nil {
+		t.Fatalf("cannot replay on the original page: %v, %v", found, err)
+	}
+	call("open_url", onWindow(two.pid, two.agent, map[string]any{"url": two.address + "/?w=Agent&n=second"}))
+	if !two.events.got(pageEvent{"Agent", "opened", "second"}) || windowSize(two.pid, two.agent).Title != mark.Window {
+		t.Fatal("the second page did not open with the same title")
+	}
+	if _, err := e.Locate(*mark); err == nil {
+		t.Fatal("replay accepted a different page in the same window")
+	}
+}

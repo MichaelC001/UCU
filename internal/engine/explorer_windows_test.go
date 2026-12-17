@@ -180,8 +180,8 @@ func TestExplorerInBackground(t *testing.T) {
 
 	args, _ := json.Marshal(in(a, map[string]any{"key": "ctrl+a"}))
 	mark := markFor(args)
-	if mark == nil {
-		t.Fatal("could not record the source folder")
+	if mark == nil || !strings.EqualFold(mark.Document, from) {
+		t.Fatalf("source folder path was not recorded: %+v", mark)
 	}
 	if _, err := e.Locate(*mark); err != nil {
 		t.Errorf("cannot replay in the original folder: %v", err)

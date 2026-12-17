@@ -210,15 +210,15 @@ func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 	if err != nil || Quiet(pid) {
 		return "", true
 	}
-	title := h.title()
-	folder := h.class() == "CabinetWClass"
-	if folder {
-		if path := documentPath(title); path != "" {
-			return path, false
-		}
-	} else if isExplorer(pid) {
+	if h.class() == "CabinetWClass" {
+		path := explorerFolder(h)
+		return path, path == ""
+	}
+	if isExplorer(pid) {
 		return "", false
-	} else if path := documentPath(strings.TrimSuffix(strings.TrimPrefix(title, "*"), " - Notepad++")); path != "" {
+	}
+	title := h.title()
+	if path := documentPath(strings.TrimSuffix(strings.TrimPrefix(title, "*"), " - Notepad++")); path != "" {
 		return path, false
 	}
 	c, err := automation()
@@ -245,25 +245,9 @@ func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 	visit = func(el *comObject) {
 		kind := cachedProp(el, propControlType)
 		tab := kind.i4() == ctTabItem
-		toolbar := controlRoles[kind.i4()] == "AXToolbar"
 		hasDocument = hasDocument || tab || kind.i4() == ctDocument
 		kind.clear()
-		if folder && toolbar {
-			// The address editor can contain a destination the user has not visited.
-			name := cachedProp(el, propName)
-			address := name.str()
-			name.clear()
-			if !filepath.IsAbs(address) {
-				if i := strings.IndexAny(address, ":："); i >= 0 {
-					address = strings.TrimLeft(address[i:], ":： ")
-				}
-			}
-			if candidate := documentPath(address); candidate != "" {
-				ambiguous = path != "" && path != candidate
-				path = candidate
-			}
-		}
-		if tab && !folder {
+		if tab {
 			state := cachedProp(el, propIsSelected)
 			active := state.boolean()
 			state.clear()
@@ -293,7 +277,7 @@ func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 	if ambiguous || h.title() != title {
 		return "", true
 	}
-	return path, !folder && path == "" && hasDocument
+	return path, path == "" && hasDocument
 }
 
 func documentPath(text string) string {
