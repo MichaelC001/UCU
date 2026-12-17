@@ -79,6 +79,7 @@ type reply struct {
 }
 
 type link struct {
+	stale   bool // guarded by the hub mutex
 	since   time.Time
 	pid     int    // the browser process, 0 when the host did not say
 	token   string // starts the ids of the link's commands: a late reply to another link's command matches none
@@ -122,8 +123,10 @@ func (l *link) forget(id string) {
 // all of them are used (browsers.go).
 type Hub struct {
 	// Name is what the browser of a process is called, set before the hub is used.
-	Name   func(pid int) string
-	Folder string // where Chrome loads the extension from, set before the hub is used
+	Build    string
+	Outdated func(bool)
+	Name     func(pid int) string
+	Folder   string // where Chrome loads the extension from, set before the hub is used
 
 	mu       sync.Mutex
 	links    []*link
@@ -197,6 +200,7 @@ func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
 	}
 	h.due = time.Now().Add(linkWait)
 	h.mu.Unlock()
+	h.extensionStatus(l, false)
 	l.mu.Lock()
 	l.closed = true
 	for id, ch := range l.pending {
@@ -206,14 +210,37 @@ func (h *Hub) Serve(dec *json.Decoder, w io.Writer, pid int) {
 	l.mu.Unlock()
 }
 
+func (h *Hub) extensionStatus(l *link, stale bool) {
+	if h.Outdated == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if l.stale == stale {
+		return
+	}
+	l.stale = stale
+	for _, active := range h.links {
+		if active.stale {
+			h.Outdated(true)
+			return
+		}
+	}
+	h.Outdated(false)
+}
+
 // name asks the extension which profile it is in: an id it keeps. One from before it did is
 // known by its link alone, and is another once it reloads.
 func (l *link) name(h *Hub) {
 	var r struct {
 		Instance string `json:"instance"`
+		Build    string `json:"build"`
 	}
 	c := Calls{hub: h, ctx: context.Background()}
-	_ = c.send(l, "hello", At{}, struct{}{}, &r)
+	err := c.send(l, "hello", At{}, map[string]string{"build": h.Build}, &r)
+	if h.Build != "" && (Code(err) == "unknown_command" || err == nil && r.Build != h.Build) {
+		h.extensionStatus(l, true)
+	}
 	l.who = fmt.Sprintf("%s/%d", r.Instance, l.pid)
 	if r.Instance == "" {
 		l.who = l.token
@@ -534,6 +561,9 @@ func (h *Held) ForgetWhen(over func() bool) {
 // read decodes the reply to a command into result, which may be nil.
 func (r reply) read(command string, result any) error {
 	if !r.OK {
+		if r.Code == "unknown_command" {
+			return &Error{Code: r.Code, Message: "The connected UCU extension is outdated. Open the browser’s extensions page, enable Developer mode and reload UCU. If it still shows the old version, load the extension folder shown by ucu extension."}
+		}
 		if r.Error == "" {
 			r.Error = "the browser extension failed"
 		}

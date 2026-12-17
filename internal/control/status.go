@@ -28,6 +28,8 @@ type status struct {
 	NeedsInputMonitoring bool           `json:"needs_input_monitoring"`
 	Integrations         []agents.Agent `json:"integrations"`
 	Version              string         `json:"version"`
+	ExtensionOutdated    bool           `json:"extensionOutdated"`
+	ManualUpdate         bool           `json:"manualUpdate"`
 	Update               string         `json:"update"` // a newer version ready to install
 }
 
@@ -53,7 +55,8 @@ func (c *Controller) push() {
 	c.pushMu.Lock()
 	defer c.pushMu.Unlock()
 	c.mu.Lock()
-	cfg, paused, activities, names, rules, update := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows(), c.update
+	stale := c.extensionOutdated
+	cfg, paused, activities, names, rules, update, manual := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows(), c.update, c.manualUpdate
 	c.mu.Unlock()
 	approvals := []approval{} // an empty list, never null
 	for _, list := range []struct {
@@ -85,7 +88,7 @@ func (c *Controller) push() {
 		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
 		Approvals: approvals, AllSites: slices.Contains(cfg.Allow, AllSites), Activity: activities, Rules: rules,
 		NeedsInputMonitoring: !platform.InputMonitoringGranted(), Integrations: agents.List(), Version: version.Version,
-		Update: update,
+		Update: update, ManualUpdate: manual, ExtensionOutdated: stale,
 	})
 }
 
@@ -194,10 +197,21 @@ func (c *Controller) statusAction(action, arg string) {
 	c.push()
 }
 
-// SetUpdate shows that a newer version is ready to install ("" when none).
-func (c *Controller) SetUpdate(version string) {
+func (c *Controller) SetExtensionOutdated(stale bool) {
 	c.mu.Lock()
-	changed := c.update != version
+	changed := c.extensionOutdated != stale
+	c.extensionOutdated = stale
+	c.mu.Unlock()
+	if changed {
+		go c.push()
+	}
+}
+
+// SetUpdate shows that a newer version is ready to install ("" when none).
+func (c *Controller) SetUpdate(version string, manual bool) {
+	c.mu.Lock()
+	changed := c.update != version || c.manualUpdate != manual
+	c.manualUpdate = manual
 	c.update = version
 	c.mu.Unlock()
 	if changed {

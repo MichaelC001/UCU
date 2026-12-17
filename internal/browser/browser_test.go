@@ -449,3 +449,15 @@ func TestHostStopsTheExtensionWhenTheDaemonEnds(t *testing.T) {
 		t.Error("the extension was not told")
 	}
 }
+
+func TestOldExtensionReply(t *testing.T) {
+	for _, command := range []string{"elements", "name"} {
+		var r reply
+		if err := json.Unmarshal([]byte(fmt.Sprintf(`{"id":"1","ok":false,"code":"unknown_command","error":"unknown command %s"}`, command)), &r); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.read(command, nil); Code(err) != "unknown_command" || !strings.Contains(err.Error(), "reload UCU") {
+			t.Errorf("no recovery instructions: %v", err)
+		}
+	}
+}

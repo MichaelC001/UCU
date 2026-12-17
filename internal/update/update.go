@@ -88,7 +88,20 @@ func (u *Updater) Ready() string {
 
 func (u *Updater) staged() string      { return filepath.Join(u.dir, appName) }
 func (u *Updater) checkedPath() string { return filepath.Join(u.dir, "checked") }
-func (u *Updater) failedPath() string  { return filepath.Join(u.dir, "failed") }
+func (u *Updater) manualPath() string  { return filepath.Join(u.dir, "manual") }
+func (u *Updater) requireManual(version string) {
+	_ = os.WriteFile(u.manualPath(), []byte(version), 0600)
+}
+func (u *Updater) Manual() bool {
+	v := u.Ready()
+	if v == "" {
+		return false
+	}
+	b, _ := os.ReadFile(u.manualPath())
+	return string(b) == v
+}
+
+func (u *Updater) failedPath() string { return filepath.Join(u.dir, "failed") }
 
 func (u *Updater) failed() string {
 	b, _ := os.ReadFile(u.failedPath())

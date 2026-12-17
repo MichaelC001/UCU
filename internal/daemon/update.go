@@ -49,7 +49,7 @@ func (d *daemon) startUpdates() {
 		return
 	}
 	d.updater = u
-	d.ctl.SetUpdate(u.Ready())
+	d.ctl.SetUpdate(u.Ready(), u.Manual())
 	go func() {
 		for time.Sleep(time.Minute); ; time.Sleep(time.Hour) {
 			if !u.Due() || d.updating.Load() {
@@ -58,7 +58,7 @@ func (d *daemon) startUpdates() {
 			if err := u.Check(context.Background()); err != nil {
 				log.Printf("update: %v", err)
 			}
-			d.ctl.SetUpdate(u.Ready())
+			d.ctl.SetUpdate(u.Ready(), u.Manual())
 		}
 	}()
 }
@@ -68,6 +68,8 @@ func (d *daemon) updateStatus() string {
 	switch {
 	case d.updater == nil:
 		return "Updates: not checked (not a release build)"
+	case d.updater.Manual():
+		return "Updates: install manually; see the daemon log for details"
 	case d.updater.Ready() != "":
 		return "Updates: " + d.updater.Ready() + " downloaded, installed when agents are idle"
 	}
@@ -77,7 +79,7 @@ func (d *daemon) updateStatus() string {
 // updateWhenIdle installs a downloaded update when no call runs, nothing waits for the
 // user and no tool call has ended within updateIdle. It reports whether this daemon handed over.
 func (d *daemon) updateWhenIdle() bool {
-	if d.updater == nil || d.updater.Ready() == "" || d.calls.Load() > 0 || d.ctl.Busy() ||
+	if d.updater == nil || d.updater.Ready() == "" || d.updater.Manual() || d.calls.Load() > 0 || d.ctl.Busy() ||
 		time.Since(time.Unix(0, d.lastCall.Load())) < updateIdle {
 		return false
 	}
@@ -102,7 +104,7 @@ func (d *daemon) update() bool {
 	err = d.updater.Install(bundle, func() error { return d.handOver(v) })
 	if err != nil {
 		log.Printf("update: %v", err)
-		d.ctl.SetUpdate(d.updater.Ready())
+		d.ctl.SetUpdate(d.updater.Ready(), d.updater.Manual())
 		return false
 	}
 	log.Printf("update: %s took over, exiting", v)

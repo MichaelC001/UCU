@@ -216,8 +216,35 @@ func TestInstall(t *testing.T) {
 		if started || marker(t, target) != "old" {
 			t.Fatalf("started = %v, installed = %q", started, marker(t, target))
 		}
+		if !u.Manual() {
+			t.Error("a read-only directory would be retried in the background")
+		}
 		if u.Ready() != "9.9.9" {
-			t.Fatal("a failed copy dropped the update; it should be tried again")
+			t.Fatal("a failed copy dropped the update; it should remain available")
 		}
 	})
+}
+
+func TestInstallPreservesRecoveryCopy(t *testing.T) {
+	dir := t.TempDir()
+	target := fakeApp(t, dir, identity.BundleID, "0.1.0", "old")
+	beside := filepath.Join(dir, ".UCU-update.app")
+	err := ready(t).Install(target, func() error {
+		if err := os.Rename(target, target+".broken"); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("no answer")
+	})
+	if err == nil || !strings.Contains(err.Error(), "no answer") || !strings.Contains(err.Error(), beside) || strings.Contains(err.Error(), "is back") {
+		t.Errorf("misleading rollback: %v", err)
+	}
+	if err := os.Rename(target+".broken", target); err != nil {
+		t.Fatal(err)
+	}
+	if err := ready(t).Install(target, func() error { return nil }); err == nil {
+		t.Error("overwrote the recovery copy")
+	}
+	if marker(t, beside) != "old" {
+		t.Error("lost the old app")
+	}
 }

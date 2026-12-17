@@ -171,6 +171,8 @@ func Serve(app bool) error {
 	d.ctl = control.New()
 	d.eng = engine.New(d.ctl)
 	d.eng.Browser.Folder = browser.Folder(control.Home())
+	d.eng.Browser.Build = version.Build
+	d.eng.Browser.Outdated = d.ctl.SetExtensionOutdated
 	d.ctl.Start(control.Hooks{
 		RealInput: d.eng.RealInputToDialog,
 		Opened:    func() { d.resident.Store(true) },
@@ -198,10 +200,10 @@ func Serve(app bool) error {
 		}
 	}
 	go d.exitWhenIdle()
-	go d.accept()
 	if _, err := InstallExtension(); err != nil {
 		log.Printf("browser extension: %v", err)
 	}
+	go d.accept()
 	go func() { // the first text recognition of a new build takes about a minute
 		start := time.Now()
 		platform.WarmOCR()

@@ -139,7 +139,12 @@ static UCUMenuRow *ucu_pop_item(NSString *title, void (^action)(void)) {
     }
 
     // A newer version, downloaded: it is installed when agents are idle, or now.
-    if (state.update.length) {
+    if (state.extensionOutdated) {
+        [groups addObject:@[ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Reload UCU in Chrome Extensions", nil), 13, NSFontWeightRegular, NSColor.labelColor)], 30)]];
+    }
+    if (state.manualUpdate) {
+        [groups addObject:@[ucu_pop_line(@[ucu_pop_text(NSLocalizedString(@"Install the update manually", nil), 13, NSFontWeightRegular, NSColor.labelColor)], 30)]];
+    } else if (state.update.length) {
         NSStackView *row = ucu_pop_line(@[ucu_pop_text([NSString stringWithFormat:NSLocalizedString(@"Version %@ Available", nil), state.update], 13, NSFontWeightRegular, NSColor.labelColor)], 30);
         UCUButton *now = [UCUButton buttonWithTitle:NSLocalizedString(@"Update Now", nil) target:self action:@selector(updateNow:)];
         now.controlSize = NSControlSizeSmall;

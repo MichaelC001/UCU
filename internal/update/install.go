@@ -13,7 +13,6 @@ import "C"
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,8 +32,18 @@ func (u *Updater) Install(target string, start func() error) error {
 		return errors.New("no update is ready")
 	}
 	beside := filepath.Join(filepath.Dir(target), ".UCU-update.app")
-	_ = os.RemoveAll(beside)
-	defer os.RemoveAll(beside) // after the exchange, the old app
+	if err := os.Mkdir(beside, 0700); err != nil {
+		if errors.Is(err, os.ErrExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			u.requireManual(v)
+		}
+		return fmt.Errorf("cannot reserve %s for the update (existing copies are kept): %w", beside, err)
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(beside)
+		}
+	}()
 	if out, err := exec.Command("/usr/bin/ditto", u.staged(), beside).CombinedOutput(); err != nil {
 		return fmt.Errorf("copying %s beside %s: %v: %s", v, target, err, strings.TrimSpace(string(out)))
 	}
@@ -42,11 +51,16 @@ func (u *Updater) Install(target string, start func() error) error {
 		return fmt.Errorf("the copy beside %s: %w", target, err)
 	}
 	if err := swap(beside, target); err != nil {
+		if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			u.requireManual(v)
+		}
 		return fmt.Errorf("exchanging %s for the new version: %w", target, err)
 	}
 	if err := start(); err != nil {
 		if serr := swap(beside, target); serr != nil {
-			log.Printf("update: putting the old app back failed: %v", serr)
+			keep = true
+			u.requireManual(v)
+			return fmt.Errorf("%s did not take over: %w; rollback failed: %w; old app retained at %s", v, err, serr, beside)
 		}
 		u.drop(v)
 		return fmt.Errorf("%s did not take over, the old version is back: %w", v, err)
@@ -56,6 +70,7 @@ func (u *Updater) Install(target string, start func() error) error {
 	u.mu.Unlock()
 	_ = os.RemoveAll(u.staged())
 	_ = os.Remove(u.failedPath())
+	_ = os.Remove(u.manualPath())
 	return nil
 }
 

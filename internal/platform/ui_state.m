@@ -53,6 +53,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
 @interface UCUState ()
 @property(nonatomic) NSDictionary *json; // as it came, for drawnAt:
 @property(nonatomic, readwrite) BOOL paused, confirm, needsInputMonitoring, allSites;
+@property(nonatomic, readwrite) BOOL manualUpdate, extensionOutdated;
 @property(nonatomic, readwrite) NSString *shortcut, *version, *update;
 @property(nonatomic, readwrite) NSArray *shortcuts, *approvals, *activity, *rules, *integrations;
 @end
@@ -69,6 +70,8 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
     s.allSites = ucu_bool(j, @"all_sites");
     s.shortcut = ucu_str(j, @"shortcut");
     s.version = ucu_str(j, @"version");
+    s.extensionOutdated = [j[@"extensionOutdated"] boolValue];
+    s.manualUpdate = [j[@"manualUpdate"] boolValue];
     s.update = ucu_str(j, @"update");
     NSMutableArray *shortcuts = [NSMutableArray array];
     for (id pair in [j[@"shortcuts"] isKindOfClass:NSArray.class] ? j[@"shortcuts"] : @[]) {

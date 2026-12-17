@@ -56,6 +56,7 @@ static NSString *const UCUActionUpdateNow = @"update_now";      // install the d
 @property(nonatomic, readonly) BOOL paused, confirm, needsInputMonitoring;
 @property(nonatomic, readonly) BOOL allSites; // every site allowed without asking
 @property(nonatomic, readonly) NSString *shortcut, *version;
+@property(nonatomic, readonly) BOOL manualUpdate, extensionOutdated;
 @property(nonatomic, readonly) NSString *update; // a newer version ready to install, or ""
 @property(nonatomic, readonly) NSArray<UCUShortcut *> *shortcuts;
 @property(nonatomic, readonly) NSArray<UCUApproval *> *approvals;

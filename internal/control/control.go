@@ -71,10 +71,12 @@ type Controller struct {
 	hosted      map[uint32]*hostedRead // what hosted dialogs' pictures said
 	banners     bannerQueue            // has its own lock
 
-	activity map[string]activity // session -> what it last did
-	update   string              // a newer version, downloaded and checked
-	onPause  []func()
-	hooks    Hooks
+	activity          map[string]activity // session -> what it last did
+	extensionOutdated bool
+	manualUpdate      bool
+	update            string // a newer version, downloaded and checked
+	onPause           []func()
+	hooks             Hooks
 }
 
 // Hooks are what the controller calls out to. The daemon gives them, once.

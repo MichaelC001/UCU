@@ -78,7 +78,7 @@ static NSImage *ucu_status_dotted(NSImage *icon) {
 
 - (void)refreshIcon {
     NSImage *img = self.state.paused ? [NSImage imageWithSystemSymbolName:@"pause.circle" accessibilityDescription:NSLocalizedString(@"UCU is paused", nil)] : ucu_status_arrow();
-    if (self.state.update.length) img = ucu_status_dotted(img);
+    if (self.state.update.length || self.state.extensionOutdated) img = ucu_status_dotted(img);
     img.template = YES;
     self.item.button.image = img;
 }

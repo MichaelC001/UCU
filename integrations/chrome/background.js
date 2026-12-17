@@ -322,8 +322,10 @@ const inTab = async (args, point) => {
 
 const handlers = {
   /** Which browser profile this is, so that a tab chosen here is not looked for in another. */
-  async hello() {
-    return { instance: await instance(), away: (await lookedAt()).away };
+  async hello({ build }) {
+    const loaded = chrome.runtime.getManifest().version_name;
+    if (build && build !== loaded) await reloadIfUpdated();
+    return { build: loaded, instance: await instance(), away: (await lookedAt()).away };
   },
 
   /**

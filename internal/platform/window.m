@@ -299,7 +299,13 @@ static UCUMainWindow *ucu_main(void) {
         if (v != (id)NSNull.null) [views addObject:v];
     UCUState *state = ucu_status_state();
     NSTextField *version = ucu_text([NSString stringWithFormat:NSLocalizedString(@"Version %@", nil), state.version], 11, NSFontWeightRegular, NSColor.tertiaryLabelColor);
-    if (state.update.length) {
+    if (state.extensionOutdated) {
+        [views addObject:ucu_text(NSLocalizedString(@"Reload UCU in Chrome Extensions", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+    }
+    if (state.manualUpdate) {
+        [views addObject:version];
+        [views addObject:ucu_text(NSLocalizedString(@"Install the update manually", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
+    } else if (state.update.length) {
         UCUButton *update = [UCUButton buttonWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Update to %@", nil), state.update] target:self action:@selector(updateNow:)];
         update.controlSize = NSControlSizeSmall;
         NSStackView *footer = [NSStackView stackViewWithViews:@[version, update]];
