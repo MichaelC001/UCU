@@ -264,6 +264,10 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 // back that takes the app again and reports whether any call had it meanwhile. nil when
 // this call does not hold the app's turn.
 func (e *Engine) aside(session string, t target) control.Aside {
+	// Reacquiring the app while holding the foreground would invert the lock order.
+	if e.inFront.Load() {
+		return nil
+	}
 	turn := e.turnOf(appKey(t.app))
 	turn.mu.Lock()
 	held := turn.holder == session

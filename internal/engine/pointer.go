@@ -60,10 +60,7 @@ func describe(n *platform.Node, t target, gx, gy float64) string {
 		return fmt.Sprintf("(%d,%d)", px, py)
 	}
 	s := fmt.Sprintf("%d %s", n.ID, roleName(*n))
-	what := n.Label
-	if v, ok := n.Value.(string); ok && what == "" && n.Role == "AXStaticText" {
-		what = v
-	}
+	what := shownName(*n)
 	if what != "" {
 		s += " " + strconv.Quote(clip(what, 60))
 	}
@@ -184,6 +181,9 @@ func (e *Engine) hover(session string, a hoverArgs) Result {
 		if err := t.beforeAction(node); err != nil {
 			return err
 		}
+		if err := t.checkWindow(gx, gy); err != nil {
+			return err
+		}
 		platform.HIDMove(gx, gy)
 		time.Sleep(time.Duration(dwell * float64(time.Second)))
 		r = e.state(t, fmt.Sprintf("Hovering over %s with the real pointer; this is the window while it rests there. "+
@@ -232,6 +232,13 @@ func pressIgnored(foreground bool) string {
 		"Check the screenshot; to retry with the real pointer pass foreground=true, which waits for the user to pause and holds the screen for the time of the press."
 }
 
+func (t target) checkWindow(x, y float64) error {
+	if other := windowThere(x, y); other != t.win.ID && windowApart(t, other) {
+		return errCovered
+	}
+	return nil
+}
+
 // sendPress makes a press in the window: background events routed to it, or with
 // foreground the real pointer. The cursor goes to the start and then follows the press.
 // From the background the window is made its app's key window first, except in an app that
@@ -247,7 +254,13 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 			placePointer(x1, y1)
 			return platform.HIDPress(p.pts, p.up, button, flags, func(i int) error {
 				if i == 0 {
-					return t.beforePoint(x1, y1)
+					if err := t.beforePoint(x1, y1); err != nil {
+						return err
+					}
+					if err := t.checkWindow(x2, y2); err != nil {
+						return err
+					}
+					return t.checkWindow(x1, y1)
 				}
 				if !keyboardStays(t.app.PID, t.win.ID) {
 					return errLeft

@@ -52,7 +52,7 @@ static BOOL ucu_meaningful_actions(NSArray *actions) {
 @property(nonatomic) int maxNodes, visited, maxDepth; // maxDepth 0 = unlimited
 @property(nonatomic) BOOL inMenu;
 @property(nonatomic) BOOL inToolbar; // the element walked next sits right in a toolbar
-@property(nonatomic) BOOL truncated, webContent;
+@property(nonatomic) BOOL truncated, tooDeep, webContent;
 @property(nonatomic) BOOL webPending; // a group without children yet, as a waking web view shows
 @property(nonatomic, strong) id focused; // the app's focused element; list cells report AXFocused loosely
 @end
@@ -73,7 +73,8 @@ static void ucu_walk(UCUWalk *w, AXUIElementRef el, int depth, int emitDepth, BO
                      CGRect clip, NSString *parentLabel, NSMutableDictionary *parentNode) {
     BOOL toolbarItem = w.inToolbar;
     w.inToolbar = NO;
-    if (w.visited++ > 6000 || depth > 48 || w.truncated) return;
+    if (depth > 48) { w.tooDeep = YES; return; }
+    if (w.visited++ >= 6000 || w.truncated) { w.truncated = YES; return; }
     CFArrayRef raw = NULL;
     if (AXUIElementCopyMultipleAttributeValues(el, (__bridge CFArrayRef)ucu_walk_attributes(), 0, &raw) != kAXErrorSuccess || !raw) return;
     NSArray *v = CFBridgingRelease(raw);
@@ -228,6 +229,6 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
         [NSThread sleepForTimeInterval:0.25];
     }
     CFRelease(win);
-    return ucu_json(@{@"title": title, @"nodes": w.nodes, @"truncated": @(w.truncated),
+    return ucu_json(@{@"title": title, @"nodes": w.nodes, @"truncated": @((BOOL)(w.truncated || w.tooDeep)),
                       @"x": @(wf.origin.x), @"y": @(wf.origin.y), @"w": @(wf.size.width), @"h": @(wf.size.height)});
 }

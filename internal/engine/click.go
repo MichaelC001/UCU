@@ -62,7 +62,7 @@ func (e *Engine) click(session string, a clickArgs) Result {
 		return errorResult("%v", err)
 	}
 	if node != nil {
-		if err := e.confirmRisky(session, t, "click", node.Label); err != nil {
+		if err := e.confirmRisky(session, t, "click", shownName(*node)); err != nil {
 			return errorResult("%v", err)
 		}
 	}

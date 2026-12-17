@@ -20,23 +20,39 @@ static BOOL gHeld;
 static NSArray<NSPasteboardItem *> *gSaved;
 static NSInteger gOurChange = -1;
 
-static void ucu_clipboard_put_back(NSPasteboard *pb, NSArray *saved) {
+static BOOL ucu_clipboard_put_back(NSPasteboard *pb, NSArray<NSPasteboardItem *> *saved) {
     [pb clearContents];
-    if (saved.count) [pb writeObjects:saved];
+    if (saved.count && ![pb writeObjects:saved]) return NO;
+    NSArray<NSPasteboardItem *> *restored = pb.pasteboardItems;
+    if (restored.count != saved.count) return NO;
+    for (NSUInteger i = 0; i < saved.count; ++i) {
+        for (NSPasteboardType type in saved[i].types) {
+            if (![[restored[i] dataForType:type] isEqual:[saved[i] dataForType:type]]) return NO;
+        }
+    }
+    return YES;
 }
 
 int ucu_clipboard_put(const char *text) {
     UCU_POOL;
     dispatch_semaphore_wait(ucu_clipboard_turn(), DISPATCH_TIME_FOREVER);
     NSPasteboard *pb = NSPasteboard.generalPasteboard;
+    NSInteger change = pb.changeCount;
+    NSArray *items = pb.pasteboardItems;
     NSMutableArray *saved = [NSMutableArray array];
-    for (NSPasteboardItem *item in pb.pasteboardItems) {
+    BOOL complete = items != nil || pb.types.count == 0;
+    for (NSPasteboardItem *item in items) {
+        if (!item.types.count) complete = NO;
         NSPasteboardItem *copy = [NSPasteboardItem new];
         for (NSPasteboardType type in item.types) {
             NSData *data = [item dataForType:type];
-            if (data) [copy setData:data forType:type];
+            if (!data || ![copy setData:data forType:type]) complete = NO;
         }
         [saved addObject:copy];
+    }
+    if (!complete || change != pb.changeCount) {
+        dispatch_semaphore_signal(ucu_clipboard_turn());
+        return 0;
     }
     [pb clearContents];
     NSPasteboardItem *ours = [NSPasteboardItem new];
@@ -44,9 +60,9 @@ int ucu_clipboard_put(const char *text) {
     [ours setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
     [ours setData:[NSData data] forType:@"org.nspasteboard.ConcealedType"];
     if (![pb writeObjects:@[ours]]) { // the user's clipboard goes straight back
-        ucu_clipboard_put_back(pb, saved);
+        BOOL restored = ucu_clipboard_put_back(pb, saved);
         dispatch_semaphore_signal(ucu_clipboard_turn());
-        return 0;
+        return restored ? 0 : -1;
     }
     gHeld = YES;
     gSaved = saved;
@@ -61,9 +77,9 @@ int ucu_clipboard_restore(void) {
     NSPasteboard *pb = NSPasteboard.generalPasteboard;
     NSArray *saved = gSaved;
     BOOL ours = pb.changeCount == gOurChange;
-    if (ours) ucu_clipboard_put_back(pb, saved);
+    BOOL ok = !ours || ucu_clipboard_put_back(pb, saved);
     gHeld = NO;
     gSaved = nil;
     dispatch_semaphore_signal(ucu_clipboard_turn());
-    return ours;
+    return ok;
 }

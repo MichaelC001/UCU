@@ -271,6 +271,9 @@ func (e *Engine) lookFor(t target, a waitArgs, quiet bool) (bool, string, error)
 			n.Depth = 0
 			return true, formatNode(n, t.view), nil
 		}
+		if snap.Truncated && a.Gone {
+			return false, "", fmt.Errorf("the listing is incomplete; disappearance cannot be confirmed")
+		}
 	}
 	if strings.TrimSpace(a.Text) == "" || !a.OCR && !quiet {
 		return false, "", nil

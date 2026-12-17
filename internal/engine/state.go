@@ -179,7 +179,7 @@ func formatNode(n platform.Node, v View) string {
 	b.WriteString(roleName(n))
 	value := listedValue(n)
 	if n.Role == "AXStaticText" && n.Label == "" {
-		n.Label, value = value, ""
+		n.Label, value = shownName(n), ""
 	}
 	if n.Label != "" {
 		b.WriteString(" " + strconv.Quote(clip(n.Label, 120)))

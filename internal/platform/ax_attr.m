@@ -123,8 +123,11 @@ NSMutableDictionary *ucu_node_json(AXUIElementRef el, int ident, NSString *role,
 NSDictionary *ucu_element_json(AXUIElementRef el, int ident, BOOL web) {
     NSString *role = ucu_attr(el, kAXRoleAttribute) ?: @"";
     NSString *subrole = ucu_attr(el, kAXSubroleAttribute) ?: @"";
+    id value = ucu_attr(el, kAXValueAttribute);
+    // A single field is also read back to verify an insertion beyond the listing's 300 characters.
+    BOOL full = ucu_is_text_input(role, subrole) && ![subrole isEqual:@"AXSecureTextField"] && [value isKindOfClass:NSString.class];
     NSMutableDictionary *n = ucu_node_json(el, ident, role, subrole, ucu_label(el, role),
-                                           ucu_value_json(ucu_attr(el, kAXValueAttribute), role, subrole),
+                                           full ? value : ucu_value_json(value, role, subrole),
                                            ucu_frame(el), ucu_actions(el), web);
     if ([ucu_attr(el, kAXFocusedAttribute) boolValue]) n[@"focused"] = @YES;
     if ([ucu_attr(el, kAXEnabledAttribute) isEqual:@NO]) n[@"disabled"] = @YES;

@@ -64,7 +64,9 @@ type Engine struct {
 	// does not: all its calls share one, from any terminal.
 	lasting bool
 	// using is the app the call has been let into, or a program's last call.
-	using atomic.Pointer[appUse]
+	using   atomic.Pointer[appUse]
+	inFront atomic.Bool
+	acted   atomic.Bool
 }
 
 type appUse struct{ session, id, name string }

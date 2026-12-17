@@ -8,7 +8,10 @@ package platform
 */
 import "C"
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // Activate brings an app and one of its windows to the front.
 func Activate(pid int, wid uint32) error {
@@ -128,10 +131,17 @@ func ReleaseModifiers() { C.ucu_release_modifiers() }
 
 // ClipboardPut saves the user's clipboard and puts text on it, marked transient. After it
 // succeeds the clipboard is ucu's until ClipboardRestore: another put waits for that.
-func ClipboardPut(text string) bool {
+func ClipboardPut(text string) error {
 	c, free := cstr(text)
 	defer free()
-	return C.ucu_clipboard_put(c) != 0
+	switch C.ucu_clipboard_put(c) {
+	case 1:
+		return nil
+	case -1:
+		return errors.New("paste failed and the original clipboard could not be restored")
+	default:
+		return errors.New("could not safely save the clipboard and paste the text")
+	}
 }
 
 // ClipboardRestore puts the user's clipboard back unless they copied something since.

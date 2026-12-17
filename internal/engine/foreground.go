@@ -71,7 +71,9 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 		return fmt.Errorf("%w; nothing was sent", err)
 	}
 	end := platform.KeysOnlyTo(t.app.PID)
+	e.inFront.Store(true)
 	err = fn()
+	e.inFront.Store(false)
 	time.Sleep(150 * time.Millisecond)
 	end()
 	if err == nil && platform.KeysKept() > 0 {
@@ -288,7 +290,7 @@ const (
 // else real keys, or a paste when an input method would compose the keys. The user's
 // clipboard is restored after the paste. Every key is looked up before the first is sent,
 // so a character the layout lacks types nothing.
-func typeForeground(t target, text string) error {
+func typeForeground(t target, text string) (err error) {
 	runes := []rune(text)
 	before := func(i int) error {
 		var err error
@@ -337,10 +339,17 @@ func typeForeground(t target, text string) error {
 		return err
 	}
 	v, ok := keymap["v"]
-	if !ok || !platform.ClipboardPut(strings.ReplaceAll(text, lineSeparator, "\n")) {
-		return fmt.Errorf("could not paste the text")
+	if !ok {
+		return errors.New("could not paste the text")
 	}
-	defer platform.ClipboardRestore()
+	if err := platform.ClipboardPut(strings.ReplaceAll(text, lineSeparator, "\n")); err != nil {
+		return err
+	}
+	defer func() {
+		if !platform.ClipboardRestore() {
+			err = errors.Join(err, errors.New("the original clipboard could not be restored; check the field before repeating the input"))
+		}
+	}()
 	was := focusedValue(t)
 	if err := before(0); err != nil {
 		return err

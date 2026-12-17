@@ -105,7 +105,7 @@ func PagesOff(wid uint32) string {
 }
 
 // ClipboardPut puts text on the clipboard for a paste, keeping the user's.
-func ClipboardPut(text string) bool { return false }
+func ClipboardPut(text string) error { return errUnsupported("clipboard paste") }
 
 // ClipboardRestore puts the user's clipboard back.
 func ClipboardRestore() bool { return false }

@@ -256,7 +256,7 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 	}
 	switch act := strings.TrimPrefix(a.Action, "AX"); act {
 	case "Press", "Confirm", "Pick":
-		if err := e.confirmRisky(session, t, "perform", n.Label); err != nil {
+		if err := e.confirmRisky(session, t, "perform", shownName(*n)); err != nil {
 			return errorResult("%v", err)
 		}
 		if err := e.confirmPayment(session, t, n); err != nil {

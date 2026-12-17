@@ -372,7 +372,7 @@ func insertText(t target, n *platform.Node, text string) (how string, shown bool
 		// that) take a rewrite of the value, which pages receive as an input event.
 		// Each is read back, since an accepted write is not proof the text arrived.
 		rich := n.Web && (n.Rich || platform.EditorsReadAsFields && n.Role == "AXTextArea" && platform.Chromium(pid))
-		was := valueOf(t, n)
+		was, known := readField(t, n)
 		var err error
 		if !rich && !n.Web {
 			err = f.insert(line)
@@ -385,7 +385,11 @@ func insertText(t target, n *platform.Node, text string) (how string, shown bool
 				method = "accessibility text insertion"
 				continue
 			}
-			if v := valueOf(t, n); v != was && v != "" {
+			v, ok := readField(t, n)
+			if !ok || !known {
+				return "", false, errors.New("the write was accepted but the field cannot be read back; check it before typing again")
+			}
+			if v != was && v != "" {
 				method = "accessibility text insertion" + rewritten
 				continue
 			}
@@ -404,7 +408,11 @@ func insertText(t target, n *platform.Node, text string) (how string, shown bool
 			if valueContains(t, n, line) {
 				continue
 			}
-			if v := valueOf(t, n); v != was && v != "" {
+			v, ok := readField(t, n)
+			if !ok || !known {
+				return "", false, errors.New("the write was accepted but the field cannot be read back; check it before typing again")
+			}
+			if v != was && v != "" {
 				method = "accessibility value" + rewritten
 				continue
 			}
@@ -431,6 +439,9 @@ func insertText(t target, n *platform.Node, text string) (how string, shown bool
 		case "": // a field that shows nothing may hold it all the same
 			shown = false
 		case was:
+			if !known {
+				return method, false, nil
+			}
 			return "", false, fmt.Errorf("this field did not take the text in the background; retry with foreground=true (it pastes the text)")
 		default:
 			method += rewritten
@@ -499,12 +510,17 @@ func elementsNow(t target) *probe {
 const rewritten = " (the field changed the text; check its value)"
 
 func valueOf(t target, n *platform.Node) string {
+	v, _ := readField(t, n)
+	return v
+}
+
+func readField(t target, n *platform.Node) (string, bool) {
 	fresh, err := fieldNow(t, n)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	v, _ := fresh.Value.(string)
-	return v
+	v, ok := fresh.Value.(string)
+	return v, ok
 }
 
 // remakes is whether the app may make a field anew under the same hands: Finder does, with
