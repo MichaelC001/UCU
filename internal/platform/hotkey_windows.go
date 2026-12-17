@@ -106,15 +106,20 @@ func hotkeyPressed(vk, at uint32, injected bool) bool {
 	defer hotkey.Unlock()
 	repeat := hotkey.down[vk]
 	hotkey.down[vk] = true
-	held := func(a, b uint32) bool { return hotkey.down[a] || hotkey.down[b] }
-	shift, ctrl, alt, win := held(vkLShift, vkRShift), held(vkLControl, vkRControl), held(vkLMenu, vkRMenu), held(vkLWin, vkRWin)
+	// Releases on the secure desktop never reach this hook.
+	down := func(key uint32) bool {
+		state, _, _ := procGetAsyncKeyState.Call(uintptr(key))
+		return state&0x8000 != 0
+	}
+	held := func(a, b uint32) bool { return down(a) || down(b) }
+
 	switch spec := hotkey.spec; spec {
 	case "esc2", "esc3":
 		switch vk {
 		case vkLShift, vkRShift, vkLControl, vkRControl, vkLMenu, vkRMenu, vkLWin, vkRWin:
 			return false // a modifier alone, as macOS reports no key for it
 		}
-		if vk != vkEscape || repeat || shift || ctrl || alt || win {
+		if vk != vkEscape || repeat || held(vkLShift, vkRShift) || held(vkLControl, vkRControl) || held(vkLMenu, vkRMenu) || held(vkLWin, vkRWin) {
 			if !repeat {
 				hotkey.broken, hotkey.breakAt = hotkey.escapes, at
 			}
@@ -134,7 +139,7 @@ func hotkeyPressed(vk, at uint32, injected bool) bool {
 			return true
 		}
 	case "ctrl+opt+cmd+p":
-		return vk == vkP && !repeat && ctrl && alt && win && !shift
+		return vk == vkP && !repeat && held(vkLControl, vkRControl) && held(vkLMenu, vkRMenu) && held(vkLWin, vkRWin) && !held(vkLShift, vkRShift)
 	}
 	return false
 }

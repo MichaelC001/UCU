@@ -52,6 +52,9 @@ func (e *Engine) openURL(session string, a urlArgs) Result {
 	if err != nil {
 		return Result{Text: fmt.Sprintf("Opened %s (pid %d).", a.URL, pid)}
 	}
+	if err := e.admitOpened(session, t.app); err != nil {
+		return errorResult("%v", err)
+	}
 	return e.state(t, fmt.Sprintf("Opened %s in %s; your app was put back in front.", a.URL, t.app.Name), a.optsFor(session, true))
 }
 

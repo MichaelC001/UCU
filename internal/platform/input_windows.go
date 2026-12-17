@@ -299,6 +299,9 @@ func monitorScale(h hwnd) float64 {
 // and lets go up seconds after the press, all posted to the window under the first point.
 // Button 0 is left, 1 right; flags are modifier flags the messages carry.
 func Press(t Target, pts []PathPoint, up float64, button int, flags uint64, key bool) error {
+	if flags&^(FlagControl|FlagShift) != 0 {
+		return errors.New("background pointer events only support Ctrl and Shift on Windows; use foreground=true for other modifiers")
+	}
 	if len(pts) == 0 {
 		return errors.New("no points")
 	}

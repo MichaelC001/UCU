@@ -40,6 +40,9 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 		if info, found := platform.URLHandler(withScheme(a.URL)); found {
 			return subject(info), "", true, nil
 		}
+		if scheme, _, _ := strings.Cut(withScheme(a.URL), ":"); !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
+			return s, "", false, fmt.Errorf("no registered handler found for %s; name the application explicitly", scheme)
+		}
 		return control.Subject{ID: "browser", Name: l10n.T("Default Browser"), Icon: "globe"}, "", true, nil
 	case spec == "" && how == byAppOrTitles:
 		return control.WindowTitles, "", true, nil
@@ -225,7 +228,7 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 		var a urlArgs
 		if json.Unmarshal(args, &a) == nil && e.throughExtension(a) {
 			a.Through = true
-			args, err := json.Marshal(map[string]any{"url": a.URL, "new_tab": a.NewTab, "through_extension": true})
+			args, err := json.Marshal(map[string]any{"app": a.App, "url": a.URL, "new_tab": a.NewTab, "through_extension": true})
 			return "", args, err
 		}
 	}

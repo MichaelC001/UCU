@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -326,13 +327,24 @@ func URLHandler(url string) (AppInfo, bool) {
 	}
 	k, err := registry.OpenKey(registry.CURRENT_USER,
 		`Software\Microsoft\Windows\Shell\Associations\UrlAssociations\`+strings.ToLower(scheme)+`\UserChoice`, registry.QUERY_VALUE)
-	if err != nil {
-		return AppInfo{}, false
+	progID := scheme
+	if err == nil {
+		choice, _, readErr := k.GetStringValue("ProgId")
+		k.Close()
+		if readErr == nil && choice != "" {
+			progID = choice
+		}
 	}
-	progID, _, err := k.GetStringValue("ProgId")
-	k.Close()
-	if err != nil {
-		return AppInfo{}, false
+	if progID == scheme {
+		root, err := registry.OpenKey(registry.CLASSES_ROOT, scheme, registry.QUERY_VALUE)
+		if err != nil {
+			return AppInfo{}, false
+		}
+		_, _, err = root.GetStringValue("URL Protocol")
+		root.Close()
+		if err != nil {
+			return AppInfo{}, false
+		}
 	}
 	c, err := registry.OpenKey(registry.CLASSES_ROOT, progID+`\shell\open\command`, registry.QUERY_VALUE)
 	if err != nil {
@@ -545,6 +557,9 @@ func storeFrames() []hwnd {
 // OpenURL opens a URL with an app (empty = the default one) without activating it and
 // returns the app's pid, or 0 when it is not known.
 func OpenURL(url, app string) (int, error) {
+	if strings.ContainsRune(url, '"') || strings.IndexFunc(url, unicode.IsControl) >= 0 {
+		return 0, errors.New("URL contains a quote or control character; percent-encode it first")
+	}
 	if app == "" {
 		if h, ok := URLHandler(url); ok {
 			app = h.Path

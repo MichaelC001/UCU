@@ -50,3 +50,22 @@ func TestAllWindowTitlesAreAsked(t *testing.T) {
 		t.Errorf("an app's windows asked for as every app's titles")
 	}
 }
+
+func TestUnknownURLHandler(t *testing.T) {
+	if _, _, _, err := subjectOf(byAppOrBrowser, json.RawMessage(`{"url":"ucu-test-unregistered://example"}`)); err == nil {
+		t.Fatal("unknown handler treated as browser")
+	}
+}
+
+func TestRecipientPermission(t *testing.T) {
+	ctl, rules := ruled(t)
+	e := New(ctl)
+	recipient := platform.App{BundleID: "test.fake", Name: "Recipient"}
+	if err := e.admitOpened("session", recipient); err != nil {
+		t.Fatal(err)
+	}
+	rules(denied)
+	if err := e.admitOpened("session", recipient); err == nil {
+		t.Fatal("read allowed after the recipient was denied")
+	}
+}

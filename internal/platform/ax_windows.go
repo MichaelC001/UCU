@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -73,13 +74,14 @@ type axRegistry struct {
 	web   map[int]bool   // the elements of web pages
 	over  map[int]hwnd   // the elements in another window than this one: a dialog or a menu over it
 	parts map[int]string // the roles of a grid's rows and cells (gridParts)
-	next  int
+	next  *atomic.Int64
 	read  map[hwnd]bool // read once, it and its pop-ups: one still empty then is waited for no more
 }
 
 var (
-	registriesMu sync.Mutex
-	registries   = map[[2]int]*axRegistry{}
+	registriesMu    sync.Mutex
+	elementCounters = map[int]*atomic.Int64{}
+	registries      = map[[2]int]*axRegistry{}
 )
 
 func windowRegistry(pid int, wid uint32) *axRegistry {
@@ -88,7 +90,10 @@ func windowRegistry(pid int, wid uint32) *axRegistry {
 	k := [2]int{pid, int(wid)}
 	r := registries[k]
 	if r == nil {
-		r = &axRegistry{ids: map[string]int{}, elems: map[int]*comObject{}, paren: map[int]int{}, web: map[int]bool{}, over: map[int]hwnd{}, read: map[hwnd]bool{}}
+		if elementCounters[pid] == nil {
+			elementCounters[pid] = new(atomic.Int64)
+		}
+		r = &axRegistry{next: elementCounters[pid], ids: map[string]int{}, elems: map[int]*comObject{}, paren: map[int]int{}, web: map[int]bool{}, over: map[int]hwnd{}, read: map[hwnd]bool{}}
 		registries[k] = r
 	}
 	return r
@@ -97,7 +102,7 @@ func windowRegistry(pid int, wid uint32) *axRegistry {
 func (r *axRegistry) element(id int) (*comObject, error) {
 	el := r.elems[id]
 	if el == nil {
-		return nil, fmt.Errorf("element %d is not in the latest state of this window", id)
+		return nil, fmt.Errorf("element %d is not in the latest state of this window; read the intended window again", id)
 	}
 	return el, nil
 }
@@ -141,23 +146,23 @@ func windowFor(pid int, wid uint32) (hwnd, error) {
 }
 
 type walk struct {
-	reg       *axRegistry
-	wid       uint32
-	nodes     []Node
-	parents   map[int]int
-	keep      map[int]*comObject
-	maxNodes  int
-	maxDepth  int
-	visited   int
-	truncated bool
-	inMenu    bool
-	inMenuBar bool
-	inWeb     bool
-	dx, dy    float64       // moves a minimized window's elements to where it comes back
-	windows   map[hwnd]bool // the windows its elements are in
-	in        hwnd          // the top-level window of the element visited now
-	tabSets   map[int]int   // by the id of what lists tabs: the most tabs one of them says there are
-	tabCount  map[int]int   // and how many were listed
+	reg                *axRegistry
+	wid                uint32
+	nodes              []Node
+	parents            map[int]int
+	keep               map[int]*comObject
+	maxNodes           int
+	maxDepth           int
+	visited            int
+	truncated, tooDeep bool
+	inMenu             bool
+	inMenuBar          bool
+	inWeb              bool
+	dx, dy             float64       // moves a minimized window's elements to where it comes back
+	windows            map[hwnd]bool // the windows its elements are in
+	in                 hwnd          // the top-level window of the element visited now
+	tabSets            map[int]int   // by the id of what lists tabs: the most tabs one of them says there are
+	tabCount           map[int]int   // and how many were listed
 }
 
 // drop takes back the nodes listed after the first n.
@@ -257,7 +262,12 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 			el.release()
 		}
 	}()
-	if w.visited++; w.visited > 6000 || depth > 48 || w.truncated {
+	if depth > 48 {
+		w.tooDeep = true
+		return
+	}
+	if w.visited++; w.visited > 6000 || w.truncated {
+		w.truncated = true
 		return
 	}
 	p := readProps(el)
@@ -477,8 +487,7 @@ func (r *axRegistry) idFor(key string, el *comObject, keep map[int]*comObject) i
 		id, ok = r.ids[key]
 	}
 	if !ok {
-		r.next++
-		id = r.next
+		id = int(r.next.Add(1))
 		if key != "" {
 			r.ids[key] = id
 		}
@@ -512,7 +521,7 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 	w := &walk{reg: reg, wid: wid, maxNodes: maxNodes, maxDepth: maxDepth,
 		parents: map[int]int{}, keep: map[int]*comObject{}, windows: map[hwnd]bool{}, in: h}
 	w.dx, w.dy = h.iconicShift()
-	last := reg.next
+	last := int(reg.next.Load())
 	if scope > 0 {
 		el, err := reg.element(scope)
 		if err != nil {
@@ -532,7 +541,7 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 			}
 			reg.elems[id] = el
 		}
-		snap.Nodes, snap.Truncated = w.nodes, w.truncated
+		snap.Nodes, snap.Truncated = w.nodes, w.truncated || w.tooDeep
 		return snap, nil
 	}
 	reg.parts = nil
@@ -599,7 +608,7 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 		}
 	}
 	reg.elems, reg.nodes, reg.paren = w.keep, w.nodes, w.parents
-	snap.Nodes, snap.Truncated = w.nodes, w.truncated
+	snap.Nodes, snap.Truncated = w.nodes, w.truncated || w.tooDeep
 	return snap, nil
 }
 
