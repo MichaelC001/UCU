@@ -140,7 +140,7 @@ func ClipboardPut(text string) error {
 	case -1:
 		return errors.New("paste failed and the original clipboard could not be restored")
 	default:
-		return errors.New("could not safely save the clipboard and paste the text")
+		return errors.New("the clipboard could not be backed up completely, so nothing was pasted. Ask the user to copy other content or switch to an English keyboard before retrying")
 	}
 }
 

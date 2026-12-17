@@ -266,7 +266,15 @@ func (e *Engine) lookFor(t target, a waitArgs, quiet bool) (bool, string, error)
 		if err != nil {
 			return false, "", err
 		}
-		if found := findMatches(snap.Nodes, a.Text, a.Role); len(found) > 0 && found[0].node.W > 0 {
+		found := findMatches(snap.Nodes, a.Text, a.Role)
+		if snap.Truncated && a.Gone && len(found) == 0 {
+			snap, err = seeNodes(t)
+			if err != nil {
+				return false, "", err
+			}
+			found = findMatches(snap.Nodes, a.Text, a.Role)
+		}
+		if len(found) > 0 && found[0].node.W > 0 {
 			n := found[0].node
 			n.Depth = 0
 			return true, formatNode(n, t.view), nil

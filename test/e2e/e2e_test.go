@@ -361,3 +361,18 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("state text lacks the window: %s", text)
 	}
 }
+
+func TestAppendBeyondListing(t *testing.T) {
+	state, pid, _ := launchNotes(t)
+	app := strconv.Itoa(pid)
+	st := parseState(call(t, "get_app_state", map[string]any{"app": app, "screenshot": false}))
+	body := st.find(t, "textarea", "Body")
+	write := func(text string) {
+		call(t, "type_text", map[string]any{"app": app, "element": body.ID, "text": text, "screenshot": false})
+	}
+	prefix := strings.Repeat("x", 340)
+	write(prefix)
+	eventually(t, "long body", eq(state, "text", prefix))
+	write("end567")
+	eventually(t, "one append", eq(state, "text", prefix+"end567"))
+}
