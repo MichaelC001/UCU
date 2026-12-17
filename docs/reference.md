@@ -101,7 +101,7 @@ On Windows, run `bin\ucu.exe` from the installation folder or add its folder to 
 
 - `ucu log [-n N] [-f]`: every call agents made (time, client, tool, target, result, duration). Typed text, keys that type characters and written values are logged by length only, and URLs lose their query strings.
 - `ucu record start [name]` / `ucu record stop`: records every action on an app in between (reading tools are not recorded, nor are the `browser_` tools, whose tab and element numbers would not hold on replay), with a description of the target element and a screenshot after each action, in `recordings/` in the data folder. Recordings keep the typed text, except for passwords and unidentified fields.
-- `ucu replay <name> [--from N] [--dry-run]`: runs a recording again. Element numbers change across restarts, so the replay finds elements again by role and label, including both ends of a drag. Replay stops on missing elements, ambiguous or missing window titles, and uncertain steps. Only coordinate actions reuse positions. Unsent steps are skipped. Passwords and unidentified inputs are handed to you, and so are keys that recordings made before 0.3.0 no longer have: they may have been a password and are removed when UCU first starts. A replay goes through app approval and the confirmation before risky actions like any other call.
+- `ucu replay <name> [--from N] [--dry-run]`: runs a recording again. Element numbers change across restarts, so the replay finds elements again by role and label, including both ends of a drag. For unnamed rows it uses the text in the row. A renamed window can still be used if it is the only one and can be identified. Replay stops on missing elements, ambiguous windows and uncertain steps. Only coordinate actions reuse positions. Unsent steps are skipped. Passwords and unidentified inputs are handed to you, and so are keys that recordings made before 0.3.0 no longer have: they may have been a password and are removed when UCU first starts. A replay goes through app approval and the confirmation before risky actions like any other call.
 
 ## Tools
 
@@ -209,7 +209,7 @@ Installing it, for now in Chrome's Developer mode:
 4. To check that it works, ask an agent to list your Chrome tabs. The first time the agent needs one of them, UCU asks you.
 
 - Nothing else needs configuring: each time UCU starts, it registers itself with Chrome as the extension's native messaging host.
-- When UCU is updated, it copies the new extension files into the same folder, and the extension reloads itself within half a minute.
+- When UCU is updated, it copies the new extension files into the same folder, and the extension normally reloads within half a minute. If the update notice persists, open the extensions page, enable Developer mode, switch UCU on and reload it.
 - Only Google Chrome is supported for now.
 
 ## Known limitations

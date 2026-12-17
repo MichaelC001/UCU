@@ -24,14 +24,16 @@ import (
 
 // Mark describes the element an action aimed at, in terms that survive a restart.
 type Mark struct {
-	App    string  `json:"app"`    // appKey
-	Name   string  `json:"name"`   // app name
-	PID    int     `json:"pid"`    // the instance recorded, used again while it runs
-	Window string  `json:"window"` // window title
-	Role   string  `json:"role,omitempty"`
-	Label  string  `json:"label,omitempty"`
-	RX     float64 `json:"rx"` // element center relative to the window, in points
-	RY     float64 `json:"ry"`
+	App      string  `json:"app"`    // appKey
+	Name     string  `json:"name"`   // app name
+	PID      int     `json:"pid"`    // the instance recorded, used again while it runs
+	Window   string  `json:"window"` // window title
+	Element  bool    `json:"element,omitempty"`
+	WindowID uint32  `json:"window_id,omitempty"`
+	Role     string  `json:"role,omitempty"`
+	Label    string  `json:"label,omitempty"`
+	RX       float64 `json:"rx"` // element center relative to the window, in points
+	RY       float64 `json:"ry"`
 	// Secure includes input whose destination was not identified.
 	Secure bool  `json:"secure,omitempty"`
 	From   *Mark `json:"from,omitempty"`
@@ -119,8 +121,9 @@ func markFor(raw json.RawMessage) *Mark {
 	if err != nil {
 		return nil
 	}
-	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title}
+	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title, WindowID: t.win.ID, Element: a.Element != 0}
 	if a.From != 0 || a.To != 0 {
+		var rows map[int]*rowText
 		endpoint := func(id flexInt) *Mark {
 			if id == 0 {
 				return nil
@@ -129,7 +132,16 @@ func markFor(raw json.RawMessage) *Mark {
 			if err != nil || n == nil {
 				return nil
 			}
-			return &Mark{Role: n.Role, Label: shownName(*n), RX: n.X + n.W/2 - t.win.X, RY: n.Y + n.H/2 - t.win.Y}
+			label := shownName(*n)
+			if label == "" && (n.Role == "AXRow" || n.Role == itemRole) {
+				if rows == nil {
+					if snap, err := seeNodes(t); err == nil {
+						rows = rowsOf(snap.Nodes)
+					}
+				}
+				label = rowLabel(rows[n.ID])
+			}
+			return &Mark{Role: n.Role, Label: label, RX: n.X + n.W/2 - t.win.X, RY: n.Y + n.H/2 - t.win.Y}
 		}
 		m.From, m.To = endpoint(a.From), endpoint(a.To)
 		return m
@@ -158,6 +170,13 @@ func markFor(raw json.RawMessage) *Mark {
 	return m
 }
 
+func rowLabel(row *rowText) string {
+	if row == nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.Join(row.texts, "\n"))
+}
+
 // onlyNamedKeys is whether what a step wrote is keys that type nothing, such as Return, which
 // replay can press again.
 func onlyNamedKeys(v any, written string) bool {
@@ -181,7 +200,10 @@ func (r *recorder) save(tool string, args json.RawMessage, m *Mark, res Result) 
 	if written := toolsByName[tool].writes; written != "" {
 		summary = writeSummary(tool, res)
 		var a map[string]any
-		known := m != nil && !m.Secure && (m.Role == "AXTextField" || m.Role == "AXTextArea" || m.Role == "AXComboBox" || m.Role == "AXSearchField")
+		known := m != nil && !m.Secure && m.Role != "" && m.Role != "AXUnknown"
+		if known && tool != "set_value" {
+			known = m.Role == "AXTextField" || m.Role == "AXTextArea" || m.Role == "AXComboBox" || m.Role == "AXSearchField"
+		}
 		if json.Unmarshal(args, &a) == nil && (!known || hasKey(a, "x") || hasKey(a, "y")) && !onlyNamedKeys(a[written], written) {
 			if m != nil {
 				m.Secure = true
@@ -322,12 +344,31 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		var only platform.Window
+		count := 0
 		for _, w := range wins {
-			if w.Title == m.Window && usableWindow(w) {
+			if !usableWindow(w) {
+				continue
+			}
+			if (w.Onscreen || w.Title != "") && !w.Popup && !toolbarStrip(w, wins) {
+				count++
+				only = w
+			}
+			if w.Title == m.Window {
 				if win.ID != 0 {
 					return nil, fmt.Errorf("several windows named %q; leave only the intended one open", m.Window)
 				}
 				win = w
+			}
+		}
+		if win.ID == 0 && count == 1 {
+			// A window action such as Close has no element to check after a restart.
+			if m.PID == app.PID && m.WindowID != 0 {
+				if only.ID == m.WindowID {
+					win = only
+				}
+			} else if m.Element || m.From != nil || m.To != nil {
+				win = only
 			}
 		}
 		if win.ID == 0 {
@@ -341,18 +382,33 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 	noteRead(t)
 	out := map[string]any{"app": strconv.Itoa(app.PID), "window": strconv.Itoa(int(win.ID))}
 	if m.Label != "" || m.From != nil || m.To != nil {
-		snap, err := platform.AXSnapshot(app.PID, win.ID, maxNodes, 0, 0)
+		snap, err := seeNodes(t)
 		if err != nil {
 			return nil, err
 		}
+		var rows map[int]*rowText
 		for key, mark := range map[string]*Mark{"element": &m, "from_element": m.From, "to_element": m.To} {
 			if mark == nil || mark.Label == "" {
 				continue
 			}
 			best, bestD := -1, math.MaxFloat64
 			for _, n := range snap.Nodes {
-				if n.Role != mark.Role || shownName(n) != mark.Label {
+				if n.Role != mark.Role {
 					continue
+				}
+				label := shownName(n)
+				fromRow := label == "" && key != "element" && (n.Role == "AXRow" || n.Role == itemRole)
+				if fromRow {
+					if rows == nil {
+						rows = rowsOf(snap.Nodes)
+					}
+					label = rowLabel(rows[n.ID])
+				}
+				if label != mark.Label {
+					continue
+				}
+				if fromRow && best >= 0 {
+					return nil, fmt.Errorf("several rows match %q; choose the intended row before resuming", label)
 				}
 				d := math.Hypot(n.X+n.W/2-win.X-mark.RX, n.Y+n.H/2-win.Y-mark.RY)
 				if d < bestD {

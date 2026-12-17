@@ -18,11 +18,20 @@ final class Canvas: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+final class ReplaySlider: NSSlider {
+    var reportsValue = true
+    override func accessibilityValue() -> Any? { reportsValue ? NSNumber(value: doubleValue) : nil }
+    override func setAccessibilityValue(_ value: Any?) {
+        if let n = value as? NSNumber, n.doubleValue <= maxValue { doubleValue = n.doubleValue }
+    }
+}
+
 final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTextViewDelegate {
     var window: NSWindow!
     var field: NSTextField!
     var body: NSTextView!
     var label: NSTextField!
+    var replaySlider: ReplaySlider?
     var count = 0
     var canvasClicks = 0
     var panel: NSPanel?
@@ -77,6 +86,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         body.setAccessibilityLabel("Body")
         scroll.documentView = body
         [field, button, label, scroll, canvas].forEach { v.addSubview($0!) }
+        if ProcessInfo.processInfo.environment["UCU_TEST_REPLAY"] != nil {
+            let slider = ReplaySlider(frame: canvas.frame)
+            slider.maxValue = 100
+            slider.setAccessibilityLabel("Level")
+            v.addSubview(slider)
+            replaySlider = slider
+        }
         window.contentView = v
         window.orderFrontRegardless()
         if ProcessInfo.processInfo.environment["UCU_TEST_SECOND_WINDOW"] != nil { openSecond() }
@@ -161,6 +177,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
 
     @objc func add() {
         count += 1
+        replaySlider?.reportsValue = false
         label.stringValue = "count=\(count)"
         dump()
     }

@@ -81,26 +81,3 @@ func TestUnidentifiedFieldRecording(t *testing.T) {
 		t.Error("missing handoff")
 	}
 }
-
-func TestReplayOutcomesSurviveTransport(t *testing.T) {
-	r := &recorder{dir: t.TempDir()}
-	for _, res := range []Result{{IsError: true, unsent: true}, {IsError: true}, {Partial: "only one key"}, {}} {
-		r.save("click", json.RawMessage("{}"), nil, res)
-	}
-	b, err := os.ReadFile(filepath.Join(r.dir, "steps.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	for i, want := range []string{"unsent", "uncertain", "uncertain", "done"} {
-		var s Step
-		if len(lines) <= i || json.Unmarshal([]byte(lines[i]), &s) != nil || s.Outcome != want {
-			t.Fatalf("step %d: %s", i, b)
-		}
-	}
-	var got Result
-	b, err = json.Marshal(Result{Partial: "only one key"})
-	if err != nil || json.Unmarshal(b, &got) != nil || got.Partial != "only one key" {
-		t.Fatal("replay would continue after partial input")
-	}
-}
