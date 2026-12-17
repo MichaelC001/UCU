@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -522,4 +523,35 @@ func TestDisabledExtensionUpdate(t *testing.T) {
 		t.Fatal("notice returned after a successful update")
 	default:
 	}
+}
+
+func TestUnusedProfileNoticeExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		home := t.TempDir()
+		h := NewHub()
+		shown := false
+		h.WatchExtension(home, "new", func(on bool) { shown = on })
+		h.extensionStatus("unused", true)
+		time.Sleep(5 * 24 * time.Hour)
+		h.extensionStatus("other", true)
+		time.Sleep(3 * 24 * time.Hour)
+		synctest.Wait()
+		if !shown {
+			t.Fatal("the second profile still needs to reload")
+		}
+		h.extensionStatus("other", false)
+		if shown {
+			t.Fatal("an unused profile keeps the notice on after seven days")
+		}
+		NewHub().WatchExtension(home, "new", func(on bool) { shown = on })
+		if shown {
+			t.Fatal("an expired notice returned on restart")
+		}
+		h.extensionStatus("last", true)
+		time.Sleep(8 * 24 * time.Hour)
+		synctest.Wait()
+		if shown {
+			t.Fatal("the notice stayed on without any further connections")
+		}
+	})
 }

@@ -133,11 +133,12 @@ type Hub struct {
 
 	mu       sync.Mutex
 	links    []*link
-	arrived  chan struct{}       // closed when a link attaches, then replaced
-	due      time.Time           // until when a call waits for one; later there is no extension
-	tabs     map[int]place       // the tabs given out, by the number they were given
-	groups   map[groupOf]int     // the tab groups of sessions, as last reported
-	stale    map[string]bool     // Chrome can disable a reloading extension before it reconnects.
+	arrived  chan struct{}        // closed when a link attaches, then replaced
+	due      time.Time            // until when a call waits for one; later there is no extension
+	tabs     map[int]place        // the tabs given out, by the number they were given
+	groups   map[groupOf]int      // the tab groups of sessions, as last reported
+	stale    map[string]time.Time // Last outdated handshake, by profile.
+	expiry   *time.Timer
 	profiles map[string][]string // the profiles seen, by what their browser is called
 }
 
@@ -153,7 +154,7 @@ type place struct {
 }
 
 func NewHub() *Hub {
-	return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait), tabs: map[int]place{}, groups: map[groupOf]int{}, profiles: map[string][]string{}, stale: map[string]bool{}}
+	return &Hub{arrived: make(chan struct{}), due: time.Now().Add(linkWait), tabs: map[int]place{}, groups: map[groupOf]int{}, profiles: map[string][]string{}}
 }
 
 // WatchExtension restores pending reload notices before the first browser connects.
@@ -161,7 +162,7 @@ func (h *Hub) WatchExtension(home, build string, notify func(bool)) {
 	h.Folder = Folder(home)
 	h.build, h.outdated = build, notify
 	h.stalePath = filepath.Join(home, "extension-outdated.json")
-	var stale map[string]bool
+	var stale map[string]time.Time
 	data, err := os.ReadFile(h.stalePath)
 	if err == nil {
 		err = json.Unmarshal(data, &stale)
@@ -170,8 +171,10 @@ func (h *Hub) WatchExtension(home, build string, notify func(bool)) {
 		log.Printf("read extension status: %v", err)
 	}
 	if err == nil && len(stale) > 0 {
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		h.stale = stale
-		notify(true)
+		h.refreshNotices(false)
 	}
 }
 
@@ -238,14 +241,49 @@ func (h *Hub) extensionStatus(instance string, stale bool) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	before := len(h.stale)
 	if stale {
-		h.stale[instance] = true
+		if h.stale == nil {
+			h.stale = make(map[string]time.Time)
+		}
+		h.stale[instance] = time.Now()
 	} else {
+		before := len(h.stale)
 		delete(h.stale, instance)
 		delete(h.stale, "") // An extension predating profile IDs can only be identified once updated.
+		if before == len(h.stale) {
+			return
+		}
 	}
-	if len(h.stale) == before {
+	h.refreshNotices(true)
+}
+
+const noticeLifetime = 7 * 24 * time.Hour
+
+func (h *Hub) refreshNotices(changed bool) {
+	if h.expiry != nil {
+		h.expiry.Stop()
+		h.expiry = nil
+	}
+	now := time.Now()
+	var next time.Time
+	for profile, seen := range h.stale {
+		until := seen.Add(noticeLifetime)
+		if !until.After(now) {
+			delete(h.stale, profile)
+			changed = true
+		} else if next.IsZero() || until.Before(next) {
+			next = until
+		}
+	}
+	if !next.IsZero() {
+		h.expiry = time.AfterFunc(next.Sub(now), func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.refreshNotices(false)
+		})
+	}
+	h.outdated(len(h.stale) != 0)
+	if !changed {
 		return
 	}
 	var err error
@@ -258,7 +296,6 @@ func (h *Hub) extensionStatus(instance string, stale bool) {
 	if err != nil {
 		log.Printf("save extension status: %v", err)
 	}
-	h.outdated(len(h.stale) != 0)
 }
 
 // name asks the extension which profile it is in: an id it keeps. One from before it did is
