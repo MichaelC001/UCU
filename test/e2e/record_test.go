@@ -95,3 +95,51 @@ func TestReplayStopsBeforeNextClick(t *testing.T) {
 		})
 	}
 }
+
+func TestReplayDocument(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "first draft.txt")
+	other := filepath.Join(dir, "second draft.txt")
+	for _, path := range []string{original, other} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const name = "document-test"
+	if !t.Run("record", func(t *testing.T) {
+		state, pid, _ := launchNotes(t, "UCU_TEST_DOCUMENT="+original, "UCU_TEST_TITLE=First")
+		app := strconv.Itoa(pid)
+		add := getState(t, app).find(t, "button", "Add")
+		if out, err := exec.Command(ucuBin, "record", "start", name).CombinedOutput(); err != nil {
+			t.Fatalf("start: %s", out)
+		}
+		call(t, "click", map[string]any{"app": app, "element": add.ID, "screenshot": false})
+		if out, err := exec.Command(ucuBin, "record", "stop").CombinedOutput(); err != nil {
+			t.Fatalf("stop: %s", out)
+		}
+		eventually(t, "recorded click", eq(state, "count", 1))
+	}) {
+		return
+	}
+	for _, tc := range []struct {
+		name, title, path string
+		allow             bool
+	}{
+		{"different document", "Second", other, false},
+		{"same title", "First", other, false},
+		{"same document renamed window", "Changed title", original, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, _, _ := launchNotes(t, "UCU_TEST_DOCUMENT="+tc.path, "UCU_TEST_TITLE="+tc.title)
+			out, err := exec.Command(ucuBin, "replay", name).CombinedOutput()
+			if tc.allow {
+				if err != nil {
+					t.Fatalf("could not replay on original document: %s", out)
+				}
+				eventually(t, "replayed click", eq(state, "count", 1))
+			} else if err == nil || !strings.Contains(string(out), "could not find its target") || !eq(state, "count", 0)() {
+				t.Fatalf("replay did not stop before clicking another document: %s", out)
+			}
+		})
+	}
+}

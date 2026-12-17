@@ -69,6 +69,7 @@ int ucu_ax_drop_completion(int pid, uint32_t wid, int ident, const char *text); 
 int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char **err);
 int ucu_ax_splice_value(int pid, uint32_t wid, int ident, const char *text, char **err);
 void ucu_ax_forget(int pid, uint32_t wid);
+char *ucu_ax_window_document(int pid, uint32_t wid);
 int ucu_ax_window_present(int pid, uint32_t wid);
 int ucu_ax_inside(int pid, uint32_t wid, int inner, int outer);
 char *ucu_ax_row_words(int pid, uint32_t wid, int ident); // a JSON array, NULL outside a row

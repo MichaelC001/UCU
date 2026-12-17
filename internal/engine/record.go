@@ -28,7 +28,7 @@ type Mark struct {
 	Name     string  `json:"name"`   // app name
 	PID      int     `json:"pid"`    // the instance recorded, used again while it runs
 	Window   string  `json:"window"` // window title
-	Element  bool    `json:"element,omitempty"`
+	Document string  `json:"document,omitempty"`
 	WindowID uint32  `json:"window_id,omitempty"`
 	Role     string  `json:"role,omitempty"`
 	Label    string  `json:"label,omitempty"`
@@ -121,7 +121,8 @@ func markFor(raw json.RawMessage) *Mark {
 	if err != nil {
 		return nil
 	}
-	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title, WindowID: t.win.ID, Element: a.Element != 0}
+	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title, WindowID: t.win.ID,
+		Document: platform.AXWindowDocument(t.app.PID, t.win.ID)}
 	if a.From != 0 || a.To != 0 {
 		var rows map[int]*rowText
 		endpoint := func(id flexInt) *Mark {
@@ -332,49 +333,7 @@ func Unplaced(tool string, args map[string]any) (string, map[string]any) {
 // role and label nearest to its old place. Only point-based steps may reuse coordinates. It returns the
 // arguments to aim with: window plus element, or window plus x, y screenshot pixels.
 func (e *Engine) Locate(m Mark) (map[string]any, error) {
-	app, err := locateApp(m)
-	if err != nil {
-		return nil, err
-	}
-	var win platform.Window
-	if m.Window == "" {
-		win, err = resolveWindow(app, "")
-	} else {
-		wins, err := platform.Windows(app.PID)
-		if err != nil {
-			return nil, err
-		}
-		var only platform.Window
-		count := 0
-		for _, w := range wins {
-			if !usableWindow(w) {
-				continue
-			}
-			if (w.Onscreen || w.Title != "") && !w.Popup && !toolbarStrip(w, wins) {
-				count++
-				only = w
-			}
-			if w.Title == m.Window {
-				if win.ID != 0 {
-					return nil, fmt.Errorf("several windows named %q; leave only the intended one open", m.Window)
-				}
-				win = w
-			}
-		}
-		if win.ID == 0 && count == 1 {
-			// A window action such as Close has no element to check after a restart.
-			if m.PID == app.PID && m.WindowID != 0 {
-				if only.ID == m.WindowID {
-					win = only
-				}
-			} else if m.Element || m.From != nil || m.To != nil {
-				win = only
-			}
-		}
-		if win.ID == 0 {
-			return nil, fmt.Errorf("open the recorded window %q before resuming", m.Window)
-		}
-	}
+	app, win, err := locateRecordedWindow(m)
 	if err != nil {
 		return nil, err
 	}
@@ -430,38 +389,48 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 	return out, nil
 }
 
-// locateApp picks the recorded app: the same process while it runs, else an instance with
-// a window of the recorded title, else the most recently started instance.
-func locateApp(m Mark) (platform.App, error) {
+func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
+	var app platform.App
+	var win platform.Window
+	matches := 0
 	apps, err := platform.Apps()
 	if err != nil {
-		return platform.App{}, err
+		return app, win, err
 	}
-	var same []platform.App
 	for _, a := range apps {
-		if appKey(a) == m.App {
-			if a.PID == m.PID {
-				return a, nil
-			}
-			same = append(same, a)
+		if appKey(a) != m.App || (m.Document == "" && a.PID != m.PID) {
+			continue
 		}
-	}
-	if len(same) == 0 {
-		return resolveApp(m.Name)
-	}
-	for _, a := range same {
-		wins, _ := platform.Windows(a.PID)
+		wins, err := platform.Windows(a.PID)
+		if err != nil {
+			return app, win, err
+		}
 		for _, w := range wins {
-			if m.Window != "" && w.Title == m.Window && usableWindow(w) {
-				return a, nil
+			if !usableWindow(w) {
+				continue
 			}
+			same := a.PID == m.PID && w.ID == m.WindowID
+			if m.Document == "" && !same {
+				continue
+			}
+			if m.Document != "" && platform.AXWindowDocument(a.PID, w.ID) != m.Document {
+				continue
+			}
+			if same {
+				return a, w, nil
+			}
+			matches++
+			app, win = a, w
 		}
 	}
-	latest := same[0]
-	for _, a := range same[1:] {
-		if a.PID > latest.PID {
-			latest = a
-		}
+	if matches > 1 {
+		return app, win, fmt.Errorf("several windows show the recorded document %q; leave only the intended one open", m.Window)
 	}
-	return latest, nil
+	if matches == 1 {
+		return app, win, nil
+	}
+	if m.Document == "" {
+		return app, win, fmt.Errorf("the original window %q is gone and no document path was recorded. Check the document and complete this step manually before continuing", m.Window)
+	}
+	return app, win, fmt.Errorf("open the original document for %q before resuming", m.Window)
 }

@@ -146,6 +146,23 @@ uint32_t ucu_input_window(int pid, uint32_t wid, CGPoint *local) {
     return inner;
 }
 
+char *ucu_ax_window_document(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element_own(app, wid);
+        CFRelease(app);
+        if (!win) return NULL;
+        id document = ucu_attr(win, kAXDocumentAttribute);
+        CFRelease(win);
+        if (![document isKindOfClass:NSString.class]) return NULL;
+        if ([document isAbsolutePath]) return ucu_cstr(document);
+        NSURL *url = [NSURL URLWithString:document];
+        return url.isFileURL ? ucu_cstr(url.path) : NULL;
+    }
+}
+
 // Whether the app has an accessibility element for a window. A window the user closed
 // that the app keeps for later is still in the window list, off screen, without one.
 int ucu_ax_window_present(int pid, uint32_t wid) {

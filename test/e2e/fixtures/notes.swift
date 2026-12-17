@@ -68,7 +68,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         NSApp.mainMenu = menu
 
         window = makeWindow(frame.x, frame.y, frame.w, frame.h, [.titled, .resizable, .miniaturizable])
-        window.title = "EvalNotes"
+        window.title = ProcessInfo.processInfo.environment["UCU_TEST_TITLE"] ?? "EvalNotes"
+        if let path = ProcessInfo.processInfo.environment["UCU_TEST_DOCUMENT"] {
+            window.setAccessibilityDocument(URL(fileURLWithPath: path).absoluteString)
+        }
         let v = NSView(frame: NSRect(x: 0, y: 0, width: frame.w, height: frame.h))
         field = NSTextField(frame: NSRect(x: 16, y: frame.h - 70, width: 220, height: 28))
         field.placeholderString = "Name"
