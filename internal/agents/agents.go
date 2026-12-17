@@ -26,7 +26,8 @@ type Agent struct {
 	Connected bool   `json:"connected"`
 	Available bool   `json:"available"`
 	// Connecting: the user clicked, and it is not done yet.
-	Connecting bool `json:"connecting"`
+	Connecting    bool `json:"connecting"`
+	ConnectFailed bool `json:"connectFailed,omitempty"`
 	// Places are where it is installed, on a computer that has Linux systems too.
 	Places []Place `json:"places,omitempty"`
 }
@@ -182,7 +183,12 @@ func List() []Agent {
 	}
 	out := slices.Clone(integrationsLast)
 	for i := range out {
-		out[i].Connecting = connecting[out[i].ID]
+		id := out[i].ID
+		if out[i].Connected {
+			delete(connectFailed, id)
+		}
+		out[i].Connecting = connecting[id]
+		out[i].ConnectFailed = connectFailed[id]
 	}
 	return out
 }

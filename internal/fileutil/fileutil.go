@@ -2,17 +2,28 @@
 package fileutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 )
 
 // WriteWhole writes a file whole or not at all: a write cut short leaves what was there.
 func WriteWhole(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(b)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	return nil
 }
 
 // Executable is the running binary, its symlinks resolved: the command line is installed as

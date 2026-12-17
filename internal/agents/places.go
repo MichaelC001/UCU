@@ -38,28 +38,34 @@ func (a Agent) withPlaces(linux []Place) Agent {
 	return a
 }
 
-// connecting holds the agents Connect is at work on; integrationsMu guards it.
-var connecting = map[string]bool{}
+// Guarded by integrationsMu.
+var (
+	connecting    = map[string]bool{}
+	connectFailed = map[string]bool{}
+)
 
 // Connect adds ucu to an agent wherever it is installed and ucu is not yet there. changed is
 // called as List has something new to say.
-func Connect(id string, changed func()) error {
+func Connect(id string, changed func()) (err error) {
 	integrationsMu.Lock()
 	if connecting[id] {
 		integrationsMu.Unlock()
 		return nil
 	}
 	connecting[id] = true
+	delete(connectFailed, id)
 	integrationsMu.Unlock()
 	changed()
 	defer func() {
 		integrationsMu.Lock()
 		delete(connecting, id)
+		if err != nil {
+			connectFailed[id] = true
+		}
 		integrationsAt = time.Time{}
 		integrationsMu.Unlock()
 		changed()
 	}()
-	var err error
 	for _, a := range listHere() {
 		if a.ID == id && a.Available && !a.Connected {
 			err = connectHere(id)

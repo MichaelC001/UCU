@@ -76,6 +76,7 @@
 "Connected" = "已接入";
 "Connect" = "接入";
 "Connecting" = "正在接入";
+"Connection failed" = "接入失败";
 "%s not connected" = "%s 未接入";
 "%s not checked" = "%s 未检查";
 "WSL (%s)" = "WSL（%s）";

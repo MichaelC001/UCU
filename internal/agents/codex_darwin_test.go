@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestMacCodexApprovalLifecycle(t *testing.T) {
@@ -141,4 +143,39 @@ func checkMacCodexSettings(t *testing.T, path, want string) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != want {
 		t.Fatalf("settings = %q (%v), want %q", got, err, want)
 	}
+}
+
+func TestCodexReplacementRefused(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	state := filepath.Join(dir, "codex-integration.json")
+	const before = "model = 'demo'\n"
+	putMacCodexSettings(t, path, before)
+	if err := unix.Chflags(path, unix.UF_IMMUTABLE); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Chflags(path, 0) })
+	if err := connectCodex(state, path, "ucu"); err == nil {
+		t.Fatal("replaced a locked file")
+	}
+	checkMacCodexSettings(t, path, before)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Errorf("failed connection left files: %v, %v", files, err)
+	}
+	if err := unix.Chflags(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := connectCodex(state, path, "ucu"); err != nil {
+		t.Fatal(err)
+	}
+	checkMacCodexSettings(t, path, before+codexEntry("ucu"))
+	saved, err := readCodexState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreCodex(state, saved, true); err != nil {
+		t.Fatal(err)
+	}
+	checkMacCodexSettings(t, path, before)
 }

@@ -71,6 +71,7 @@ func connectCodex(statePath, configPath, command string) error {
 		// An existing server entry belongs to the user, including its disabled state.
 		return nil
 	}
+	previous := state
 	state.Path = configPath
 	state.NewFile = data == nil || state.NewFile
 	state.Connection = newlines(data, codexEntry(command))
@@ -79,10 +80,7 @@ func connectCodex(statePath, configPath, command string) error {
 	if _, err := readCodexDocument(next); err != nil {
 		return err
 	}
-	if err := state.save(statePath); err != nil {
-		return err
-	}
-	return writeCodexSettings(configPath, data, next)
+	return state.apply(statePath, previous, data, next)
 }
 
 func reconcileCodex(statePath, configPath string, enabled, desktop bool) error {
@@ -163,10 +161,14 @@ func reconcileCodex(statePath, configPath string, enabled, desktop bool) error {
 	if !updated {
 		return writeCodexSettings(configPath, data, next)
 	}
+	return state.apply(statePath, previous, data, next)
+}
+
+func (state codexState) apply(statePath string, previous codexState, data, next []byte) error {
 	if err := state.save(statePath); err != nil {
 		return err
 	}
-	if err := writeCodexSettings(configPath, data, next); err != nil {
+	if err := writeCodexSettings(state.Path, data, next); err != nil {
 		return errors.Join(err, previous.save(statePath))
 	}
 	return nil
