@@ -504,7 +504,7 @@ func (e *Engine) setByKeys(session string, t target, n *platform.Node, a setValu
 		settle()
 	}
 	r := e.state(t, fmt.Sprintf("Set the value of %s.%s", describe(n, t, 0, 0), beside), opt)
-	r.partial = partial
+	r.Partial = partial
 	return r
 }
 

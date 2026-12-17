@@ -87,3 +87,10 @@ func TestNoTypedKeysInBatchLog(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestAddressWithoutScheme(t *testing.T) {
+	b, _ := json.Marshal(Redact(json.RawMessage(`{"url":"user:secret@example.com/page?q=private"}`)))
+	if strings.Contains(string(b), "secret") || !strings.Contains(string(b), "example.com/page") {
+		t.Error(string(b))
+	}
+}

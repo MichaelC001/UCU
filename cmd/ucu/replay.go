@@ -113,6 +113,14 @@ func replay(args []string) int {
 		if s.N < from {
 			continue
 		}
+		switch s.Outcome {
+		case "unsent":
+			fmt.Printf("%3d %-14s skipped (never sent)\n", s.N, s.Tool)
+			continue
+		case "uncertain":
+			fmt.Printf("%3d %-14s uncertain when recorded. Check and complete it manually before resuming with: ucu replay %s --from %d\n", s.N, s.Tool, args[0], s.N+1)
+			return 1
+		}
 		tool, a, err := planStep(&c, s)
 		if err != nil {
 			fmt.Printf("%3d %-14s could not find its target: %v\nresume with: ucu replay %s --from %d\n", s.N, s.Tool, err, args[0], s.N)
@@ -128,7 +136,10 @@ func replay(args []string) int {
 			r = engine.Result{Text: err.Error(), IsError: true}
 		}
 		fmt.Printf("%3d %-14s %s\n", s.N, tool, engine.Gist(r.Text, false))
-		if r.IsError {
+		if r.IsError || r.Partial != "" {
+			if r.Partial != "" {
+				fmt.Println(r.Partial)
+			}
 			fmt.Printf("stopped; resume with: ucu replay %s --from %d\n", args[0], s.N)
 			return 1
 		}
@@ -172,7 +183,17 @@ func planStep(c *daemon.Client, s engine.Step) (string, map[string]any, error) {
 	if err := json.Unmarshal(s.Args, &a); err != nil {
 		return "", nil, err
 	}
+	for k, v := range a {
+		switch lower := strings.ToLower(k); lower {
+		case "from_element", "to_element", "element", "x", "y":
+			delete(a, k)
+			a[lower] = v
+		}
+	}
 	if s.Mark == nil {
+		if a["element"] != nil || a["from_element"] != nil || a["to_element"] != nil {
+			return "", nil, errors.New("the element was not recorded; record the step again")
+		}
 		tool, a := engine.Unplaced(s.Tool, a)
 		return tool, a, nil
 	}
@@ -182,6 +203,11 @@ func planStep(c *daemon.Client, s engine.Step) (string, map[string]any, error) {
 	}
 	if resp.Error != "" {
 		return "", nil, errors.New(resp.Error)
+	}
+	for _, key := range []string{"element", "from_element", "to_element"} {
+		if a[key] != nil && resp.Found[key] == nil {
+			return "", nil, fmt.Errorf("the recorded %s could not be located; check the window or record this step again", key)
+		}
 	}
 	tool, a := engine.Replanned(s.Tool, *s.Mark, a, resp.Found)
 	return tool, a, nil

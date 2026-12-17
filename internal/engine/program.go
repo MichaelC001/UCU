@@ -367,8 +367,8 @@ func (p *program) part(tool string, args map[string]any, what string) (called, e
 		return called{}, err
 	}
 	r := p.e.Call(p.session, p.client, tool, raw)
-	if r.partial != "" {
-		r = errorResult("%s. See what came of it before going on", r.partial)
+	if r.Partial != "" {
+		r = errorResult("%s. See what came of it before going on", r.Partial)
 	}
 	if r.IsError {
 		if what != "" && (p.acted || !beginsToAct[tool]) {

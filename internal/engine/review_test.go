@@ -309,7 +309,7 @@ func TestUntoldIsNotDone(t *testing.T) {
 // Keys of which only a part was sent stop a program and a batch, not a call by itself.
 func TestKeysSentInPartStopWhatFollows(t *testing.T) {
 	calls := probing(t, func(*Engine, int) Result {
-		return Result{Text: "Pressed Return.", partial: "Only the first 1 of the 2 keys were pressed: it closed"}
+		return Result{Text: "Pressed Return.", Partial: "Only the first 1 of the 2 keys were pressed: it closed"}
 	})
 	tells(t, runProgram(New(nil), `tool("probe");tool("probe")`), true, "Only the first 1 of the 2 keys", "done in part")
 	r := New(nil).Call("s", "test", "batch", json.RawMessage(`{"steps":[{"tool":"probe","args":{}},{"tool":"probe","args":{}}]}`))

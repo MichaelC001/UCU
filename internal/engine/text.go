@@ -623,7 +623,7 @@ func pressCombo(to int, k KeyCombo) {
 }
 
 // pressCombos presses one after another. short tells that the keys already pressed left no
-// window for the rest, which fails the call only for what goes on from it (Result.partial).
+// window for the rest, which fails the call only for what goes on from it (Result.Partial).
 func pressCombos(t target, combos []KeyCombo) (short string, err error) {
 	for i, k := range combos {
 		to, err := t.keyRoute(k.Code, false)
@@ -779,7 +779,7 @@ func (e *Engine) pressKey(session string, a keyArgs) (result Result) {
 		focused = t.presses.first
 	}
 	r := e.state(t, fmt.Sprintf("Pressed %s.%s%s", journal.Keys(a.Key), keysWent(t, focused), beside), opt)
-	r.partial = short
+	r.Partial = short
 	return r
 }
 
@@ -918,7 +918,7 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 		note += " A direct value write may be ignored by " + platform.TypedInto + "; use type_text if the app does not react."
 	}
 	r := e.state(t, note, opt)
-	r.partial = strings.TrimSuffix(partial, ".")
+	r.Partial = strings.TrimSuffix(partial, ".")
 	return r
 }
 

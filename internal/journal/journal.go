@@ -151,15 +151,17 @@ func tellsKey(k string) bool {
 // cleanURL drops what may hold a secret from an address: its query, fragment and user.
 // An address that does not parse (host:port/path) is cut at its query.
 func cleanURL(s string) string {
+	host, _, _ := strings.Cut(s, "?")
+	host, _, _ = strings.Cut(host, "#")
+	if at := strings.LastIndex(host, "@"); at >= 0 && !strings.Contains(host[:at], "/") {
+		s = s[at+1:]
+	}
 	if u, err := url.Parse(s); err == nil {
 		u.RawQuery, u.Fragment, u.User = "", "", nil
 		return u.String()
 	}
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
 		s = s[:i]
-	}
-	if at := strings.LastIndex(s, "@"); at >= 0 && !strings.Contains(s[:at], "/") {
-		s = s[at+1:]
 	}
 	return s
 }

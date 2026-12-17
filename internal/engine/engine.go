@@ -27,14 +27,25 @@ type Result struct {
 	Images  [][]byte `json:"images,omitempty"`
 	IsError bool     `json:"is_error,omitempty"`
 
+	unsent  bool
 	secure  bool   // a password field took input during the call
 	changed *bool  // whether the call visibly did something, when it tells
-	partial string // what was not done, or is not known to be; a program or batch ends there
+	Partial string `json:"partial,omitempty"` // what was not done, or is not known to be; a program or batch ends there
 	log     string // what the action log keeps of it, when not its gist
 }
 
 func errorResult(format string, a ...any) Result {
 	return Result{Text: fmt.Sprintf(format, a...), IsError: true}
+}
+
+func writeSummary(tool string, r Result) string {
+	if r.IsError {
+		return tool + " failed"
+	}
+	if r.Partial != "" {
+		return tool + " incomplete"
+	}
+	return tool + " completed"
 }
 
 // Gist is a result in one line: its first line, which says what the call did, then the
@@ -163,6 +174,9 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 	start := time.Now()
 	defer func() {
 		gist := r.log
+		if spec.writes == "text" || spec.writes == "value" {
+			gist = writeSummary(tool, r)
+		}
 		if gist == "" {
 			gist = Gist(r.Text, false)
 		}
@@ -183,11 +197,15 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 		defer unlock()
 	}
 	if rec := e.rec.Load(); rec != nil && spec.record {
+		e.acted.Store(false)
 		var m *Mark
 		if !spec.waits { // an action, about to aim in the app's turn; a hand-off aims at nothing
 			m = markFor(args)
 		}
-		defer func() { rec.save(tool, args, m, r) }()
+		defer func() {
+			r.unsent = r.IsError && beginsToAct[tool] && !e.acted.Load()
+			rec.save(tool, args, m, r)
+		}()
 	}
 	if err := e.shownKept(session, key); err != nil {
 		return errorResult("%v", err)
@@ -327,6 +345,7 @@ func (e *Engine) cursorFail(session string) {
 
 // acting notes that a call begins to act: an error after this may have left a part done.
 func (e *Engine) acting() {
+	e.acted.Store(true)
 	if e.prog != nil {
 		e.prog.acted = true
 	}

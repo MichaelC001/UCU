@@ -32,20 +32,22 @@ type Mark struct {
 	Label  string  `json:"label,omitempty"`
 	RX     float64 `json:"rx"` // element center relative to the window, in points
 	RY     float64 `json:"ry"`
-	// Secure is a password field: what an action wrote into it is not saved, and replay
-	// hands that step to the user.
-	Secure bool `json:"secure,omitempty"`
+	// Secure includes input whose destination was not identified.
+	Secure bool  `json:"secure,omitempty"`
+	From   *Mark `json:"from,omitempty"`
+	To     *Mark `json:"to,omitempty"`
 }
 
 // Step is one recorded action.
 type Step struct {
-	N      int             `json:"n"`
-	Time   time.Time       `json:"time"`
-	Tool   string          `json:"tool"`
-	Args   json.RawMessage `json:"args"`
-	Mark   *Mark           `json:"mark,omitempty"`
-	Result string          `json:"result"`
-	Image  string          `json:"image,omitempty"`
+	N       int             `json:"n"`
+	Time    time.Time       `json:"time"`
+	Tool    string          `json:"tool"`
+	Args    json.RawMessage `json:"args"`
+	Mark    *Mark           `json:"mark,omitempty"`
+	Result  string          `json:"result"`
+	Outcome string          `json:"outcome,omitempty"`
+	Image   string          `json:"image,omitempty"`
 }
 
 type recorder struct {
@@ -107,6 +109,8 @@ func markFor(raw json.RawMessage) *Mark {
 		App    string `json:"app"`
 		Window string `json:"window"`
 		pointArgs
+		From flexInt `json:"from_element"`
+		To   flexInt `json:"to_element"`
 	}
 	if json.Unmarshal(raw, &a) != nil || a.App == "" || isDesktop(a.App) {
 		return nil
@@ -116,6 +120,20 @@ func markFor(raw json.RawMessage) *Mark {
 		return nil
 	}
 	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title}
+	if a.From != 0 || a.To != 0 {
+		endpoint := func(id flexInt) *Mark {
+			if id == 0 {
+				return nil
+			}
+			n, err := elementFor(t, id, "", "")
+			if err != nil || n == nil {
+				return nil
+			}
+			return &Mark{Role: n.Role, Label: shownName(*n), RX: n.X + n.W/2 - t.win.X, RY: n.Y + n.H/2 - t.win.Y}
+		}
+		m.From, m.To = endpoint(a.From), endpoint(a.To)
+		return m
+	}
 	var n *platform.Node
 	switch {
 	case a.Element != 0 || strings.TrimSpace(a.Target) != "":
@@ -125,7 +143,7 @@ func markFor(raw json.RawMessage) *Mark {
 		m.RX, m.RY = gx-t.win.X, gy-t.win.Y
 		n, _ = platform.AXHit(t.app.PID, t.win.ID, gx, gy)
 		if n != nil {
-			m.Role, m.Label = n.Role, n.Label
+			m.Role, m.Label = n.Role, shownName(*n)
 		}
 		return m
 	default:
@@ -134,7 +152,7 @@ func markFor(raw json.RawMessage) *Mark {
 	if n == nil {
 		return m
 	}
-	m.Role, m.Label = n.Role, n.Label
+	m.Role, m.Label = n.Role, shownName(*n)
 	m.RX, m.RY = n.X+n.W/2-t.win.X, n.Y+n.H/2-t.win.Y
 	m.Secure = n.Sub == "AXSecureTextField"
 	return m
@@ -159,14 +177,25 @@ func (r *recorder) save(tool string, args json.RawMessage, m *Mark, res Result) 
 	if m != nil && res.secure {
 		m.Secure = true
 	}
+	summary := firstLines(res.Text, 2)
 	if written := toolsByName[tool].writes; written != "" {
+		summary = writeSummary(tool, res)
 		var a map[string]any
-		if json.Unmarshal(args, &a) == nil && (m == nil || m.Secure || hasKey(a, "x") || hasKey(a, "y")) && !onlyNamedKeys(a[written], written) { // a point is refused: its field is not known
+		known := m != nil && !m.Secure && (m.Role == "AXTextField" || m.Role == "AXTextArea" || m.Role == "AXComboBox" || m.Role == "AXSearchField")
+		if json.Unmarshal(args, &a) == nil && (!known || hasKey(a, "x") || hasKey(a, "y")) && !onlyNamedKeys(a[written], written) {
+			if m != nil {
+				m.Secure = true
+			}
 			maps.DeleteFunc(a, func(k string, _ any) bool { return strings.EqualFold(k, written) })
 			args, _ = json.Marshal(a)
 		}
 	}
-	s := Step{N: r.n, Time: time.Now(), Tool: tool, Args: args, Mark: m, Result: firstLines(res.Text, 2)}
+	s := Step{N: r.n, Time: time.Now(), Tool: tool, Args: args, Mark: m, Result: summary, Outcome: "done"}
+	if res.unsent {
+		s.Outcome = "unsent"
+	} else if res.IsError || res.Partial != "" {
+		s.Outcome = "uncertain"
+	}
 	if len(res.Images) > 0 {
 		s.Image = fmt.Sprintf("step-%03d.png", r.n)
 		r.keep(os.WriteFile(filepath.Join(r.dir, s.Image), res.Images[0], 0o600))
@@ -214,6 +243,11 @@ func firstLines(s string, n int) string {
 func Replanned(tool string, m Mark, args, found map[string]any) (string, map[string]any) {
 	spec := toolsByName[tool]
 	args["app"], args["window"] = found["app"], found["window"]
+	for _, key := range []string{"from_element", "to_element"} {
+		if id, ok := found[key]; ok {
+			args[key] = id
+		}
+	}
 	_, element := args["element"]
 	_, point := args["x"]
 	if spec.aims && (element || point) {
@@ -229,9 +263,8 @@ func Replanned(tool string, m Mark, args, found map[string]any) (string, map[str
 	if keys, gone := KeysGone(args); gone {
 		return handOver(keys, args["app"], args["window"])
 	}
-	if _, kept := args[spec.writes]; m.Secure && spec.writes != "" && !kept {
-		return "ask_user", map[string]any{"app": args["app"], "window": args["window"],
-			"message": l10n.T("The replay reached a password step (recordings do not keep passwords). Please type it here.")}
+	if spec.writes != "" && !hasKey(args, spec.writes) {
+		return missingInput(args)
 	}
 	return tool, args
 }
@@ -258,29 +291,47 @@ func handOver(keys string, app, window any) (string, map[string]any) {
 	return "ask_user", out
 }
 
+func missingInput(args map[string]any) (string, map[string]any) {
+	return "ask_user", map[string]any{"app": args["app"], "window": args["window"], "message": l10n.T("This input was not recorded because it may be a password. Please enter it here.")}
+}
+
 // Unplaced is Replanned for a step whose app was not known as it was recorded.
 func Unplaced(tool string, args map[string]any) (string, map[string]any) {
 	if keys, gone := KeysGone(args); gone {
 		return handOver(keys, args["app"], nil)
 	}
+	if key := toolsByName[tool].writes; key != "" && !hasKey(args, key) {
+		return missingInput(args)
+	}
 	return tool, args
 }
 
 // Locate finds a recorded element in the app as it is now: the element with the same
-// role and label nearest to its old place, else the old place itself. It returns the
+// role and label nearest to its old place. Only point-based steps may reuse coordinates. It returns the
 // arguments to aim with: window plus element, or window plus x, y screenshot pixels.
 func (e *Engine) Locate(m Mark) (map[string]any, error) {
 	app, err := locateApp(m)
 	if err != nil {
 		return nil, err
 	}
-	win, err := resolveWindow(app, "")
-	if wins, _ := platform.Windows(app.PID); m.Window != "" {
+	var win platform.Window
+	if m.Window == "" {
+		win, err = resolveWindow(app, "")
+	} else {
+		wins, err := platform.Windows(app.PID)
+		if err != nil {
+			return nil, err
+		}
 		for _, w := range wins {
 			if w.Title == m.Window && usableWindow(w) {
-				win, err = w, nil
-				break
+				if win.ID != 0 {
+					return nil, fmt.Errorf("several windows named %q; leave only the intended one open", m.Window)
+				}
+				win = w
 			}
+		}
+		if win.ID == 0 {
+			return nil, fmt.Errorf("open the recorded window %q before resuming", m.Window)
 		}
 	}
 	if err != nil {
@@ -289,21 +340,33 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 	t := target{app: app, win: win, view: NewView(win.X, win.Y, win.W, win.H)}
 	noteRead(t)
 	out := map[string]any{"app": strconv.Itoa(app.PID), "window": strconv.Itoa(int(win.ID))}
-	if m.Label != "" {
-		if snap, err := platform.AXSnapshot(app.PID, win.ID, maxNodes, 0, 0); err == nil {
+	if m.Label != "" || m.From != nil || m.To != nil {
+		snap, err := platform.AXSnapshot(app.PID, win.ID, maxNodes, 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		for key, mark := range map[string]*Mark{"element": &m, "from_element": m.From, "to_element": m.To} {
+			if mark == nil || mark.Label == "" {
+				continue
+			}
 			best, bestD := -1, math.MaxFloat64
 			for _, n := range snap.Nodes {
-				if n.Role != m.Role || n.Label != m.Label {
+				if n.Role != mark.Role || shownName(n) != mark.Label {
 					continue
 				}
-				if d := math.Hypot(n.X+n.W/2-win.X-m.RX, n.Y+n.H/2-win.Y-m.RY); d < bestD {
+				d := math.Hypot(n.X+n.W/2-win.X-mark.RX, n.Y+n.H/2-win.Y-mark.RY)
+				if d < bestD {
 					best, bestD = n.ID, d
+				} else if d == bestD {
+					best = -1
 				}
 			}
 			if best >= 0 {
-				out["element"] = best
-				return out, nil
+				out[key] = best
 			}
+		}
+		if out["element"] != nil {
+			return out, nil
 		}
 	}
 	px, py := t.view.ToPixel(win.X+m.RX, win.Y+m.RY)

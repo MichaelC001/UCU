@@ -21,12 +21,25 @@ type batchArgs struct {
 
 const maxBatchSteps = 20
 
-func (e *Engine) batch(session string, a batchArgs) Result {
+func (e *Engine) batch(session string, a batchArgs) (result Result) {
+	defer func() {
+		for _, s := range a.Steps {
+			if key := toolsByName[s.Tool].writes; key == "text" || key == "value" {
+				result.log = writeSummary("batch", result)
+				break
+			}
+		}
+	}()
 	if len(a.Steps) == 0 {
 		return errorResult("steps is empty")
 	}
 	if len(a.Steps) > maxBatchSteps {
 		return errorResult("at most %d steps per batch", maxBatchSteps)
+	}
+	for i, s := range a.Steps {
+		if s.Tool == "batch" || s.Tool == "ask_user" || s.Tool == scriptTool {
+			return errorResult("step %d: %s cannot run inside a batch; no steps ran", i+1, s.Tool)
+		}
 	}
 	client := e.clientOf(session)
 	var b strings.Builder
@@ -35,9 +48,6 @@ func (e *Engine) batch(session string, a batchArgs) Result {
 	// unseen, so that the last state lists all the batch did.
 	seen := e.seenBy(session)
 	for i, s := range a.Steps {
-		if s.Tool == "batch" || s.Tool == "ask_user" || s.Tool == scriptTool {
-			return errorResult("step %d: %s cannot run inside a batch", i+1, s.Tool)
-		}
 		args := s.Args
 		if i < len(a.Steps)-1 {
 			args = withoutScreenshot(args) // intermediate states are summarized, not shown
@@ -48,9 +58,9 @@ func (e *Engine) batch(session string, a batchArgs) Result {
 		if i < len(a.Steps)-1 {
 			fmt.Fprintf(&b, "%d. %s: %s\n", i+1, s.Tool, Gist(last.Text, true))
 		}
-		if last.partial != "" && i < len(a.Steps)-1 {
+		if last.Partial != "" && i < len(a.Steps)-1 {
 			e.setSeen(session, seen)
-			fmt.Fprintf(&b, "Stopped at step %d of %d, which is not known to be done: %s. The steps after it may count on it.\n", i+1, len(a.Steps), strings.TrimSuffix(last.partial, "."))
+			fmt.Fprintf(&b, "Stopped at step %d of %d, which is not known to be done: %s. The steps after it may count on it.\n", i+1, len(a.Steps), strings.TrimSuffix(last.Partial, "."))
 			return Result{Text: b.String(), IsError: true}
 		}
 		if last.IsError {
