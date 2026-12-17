@@ -110,11 +110,12 @@ func markFor(raw json.RawMessage) *Mark {
 	var a struct {
 		App    string `json:"app"`
 		Window string `json:"window"`
+		URL    string `json:"url"`
 		pointArgs
 		From flexInt `json:"from_element"`
 		To   flexInt `json:"to_element"`
 	}
-	if json.Unmarshal(raw, &a) != nil || a.App == "" || isDesktop(a.App) {
+	if json.Unmarshal(raw, &a) != nil || a.App == "" || isDesktop(a.App) || applicationLink(a.URL) {
 		return nil
 	}
 	t, err := targetNoReopen(a.App, a.Window)

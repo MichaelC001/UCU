@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,34 +112,47 @@ func newTab(t target) error {
 // browser that is named can be taken to.
 func browserPage(u string) bool { return len(u) > 6 && strings.EqualFold(u[:6], "about:") }
 
+// A bare host and port also start with a name and a colon. A short telephone
+// number, unlike a port, must still go to the registered phone application.
+func applicationLink(u string) bool {
+	scheme, rest, ok := strings.Cut(u, ":")
+	if !ok || strings.HasPrefix(rest, "//") || browserPage(u) {
+		return false
+	}
+	prefix, err := url.Parse(scheme + ":")
+	if err != nil || prefix.Scheme == "" {
+		return false
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	_, err = strconv.ParseUint(rest, 10, 16)
+	return err != nil || prefix.Scheme == "tel"
+}
+
 func checkURLScheme(raw string) error {
 	if strings.IndexFunc(raw, unicode.IsControl) >= 0 {
 		return fmt.Errorf("URL contains a control character; remove it or percent-encode it")
 	}
 	u := strings.TrimSpace(raw)
-	scheme, rest, ok := strings.Cut(u, ":")
+	scheme, _, ok := strings.Cut(u, ":")
 	if !ok || strings.ContainsAny(scheme, "/?#[]") || browserPage(u) {
 		return nil
 	}
 	if strings.EqualFold(scheme, "javascript") {
 		return fmt.Errorf("open_url cannot run JavaScript")
 	}
-	if strings.HasPrefix(rest, "//") {
-		return nil
+	if applicationLink(u) {
+		if u != raw || len(scheme) == 1 || strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+			return fmt.Errorf("invalid application link; use a registered URL scheme")
+		}
 	}
-	// A bare host and port also start with a name and a colon.
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		rest = rest[:i]
-	}
-	if _, err := strconv.ParseUint(rest, 10, 16); err == nil {
-		return nil
-	}
-	return fmt.Errorf("unsupported address: use a web address or an application link with ://")
+	return nil
 }
 
 // withScheme adds http:// for local addresses and https:// elsewhere.
 func withScheme(u string) string {
-	if strings.Contains(u, "://") || browserPage(u) {
+	if strings.Contains(u, "://") || browserPage(u) || applicationLink(u) {
 		return u
 	}
 	host := strings.SplitN(u, "/", 2)[0]

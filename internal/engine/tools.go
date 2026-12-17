@@ -313,7 +313,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "open_url",
-		Description: "Open a web page: where the UCU extension is connected, in a background tab of your own, as browser_open does. With app and window set, or another browser as app, its front tab goes there in the background. new_tab, or a browser that is not running, comes forward for a moment once the user pauses.",
+		Description: "Open a web page or a registered application link. A link such as mailto: goes to its system handler. Where the UCU extension is connected, in a background tab of your own, as browser_open does. With app and window set, or another browser as app, its front tab goes there in the background. new_tab, or a browser that is not running, comes forward for a moment once the user pauses.",
 		InputSchema: schema([]string{"url"}, with(acting, map[string]any{
 			"url":     prop("string", "Address."),
 			"new_tab": prop("boolean", "Open a new tab."),

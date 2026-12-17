@@ -37,11 +37,12 @@ func subjectOf(how admission, args json.RawMessage) (s control.Subject, pin stri
 	case spec == "" && how == byAppOrBrowser && browserPage(a.URL):
 		return s, "", true, fmt.Errorf("%s is a page of the browser itself: name the browser in app to show it there", a.URL)
 	case spec == "" && how == byAppOrBrowser:
-		if info, found := platform.URLHandler(withScheme(a.URL)); found {
+		address := withScheme(a.URL)
+		if info, found := platform.URLHandler(address); found {
 			return subject(info), "", true, nil
 		}
-		if scheme, _, _ := strings.Cut(withScheme(a.URL), ":"); !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
-			return s, "", false, fmt.Errorf("no registered handler found for %s; name the application explicitly", scheme)
+		if scheme, _, _ := strings.Cut(address, ":"); !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
+			return s, "", false, fmt.Errorf("no registered handler found for %s links", scheme)
 		}
 		return control.Subject{ID: "browser", Name: l10n.T("Default Browser"), Icon: "globe"}, "", true, nil
 	case spec == "" && how == byAppOrTitles:
@@ -230,7 +231,9 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 			if err := checkURLScheme(a.URL); err != nil {
 				return "", args, err
 			}
-			if e.throughExtension(a) {
+			if applicationLink(a.URL) {
+				args, _ = json.Marshal(map[string]string{"url": a.URL})
+			} else if e.throughExtension(a) {
 				args, err := json.Marshal(map[string]any{"app": a.App, "url": a.URL, "new_tab": a.NewTab, "through_extension": true})
 				return "", args, err
 			}
@@ -241,6 +244,9 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 		args, title = e.byWindowTitle(session, args, tool.Name == "get_app_state")
 	}
 	s, pin, ok, err := subjectFor(tool.admitBy, args)
+	if err != nil && tool.admitBy == byAppOrBrowser {
+		return "", args, err
+	}
 	if e.ctl == nil {
 		return s.ID, args, nil
 	}

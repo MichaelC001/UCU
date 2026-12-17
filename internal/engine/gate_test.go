@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -71,6 +72,38 @@ func TestOpenURLRejectsControlCharacters(t *testing.T) {
 		}
 		if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil {
 			t.Errorf("accepted %q", address)
+		}
+	}
+}
+
+func TestApplicationLinkApproval(t *testing.T) {
+	address := "x-apple.systempreferences:com.apple.preference.general"
+	if runtime.GOOS == "windows" {
+		address = "ms-settings:display"
+	}
+	info, ok := platform.URLHandler(address)
+	if !ok {
+		t.Fatalf("system settings has no registered handler for %q", address)
+	}
+	id := platform.Identity(info.BundleID, info.Path)
+	ctl, rules := ruled(t)
+	e := New(ctl)
+	for _, app := range []string{"", "unrelated-browser"} {
+		args, _ := json.Marshal(map[string]string{"url": address, "app": app})
+		allow, _ := json.Marshal(map[string][]string{"allow": {id}})
+		rules(string(allow))
+		key, run, err := e.admit("test", "test", toolsByName["open_url"], args)
+		if err != nil || key != id {
+			t.Fatalf("handler = %q, want %q: %v", key, id, err)
+		}
+		var next urlArgs
+		if json.Unmarshal(run, &next) != nil || next.URL != address || next.App != "" || next.Through {
+			t.Fatalf("not handed to the system: %s", run)
+		}
+		deny, _ := json.Marshal(map[string][]string{"allow": {"*"}, "deny": {id}})
+		rules(string(deny))
+		if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil {
+			t.Fatal("denied handler was allowed")
 		}
 	}
 }
