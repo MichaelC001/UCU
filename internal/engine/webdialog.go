@@ -409,7 +409,11 @@ func goes(open func() bool, d time.Duration) bool {
 }
 
 // dialogAnswered goes on with what the dialog held up, and reports the page.
-func (e *Engine) dialogAnswered(session string, at browser.At, tab browser.TabNow, h *heldDialog, d *pageDialog, accepted bool, letBe func(pageDialog), before *browserWindows, note string) Result {
+func (e *Engine) dialogAnswered(session string, at browser.At, tab browser.TabNow, h *heldDialog, d *pageDialog, accepted bool, letBe func(pageDialog), before *browserWindows, note string) (result Result) {
+	writes := h.step.kind == actType || h.step.kind == actSubmit
+	if writes {
+		defer func() { result.log = writeSummary("browser_dialog", result) }()
+	}
 	done := webDone{note: note, in: at}
 	var went browser.Went
 	// lost reports the answer as given, and the step as not known to be done.
@@ -424,7 +428,6 @@ func (e *Engine) dialogAnswered(session string, at browser.At, tab browser.TabNo
 			var r browser.Answer
 			finished, err := h.held.Wait(250*time.Millisecond, &r)
 			if finished {
-				writes := h.step.kind == actType || h.step.kind == actSubmit
 				gone := browser.Code(err) == "stale_element" || browser.Code(err) == "no_result"
 				switch {
 				case err != nil && (writes || !gone): // a click is done once its page has gone on

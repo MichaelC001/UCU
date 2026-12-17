@@ -173,10 +173,10 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 	}
 	start := time.Now()
 	defer func() {
-		gist := r.log
 		if spec.writes == "text" || spec.writes == "value" {
-			gist = writeSummary(tool, r)
+			r.log = writeSummary(tool, r)
 		}
+		gist := r.log
 		if gist == "" {
 			gist = Gist(r.Text, false)
 		}

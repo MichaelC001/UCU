@@ -22,12 +22,10 @@ type batchArgs struct {
 const maxBatchSteps = 20
 
 func (e *Engine) batch(session string, a batchArgs) (result Result) {
+	var summarize bool
 	defer func() {
-		for _, s := range a.Steps {
-			if key := toolsByName[s.Tool].writes; key == "text" || key == "value" {
-				result.log = writeSummary("batch", result)
-				break
-			}
+		if summarize {
+			result.log = writeSummary("batch", result)
 		}
 	}()
 	if len(a.Steps) == 0 {
@@ -55,6 +53,9 @@ func (e *Engine) batch(session string, a batchArgs) (result Result) {
 			e.setSeen(session, seen)
 		}
 		last = e.Call(session, client, s.Tool, args)
+		if last.log != "" {
+			summarize = true
+		}
 		if i < len(a.Steps)-1 {
 			fmt.Fprintf(&b, "%d. %s: %s\n", i+1, s.Tool, Gist(last.Text, true))
 		}
