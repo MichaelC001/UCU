@@ -226,10 +226,14 @@ func (e *Engine) admit(session, client string, tool ToolSpec, args json.RawMessa
 	}
 	if tool.admitBy == byAppOrBrowser {
 		var a urlArgs
-		if json.Unmarshal(args, &a) == nil && e.throughExtension(a) {
-			a.Through = true
-			args, err := json.Marshal(map[string]any{"app": a.App, "url": a.URL, "new_tab": a.NewTab, "through_extension": true})
-			return "", args, err
+		if json.Unmarshal(args, &a) == nil {
+			if err := checkURLScheme(a.URL); err != nil {
+				return "", args, err
+			}
+			if e.throughExtension(a) {
+				args, err := json.Marshal(map[string]any{"app": a.App, "url": a.URL, "new_tab": a.NewTab, "through_extension": true})
+				return "", args, err
+			}
 		}
 	}
 	title := ""

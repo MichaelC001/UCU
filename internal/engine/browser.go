@@ -110,6 +110,28 @@ func newTab(t target) error {
 // browser that is named can be taken to.
 func browserPage(u string) bool { return len(u) > 6 && strings.EqualFold(u[:6], "about:") }
 
+func checkURLScheme(raw string) error {
+	u := strings.TrimSpace(raw)
+	scheme, rest, ok := strings.Cut(u, ":")
+	if !ok || strings.ContainsAny(scheme, "/?#[]") || browserPage(u) {
+		return nil
+	}
+	if strings.EqualFold(scheme, "javascript") {
+		return fmt.Errorf("open_url cannot run JavaScript")
+	}
+	if strings.HasPrefix(rest, "//") {
+		return nil
+	}
+	// A bare host and port also start with a name and a colon.
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	if _, err := strconv.ParseUint(rest, 10, 16); err == nil {
+		return nil
+	}
+	return fmt.Errorf("unsupported address: use a web address or an application link with ://")
+}
+
 // withScheme adds http:// for local addresses and https:// elsewhere.
 func withScheme(u string) string {
 	if strings.Contains(u, "://") || browserPage(u) {
