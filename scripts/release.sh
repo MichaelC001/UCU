@@ -82,10 +82,20 @@ notarize() {
 		exit 1
 	fi
 }
+# stapler fetches the ticket from Apple's CloudKit; on 2026-12-17 that request timed out in
+# four of five tries from this network, so it is tried for a few minutes before giving up.
+staple() {
+	for try in 1 2 3 4 5 6 7 8 9 10; do
+		xcrun stapler staple "$1" && return
+		sleep 20
+	done
+	echo "release: stapling $1 kept failing" >&2
+	exit 1
+}
 # The app: notarized as a zip, stapled, zipped again so the download carries the ticket.
 ditto -c -k --keepParent "$app" "$out/notarize.zip"
 notarize "$out/notarize.zip"
-xcrun stapler staple "$app"
+staple "$app"
 ditto -c -k --keepParent "$app" "$out/UCU.zip"
 # The disk image, for people who download by hand: the app and a link to Applications. It is
 # notarized and stapled; with no Developer ID key on this Mac it is not signed itself.
@@ -95,7 +105,7 @@ ditto "$app" "$stage/UCU.app"
 ln -s /Applications "$stage/Applications"
 hdiutil create -volname UCU -srcfolder "$stage" -ov -format UDZO "$out/UCU.dmg" > /dev/null
 notarize "$out/UCU.dmg"
-xcrun stapler staple "$out/UCU.dmg"
+staple "$out/UCU.dmg"
 
 spctl --assess --type execute --verbose=2 "$app"
 rm -rf "$out/notarize.zip" "$out/notary.json" "$stage"
