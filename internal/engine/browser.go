@@ -139,6 +139,9 @@ func checkURLScheme(raw string) error {
 	if !ok || strings.ContainsAny(scheme, "/?#[]") || browserPage(u) {
 		return nil
 	}
+	if strings.EqualFold(scheme, "file") {
+		return fmt.Errorf("open_url does not accept file: URLs; use open_app for local files")
+	}
 	if strings.EqualFold(scheme, "javascript") {
 		return fmt.Errorf("open_url cannot run JavaScript")
 	}

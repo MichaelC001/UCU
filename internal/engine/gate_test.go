@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"ucu/internal/control"
@@ -104,6 +105,23 @@ func TestApplicationLinkApproval(t *testing.T) {
 		rules(string(deny))
 		if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil {
 			t.Fatal("denied handler was allowed")
+		}
+	}
+}
+
+func TestOpenURLRejectsLocalFiles(t *testing.T) {
+	e := New(nil)
+	for _, address := range []string{
+		"file:///local/example.txt",
+		"FiLe:/local/example.txt",
+		" file:example.txt",
+		"file://localhost/local/example.txt",
+	} {
+		for _, app := range []string{"", "Chrome"} {
+			args, _ := json.Marshal(map[string]string{"app": app, "url": address})
+			if _, _, err := e.admit("test", "test", toolsByName["open_url"], args); err == nil || !strings.Contains(err.Error(), "open_app") {
+				t.Errorf("local file %q (app %q) was not redirected to open_app: %v", address, app, err)
+			}
 		}
 	}
 }
