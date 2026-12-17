@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -213,6 +214,10 @@ func (e *Engine) waitFor(session string, a waitArgs) Result {
 	}
 	timeout = min(timeout, 60)
 	start := time.Now()
+	var deadline time.Time
+	if runtime.GOOS == "windows" && a.Gone {
+		deadline = start.Add(time.Duration(timeout * float64(time.Second)))
+	}
 	var seen target // the window last read
 	for {
 		if err := e.ended(); err != nil { // paused, the app shut off or the screen locked while it waits
@@ -227,7 +232,7 @@ func (e *Engine) waitFor(session string, a waitArgs) Result {
 				return errorResult("%s is read from screenshots only, which show no roles; wait for text", t.app.Name)
 			}
 			seen = t
-			present, desc, err = e.lookFor(t, a, quiet)
+			present, desc, err = e.lookFor(t, a, quiet, deadline)
 		case seen.win.ID != 0:
 			open, lerr := listedWindows(seen.app.PID)
 			closed = lerr == nil && !open[seen.win.ID]
@@ -257,17 +262,40 @@ func (e *Engine) waitFor(session string, a waitArgs) Result {
 	}
 }
 
+// Windows requests the entire UI Automation tree even for a short listing.
+// A running system call cannot be interrupted. Only its reader may outlive the wait.
+func waitSnapshot(t target, deadline time.Time) (*platform.Snapshot, error) {
+	if deadline.IsZero() {
+		return platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	}
+	if left := time.Until(deadline); left > 0 {
+		var snap *platform.Snapshot
+		var err error
+		done := make(chan struct{})
+		go func() {
+			snap, err = seeNodes(t)
+			close(done)
+		}()
+		select {
+		case <-done:
+			return snap, err
+		case <-time.After(left):
+		}
+	}
+	return nil, fmt.Errorf("the window did not finish loading; disappearance cannot be confirmed")
+}
+
 // lookFor reads the window once for waitFor: whether a match is there, and how it shows.
 // An app read from screenshots only (quiet) is looked at with text recognition, which
 // otherwise runs when asked for. An error is a window that could not be read.
-func (e *Engine) lookFor(t target, a waitArgs, quiet bool) (bool, string, error) {
+func (e *Engine) lookFor(t target, a waitArgs, quiet bool, deadline time.Time) (bool, string, error) {
 	if !quiet {
-		snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+		snap, err := waitSnapshot(t, deadline)
 		if err != nil {
 			return false, "", err
 		}
 		found := findMatches(snap.Nodes, a.Text, a.Role)
-		if snap.Truncated && a.Gone && len(found) == 0 {
+		if snap.Truncated && a.Gone && len(found) == 0 && deadline.IsZero() {
 			snap, err = seeNodes(t)
 			if err != nil {
 				return false, "", err
