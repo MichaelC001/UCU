@@ -96,18 +96,10 @@ func TestReplayStopsBeforeNextClick(t *testing.T) {
 	}
 }
 
-func TestReplayDocument(t *testing.T) {
-	dir := t.TempDir()
-	original := filepath.Join(dir, "first draft.txt")
-	other := filepath.Join(dir, "second draft.txt")
-	for _, path := range []string{original, other} {
-		if err := os.WriteFile(path, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const name = "document-test"
-	if !t.Run("record", func(t *testing.T) {
-		state, pid, _ := launchNotes(t, "UCU_TEST_DOCUMENT="+original, "UCU_TEST_TITLE=First")
+func recordAddBeforeRelaunch(t *testing.T, name string, env ...string) bool {
+	t.Helper()
+	return t.Run("record", func(t *testing.T) {
+		state, pid, _ := launchNotes(t, env...)
 		app := strconv.Itoa(pid)
 		add := getState(t, app).find(t, "button", "Add")
 		if out, err := exec.Command(ucuBin, "record", "start", name).CombinedOutput(); err != nil {
@@ -118,7 +110,20 @@ func TestReplayDocument(t *testing.T) {
 			t.Fatalf("stop: %s", out)
 		}
 		eventually(t, "recorded click", eq(state, "count", 1))
-	}) {
+	})
+}
+
+func TestReplayDocument(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "first draft.txt")
+	other := filepath.Join(dir, "second draft.txt")
+	for _, path := range []string{original, other} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const name = "document-test"
+	if !recordAddBeforeRelaunch(t, name, "UCU_TEST_DOCUMENT="+original, "UCU_TEST_TITLE=First") {
 		return
 	}
 	for _, tc := range []struct {
@@ -142,4 +147,38 @@ func TestReplayDocument(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReplayWindowWithoutDocument(t *testing.T) {
+	const name = "window-test"
+	const title = "UCU_TEST_TITLE=Inbox"
+	if !recordAddBeforeRelaunch(t, name, title) {
+		return
+	}
+	t.Run("unique title", func(t *testing.T) {
+		state, _, _ := launchNotes(t, title)
+		if out, err := exec.Command(ucuBin, "replay", name).CombinedOutput(); err != nil {
+			t.Fatalf("replay after relaunch: %s", out)
+		}
+		eventually(t, "replayed click", eq(state, "count", 1))
+	})
+	t.Run("duplicate title", func(t *testing.T) {
+		first, _, _ := launchNotes(t, title)
+		second, _, _ := launchNotes(t, title)
+		out, err := exec.Command(ucuBin, "replay", name).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "could not find its target") || !eq(first, "count", 0)() || !eq(second, "count", 0)() {
+			t.Fatalf("ambiguous window accepted: %s", out)
+		}
+	})
+	t.Run("document with same title", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "Inbox")
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		state, _, _ := launchNotes(t, title, "UCU_TEST_DOCUMENT="+path)
+		out, err := exec.Command(ucuBin, "replay", name).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "could not find its target") || !eq(state, "count", 0)() {
+			t.Fatalf("a document took the place of the recorded window: %s", out)
+		}
+	})
 }

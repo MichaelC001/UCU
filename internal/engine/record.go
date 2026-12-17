@@ -398,7 +398,7 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 		return app, win, err
 	}
 	for _, a := range apps {
-		if appKey(a) != m.App || (m.Document == "" && a.PID != m.PID) {
+		if appKey(a) != m.App {
 			continue
 		}
 		wins, err := platform.Windows(a.PID)
@@ -410,10 +410,10 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 				continue
 			}
 			same := a.PID == m.PID && w.ID == m.WindowID
-			if m.Document == "" && !same {
+			if m.Document == "" && !same && (m.Window == "" || w.Title != m.Window) {
 				continue
 			}
-			if m.Document != "" && platform.AXWindowDocument(a.PID, w.ID) != m.Document {
+			if platform.AXWindowDocument(a.PID, w.ID) != m.Document {
 				continue
 			}
 			if same {
@@ -424,13 +424,19 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 		}
 	}
 	if matches > 1 {
+		if m.Document == "" {
+			return app, win, fmt.Errorf("several windows are named %q; leave only the intended one open", m.Window)
+		}
 		return app, win, fmt.Errorf("several windows show the recorded document %q; leave only the intended one open", m.Window)
 	}
 	if matches == 1 {
 		return app, win, nil
 	}
 	if m.Document == "" {
-		return app, win, fmt.Errorf("the original window %q is gone and no document path was recorded. Check the document and complete this step manually before continuing", m.Window)
+		if m.Window == "" {
+			return app, win, errors.New("the original window had no title or document path. Check the window and complete this step manually before continuing")
+		}
+		return app, win, fmt.Errorf("open the recorded window %q before resuming", m.Window)
 	}
 	return app, win, fmt.Errorf("open the original document for %q before resuming", m.Window)
 }
