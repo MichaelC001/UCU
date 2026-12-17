@@ -39,6 +39,11 @@ $window.Controls.AddRange(@($button,$edit))
 					if mark == nil || mark.Label != "Save" || full && mark.Document != first {
 						t.Fatalf("did not record the document: %+v", mark)
 					}
+					if !full {
+						if _, err := e.Locate(*mark); err == nil {
+							t.Error("a document title alone was accepted in the original window")
+						}
+					}
 					return
 				}
 				found, err := e.Locate(*mark)
@@ -52,5 +57,19 @@ $window.Controls.AddRange(@($button,$edit))
 			})
 		}
 		mark = nil
+	}
+}
+
+func TestReplayOriginalForm(t *testing.T) {
+	e, _ := testEngine(t)
+	f := startForm(t)
+	args, _ := json.Marshal(onWindow(f.pid, f.window, map[string]any{"target": "Save row"}))
+	mark := markFor(args)
+	if mark == nil || mark.Label != "Save row" {
+		t.Fatalf("button not recorded: %+v", mark)
+	}
+	found, err := e.Locate(*mark)
+	if err != nil || found["element"] == nil {
+		t.Fatalf("cannot replay in the same form: %v, %v", found, err)
 	}
 }

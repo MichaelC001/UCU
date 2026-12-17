@@ -59,11 +59,11 @@ func AXWebURL(pid int, wid uint32, id int) string {
 }
 
 // AXWindowDocument returns the local file represented by a window, when supplied.
-func AXWindowDocument(pid int, wid uint32) string {
+func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 	if Quiet(pid) {
-		return ""
+		return "", false
 	}
-	return takeString(C.ucu_ax_window_document(C.int(pid), C.uint32_t(wid)))
+	return takeString(C.ucu_ax_window_document(C.int(pid), C.uint32_t(wid))), false
 }
 
 // AXWindowPresent reports whether the app has an accessibility element for a window.

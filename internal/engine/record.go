@@ -36,6 +36,8 @@ type Mark struct {
 	Label    string  `json:"label,omitempty"`
 	RX       float64 `json:"rx"` // element center relative to the window, in points
 	RY       float64 `json:"ry"`
+
+	UnverifiedDocument bool `json:"unverified_document,omitempty"`
 	// Secure includes input whose destination was not identified.
 	Secure bool  `json:"secure,omitempty"`
 	From   *Mark `json:"from,omitempty"`
@@ -124,8 +126,8 @@ func markFor(raw json.RawMessage) *Mark {
 	if err != nil {
 		return nil
 	}
-	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title, WindowID: t.win.ID,
-		Document: recordedDocument(t.app, t.win)}
+	m := &Mark{App: appKey(t.app), Name: t.app.Name, PID: t.app.PID, Window: t.win.Title, WindowID: t.win.ID}
+	m.Document, m.UnverifiedDocument = recordedDocument(t.app, t.win)
 	if a.From != 0 || a.To != 0 {
 		var rows map[int]*rowText
 		endpoint := func(id flexInt) *Mark {
@@ -392,12 +394,15 @@ func (e *Engine) Locate(m Mark) (map[string]any, error) {
 	return out, nil
 }
 
-// An editor can switch documents without changing the process, window or title.
-// On Windows only known non-document apps may reuse a window without a file path.
+// Only known non-document apps can match a replacement Windows window by title alone.
 func titleOnlyApp(a platform.App) bool {
 	id := strings.ToLower(a.BundleID)
 	switch id {
-	case "weixin.exe", "wechat.exe", "wechatappex.exe", "systemsettings.exe", "calculatorapp.exe",
+	case "explorer.exe", "taskmgr.exe", "systemsettings.exe", "calculatorapp.exe", "control.exe",
+		"systempropertiesadvanced.exe", "systempropertiescomputername.exe", "systempropertiesprotection.exe",
+		"systempropertiesremote.exe", "systempropertiesperformance.exe",
+		"weixin.exe", "wechat.exe", "wechatappex.exe", "qq.exe", "tim.exe", "wxwork.exe", "wecom.exe",
+		"dingtalk.exe", "feishu.exe", "lark.exe",
 		"ms-teams.exe", "slack.exe", "discord.exe", "telegram.exe", "whatsapp.exe", "outlook.exe",
 		"olk.exe", "opera.exe", "arc.exe", "chromium.exe", "zen.exe":
 		return true
@@ -405,17 +410,33 @@ func titleOnlyApp(a platform.App) bool {
 	return slices.Contains(browserIDs, id)
 }
 
-func recordedDocument(a platform.App, w platform.Window) string {
+// A tab switch can change the document without changing the process, window or title.
+func recordedDocument(a platform.App, w platform.Window) (path string, unverified bool) {
 	if runtime.GOOS == "windows" && titleOnlyApp(a) {
-		return ""
+		return "", false
 	}
-	return platform.AXWindowDocument(a.PID, w.ID)
+	path, unverified = platform.AXWindowDocument(a.PID, w.ID)
+	if runtime.GOOS != "windows" || path != "" || unverified {
+		return path, unverified
+	}
+	id := strings.ToLower(a.BundleID)
+	switch id {
+	case "notepad.exe", "notepad++.exe", "wordpad.exe", "winword.exe", "excel.exe", "powerpnt.exe",
+		"wps.exe", "et.exe", "wpp.exe", "soffice.bin", "sublime_text.exe", "acrord32.exe", "acrobat.exe":
+		return "", true
+	}
+	return "", slices.Contains(codeEditorIDs, id) || filepath.Ext(w.Title) != ""
 }
 
 func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 	var app platform.App
 	var win platform.Window
 	matches := 0
+	needsDocument := fmt.Errorf("could not verify the document for %q. Check the file and complete this step manually before continuing", m.Window)
+	if m.UnverifiedDocument {
+		return app, win, needsDocument
+	}
+	var uncertain bool
 	apps, err := platform.Apps()
 	if err != nil {
 		return app, win, err
@@ -423,9 +444,6 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 	for _, a := range apps {
 		if appKey(a) != m.App {
 			continue
-		}
-		if runtime.GOOS == "windows" && m.Document == "" && !titleOnlyApp(a) {
-			return app, win, fmt.Errorf("the recording has no verified document path for %q. Check the file and complete this step manually before continuing", m.Window)
 		}
 		wins, err := platform.Windows(a.PID)
 		if err != nil {
@@ -439,7 +457,16 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 			if m.Document == "" && !same && (m.Window == "" || w.Title != m.Window) {
 				continue
 			}
-			if recordedDocument(a, w) != m.Document {
+			if runtime.GOOS == "windows" && m.Document == "" && !same && !titleOnlyApp(a) {
+				uncertain = true
+				continue
+			}
+			path, unverified := recordedDocument(a, w)
+			if unverified {
+				uncertain = true
+				continue
+			}
+			if path != m.Document {
 				continue
 			}
 			if same {
@@ -457,6 +484,9 @@ func locateRecordedWindow(m Mark) (platform.App, platform.Window, error) {
 	}
 	if matches == 1 {
 		return app, win, nil
+	}
+	if uncertain {
+		return app, win, needsDocument
 	}
 	if m.Document == "" {
 		if m.Window == "" {

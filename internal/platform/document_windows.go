@@ -205,40 +205,40 @@ func closeQuestion(h hwnd) {
 
 // AXWindowDocument uses only the current window. A command line or a list of
 // process-wide file handles cannot identify the active tab after a switch.
-func AXWindowDocument(pid int, wid uint32) string {
+func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 	h, err := windowFor(pid, wid)
 	if err != nil || Quiet(pid) {
-		return ""
+		return "", true
 	}
 	title := h.title()
 	if path := documentPath(strings.TrimSuffix(strings.TrimPrefix(title, "*"), " - Notepad++")); path != "" {
-		return path
+		return path, false
 	}
 	c, err := automation()
 	if err != nil {
-		return ""
+		return "", true
 	}
 	root, err := c.fromWindow(h)
 	if err != nil {
-		return ""
+		return "", true
 	}
 	defer root.release()
 	req, err := c.cacheRequest(treeScopeSubtree, []int{propControlType, propIsSelected, propHelpText, propName})
 	if err != nil {
-		return ""
+		return "", true
 	}
 	defer req.release()
 	tree, err := c.cache(root, req)
 	if err != nil {
-		return ""
+		return "", true
 	}
 	defer tree.release()
-	var path string
-	var selected, ambiguous bool
+	var selected, ambiguous, hasDocument bool
 	var visit func(*comObject)
 	visit = func(el *comObject) {
 		kind := cachedProp(el, propControlType)
 		tab := kind.i4() == ctTabItem
+		hasDocument = hasDocument || tab || kind.i4() == ctDocument
 		kind.clear()
 		if tab {
 			state := cachedProp(el, propIsSelected)
@@ -268,9 +268,9 @@ func AXWindowDocument(pid int, wid uint32) string {
 	}
 	visit(tree)
 	if ambiguous || h.title() != title {
-		return ""
+		return "", true
 	}
-	return path
+	return path, path == "" && hasDocument
 }
 
 func documentPath(text string) string {
