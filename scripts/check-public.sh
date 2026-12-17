@@ -115,8 +115,8 @@ pre-push)
 	;;
 files|archive)
 	mode=$1
-	# Go binaries join adjacent string constants. These two printable runs are not addresses.
-	allowed="$allowed"'|^\.@breakclassconst\.apng\.avif\.docx\.flac\.html\.jfif\.jpeg\.opus\.pptx\.text\.tiff\.wasm\.weba\.webm\.webp\.xlsx$|^%vinput_monitoring_watchUserNotificationCenterbrowser@openai-bundledcodex-integration\.jsonreflectlite\.Value\.Elemreflect\.Value\.MapIndexreflect\.MapIter\.SetKeyunexpected$'
+	# Go binaries join adjacent string constants. These printable runs are not addresses.
+	allowed="$allowed"'|^\.@breakclassconst\.apng\.avif\.docx\.flac\.html\.jfif\.jpeg\.opus\.pptx\.text\.tiff\.wasm\.weba\.webm\.webp\.xlsx$|^%vinput_monitoring_watchUserNotificationCenterbrowser@openai-bundledcodex-integration\.json(reflectlite\.Value\.Elemreflect\.Value\.MapIndexreflect\.MapIter\.SetKeyunexpected)?$'
 	load_personal
 	shift
 	if [ $# = 0 ]; then
