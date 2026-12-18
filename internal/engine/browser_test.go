@@ -39,3 +39,17 @@ func TestExtensionPageRequiresExpectedAddress(t *testing.T) {
 		t.Error("did not recognize the extensions page")
 	}
 }
+
+// Fresh Chrome profiles open a browser welcome page before their normal tabs are available.
+func TestBrowserOnboardingOnlyMatchesInternalPages(t *testing.T) {
+	for _, page := range []string{"chrome://intro/", "chrome://welcome/", "edge://fre/"} {
+		if !browserOnboarding(page) {
+			t.Errorf("%s should wait for the user's welcome choice", page)
+		}
+	}
+	for _, page := range []string{"chrome://newtab/", "chrome://extensions/", "https://welcome/"} {
+		if browserOnboarding(page) {
+			t.Errorf("%s should not be treated as browser onboarding", page)
+		}
+	}
+}

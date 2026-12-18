@@ -3,46 +3,39 @@ package engine
 import (
 	"context"
 	"errors"
+	"sort"
+	"strings"
 	"time"
 
 	"ucu/internal/platform"
 )
 
 // OpenExtensionPage handles the user's click on Open Extensions. Chrome's startup
-// URL filter discarded chrome://extensions on Windows (2026-12-18). Use the selected
-// browser's address bar once it has a window.
+// URL filter discarded chrome://extensions on Windows (2026-12-18). Wait for a
+// browser window with a usable toolbar, including after first-run onboarding.
 func (e *Engine) OpenExtensionPage(ctx context.Context, app platform.AppInfo, page string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	open := e.For(ctx, false)
 	open.userExtensionPage = true
 	if err := open.ended(); err != nil {
 		return err
 	}
-	t, err := targetNoReopen(app.Path, "")
-	if err != nil {
-		var ambiguous severalError
-		if errors.As(err, &ambiguous) {
-			return err
-		}
-		err = open.inUserPause(func() error {
+	running, t := extensionBrowserWindow(app.Path)
+	if !running {
+		if err := open.inUserPause(func() error {
 			_, _, err := platform.LaunchApp(app.Path)
 			return err
-		})
-		if err != nil {
+		}); err != nil {
 			return err
 		}
 	}
-	for deadline := time.Now().Add(4 * time.Second); t.win.ID == 0; {
+	for t.win.ID == 0 {
 		if err := open.ended(); err != nil {
 			return err
 		}
-		t, err = targetNoReopen(app.Path, "")
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			return err
-		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(300 * time.Millisecond)
+		_, t = extensionBrowserWindow(app.Path)
 	}
 	const session = "open-extension-page"
 	turn := open.turnOf(appKey(t.app))
@@ -56,4 +49,47 @@ func (e *Engine) OpenExtensionPage(ctx context.Context, app platform.AppInfo, pa
 		return errors.New(result.Text)
 	}
 	return nil
+}
+
+func extensionBrowserWindow(path string) (running bool, chosen target) {
+	apps, _ := platform.Apps()
+	windows, _ := platform.OpenWindows()
+	var candidates []target
+	for _, app := range apps {
+		if !strings.EqualFold(app.Path, path) {
+			continue
+		}
+		running = true
+		for _, w := range windows[app.PID] {
+			if !w.Popup && usableWindow(w) {
+				candidates = append(candidates, target{app: app, win: w, view: NewView(w.X, w.Y, w.W, w.H)})
+			}
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := candidates[i].win, candidates[j].win
+		if a.Onscreen != b.Onscreen {
+			return a.Onscreen
+		}
+		return a.Order < b.Order
+	})
+	for _, t := range candidates {
+		if t.reached(nil) != nil {
+			continue
+		}
+		snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+		if err != nil {
+			continue
+		}
+		if pages := topLevelPages(snap.Nodes); len(pages) > 0 {
+			page := platform.AXWebURL(t.app.PID, t.win.ID, pages[0].ID)
+			if browserOnboarding(page) {
+				return running, target{}
+			}
+		}
+		if addressField(snap.Nodes) != nil && len(browserTabIDs(snap.Nodes)) > 0 {
+			return running, t
+		}
+	}
+	return running, target{}
 }

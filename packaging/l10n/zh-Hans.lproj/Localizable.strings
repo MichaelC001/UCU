@@ -99,6 +99,7 @@
 "Chrome Extensions" = "Chrome 扩展程序";
 "Browser Extensions" = "浏览器扩展程序";
 "Browser Extension" = "浏览器扩展程序";
+"Checking Extension…" = "正在检查…";
 "Extension Connected" = "已连接";
 "Not Connected" = "未连接";
 "Needs Refresh" = "需要刷新";

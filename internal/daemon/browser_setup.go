@@ -171,6 +171,7 @@ func (d *daemon) browserSetupAction(action string) {
 	case action == "launch":
 		_, _, err = platform.LaunchApp(target.info.Path)
 	case action == "manual":
+		log.Printf("opening browser extensions in %s", target.info.Name)
 		var folder string
 		folder, err = prepareBrowserExtension()
 		if err == nil {
@@ -330,7 +331,7 @@ The user asked UCU to set up its browser extension in %s. Use only UCU's desktop
 Use %q as the app when opening or operating this browser. Open %s with open_url and new_tab=true. If the browser has just started and shows a different page, you can open that address again once its window is ready.
 If an optional welcome or browser sign-in screen gets in the way, you can skip or dismiss it and continue in the same browser. Installing the extension needs no account or sync.
 %s
-If a folder chooser opens, it belongs to the browser. Read the browser window to find it and select this exact folder: %q.
+If a folder chooser opens, use the window reported by the click result. The chooser may belong to a separate browser process. If the app name or path matches several processes, use the reported window numbers to find the chooser, and pass its numeric process ID as app and its window number as window. Select this exact folder: %q.
 In Edge, Developer mode may be under the left sidebar menu. Leave Developer mode enabled. Keep the setup in the extension page and its folder chooser once the browser is ready.
 Respect all permission prompts and stop if denied. Do not interact with other extensions, tabs, or apps. Stop once UCU is loaded and enabled.
 `, target.info.Name, target.info.Path, target.Page, steps, filepath.Clean(folder)))
