@@ -73,7 +73,7 @@ func soleRequester(logged string, pattern *regexp.Regexp) (pid int, several bool
 func logged(d platform.SysDialog) bool { return d.Owner == "SecurityAgent" || d.Owner == "coreautha" }
 
 func (c *Controller) setRequester(s *sysSeen, pid int) {
-	origin, env := originOf(pid)
+	origin, env := sysOriginOf(pid)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.env = env

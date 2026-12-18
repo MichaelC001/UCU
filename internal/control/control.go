@@ -84,6 +84,7 @@ type Controller struct {
 	callers     map[string]int // session -> the process its calls came from
 	watching    bool           // the system dialog watcher runs
 	dialogs     map[uint32]*sysSeen
+	autoDialogs map[uint32]*sysAuto // per-window auto-fill/busy state kept across reconnects until the window closes
 	rules       []Rule
 	rulesLoaded bool
 	hosted      map[uint32]*hostedRead // what hosted dialogs' pictures said
@@ -113,7 +114,7 @@ func New() *Controller {
 		session: map[string]bool{}, declined: map[string]time.Time{},
 		payments: map[string]grant{}, asking: map[string]*pending{}, waiting: map[string]*pending{},
 		once: map[string]grant{}, handed: map[string]handed{}, names: map[string]string{}, subs: map[*Subscription]struct{}{}, callers: map[string]int{},
-		dialogs: map[uint32]*sysSeen{}, hosted: map[uint32]*hostedRead{}, activity: map[string]activity{},
+		dialogs: map[uint32]*sysSeen{}, autoDialogs: map[uint32]*sysAuto{}, hosted: map[uint32]*hostedRead{}, activity: map[string]activity{},
 	}
 	c.reload()
 	return c

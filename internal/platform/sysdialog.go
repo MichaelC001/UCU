@@ -11,6 +11,7 @@ import "C"
 import (
 	"encoding/json"
 	"errors"
+	"sync"
 )
 
 // SystemDialogOwners are the system processes whose dialogs ask the user something.
@@ -52,4 +53,35 @@ func FillSystemDialog(d SysDialog, secret string) error {
 		return errors.New("the dialog has no password field that takes it")
 	}
 	return nil
+}
+
+// WatchDialogInput passively watches for non-UCU clicks on a dialog window, Escape / Cmd+.,
+// or keys sent to the dialog process.
+func WatchDialogInput(pid int, wid uint32) (touched func() bool, stop func()) {
+	h := C.ucu_watch_dialog_input_start(C.int(pid), C.uint32_t(wid))
+	if h == 0 {
+		return func() bool { return false }, func() {}
+	}
+	var mu sync.Mutex
+	stopped, seen := false, false
+	return func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if !stopped && C.ucu_watch_dialog_input_touched(h) != 0 {
+				seen = true
+			}
+			return seen
+		}, func() {
+			mu.Lock()
+			if stopped {
+				mu.Unlock()
+				return
+			}
+			if C.ucu_watch_dialog_input_touched(h) != 0 {
+				seen = true
+			}
+			stopped = true
+			mu.Unlock()
+			C.ucu_watch_dialog_input_stop(h)
+		}
 }

@@ -47,6 +47,7 @@ internal/
     requests.go              等用户处理的事：Mac 面板和接入方共用的请求、订阅、回答；等它的调用都放弃了就撤回
     system.go                系统弹窗：巡检发现、每个框各自的后台任务、发给接入方的卡片
     sysorigin.go             系统弹窗的请求者：从系统日志找，只认唯一的一个
+    sysauth_darwin.go / sysauth_other.go  从 Mac 的实时认证日志辨别系统密码框是验证通过、被拒还是被用户取消
     sysanswer.go             执行接入方的答复：按按钮、填密码、看框是否接受
     hosted.go                系统设置里没有界面元素的密码框：从截图识别、重读、真实键盘填写
     rules.go                 始终允许的规则和共用的密码：钥匙串存取、自动填入

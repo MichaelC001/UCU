@@ -338,7 +338,7 @@ func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 
 // fillHosted types the password and presses the button, into the dialog as it is now and
 // only while it is still there: a password goes nowhere else.
-func (c *Controller) fillHosted(d platform.SysDialog, press, password string) int {
+func (c *Controller) fillHosted(d platform.SysDialog, press, password, requesterPath string, strict bool) int {
 	for tries := 0; tries < 2; tries++ {
 		now, st := c.rereadHosted(d)
 		if st != hostedShown {
@@ -366,10 +366,17 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) in
 		if !ok || c.hooks.RealInput == nil {
 			return fillFailed
 		}
+		touched, stopInput := watchDialogInput(d.PID, d.Window)
+		finishAuth, closeAuth := watchDialogAuth(d.Owner, requesterPath)
 		err := c.hooks.RealInput(d, [][2]float64{{d.FieldX, d.FieldY}, {b.X, b.Y}}, password)
 		if err == nil {
-			return c.hostedOutcome(d)
+			res := c.hostedOutcome(d, strict, touched, finishAuth)
+			closeAuth()
+			stopInput()
+			return res
 		}
+		closeAuth()
+		stopInput()
 		log.Printf("filling a dialog: %v", err)
 		if !errors.Is(err, ErrDialogMoved) {
 			return fillFailed
@@ -383,19 +390,19 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) in
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
 // It shows nothing that says it is busy, so one still there after the check had time did
 // not take it.
-func (c *Controller) hostedOutcome(d platform.SysDialog) int {
+func (c *Controller) hostedOutcome(d platform.SysDialog, strict bool, touched func() bool, finishAuth func() authOutcome) int {
 	var lost time.Time
 	for start := time.Now(); time.Since(start) < 8*time.Second || (!lost.IsZero() && time.Since(start) < 10*time.Second); time.Sleep(500 * time.Millisecond) {
 		_, st := c.rereadHosted(d)
 		switch {
 		case st == hostedAbsent:
-			return fillGone
+			return verifyDialogGone(d, strict, touched(), finishAuth())
 		case st == hostedShown:
 			lost = time.Time{}
 		case lost.IsZero():
 			lost = time.Now()
 		case time.Since(lost) >= hostedGone:
-			return fillGone
+			return verifyDialogGone(d, strict, touched(), finishAuth())
 		}
 	}
 	return fillRejected

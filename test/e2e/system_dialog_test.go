@@ -208,6 +208,81 @@ func TestSystemDialogStuck(t *testing.T) {
 	endedAs(t, result, "refused 1")
 }
 
+// Disconnecting and reconnecting the requests client while an invalidated stored password is
+// being rejected must not auto-fill the same dialog a second time.
+func TestSystemDialogReconnectNoRefill(t *testing.T) {
+	useStandIn(t)
+	result := filepath.Join(work, "reconnect-result")
+	p := newRelay(t)
+	p.nextOf(t, "snapshot")
+	passDialog(t, "right", result)
+	req := p.nextOf(t, "request.opened").Request
+	if r := p.answer(t, req.ID, req.action(t, "always"), "right"); !r.OK {
+		t.Fatalf("right password: %+v", r)
+	}
+	endedAs(t, result, "accepted")
+	p.nextOf(t, "request.closed")
+
+	// Launch a dialog whose password changed and that stays stuck for 4 s after the first refusal.
+	d := passDialog(t, "changed", result, "UCU_TEST_STUCK=4")
+	endedAs(t, result, "refused 1")
+
+	// Disconnect the only subscriber, wait for the daemon's watcher to forget dialogs, then reconnect.
+	_ = p.stdin.Close()
+	for range p.events {
+	}
+	time.Sleep(1500 * time.Millisecond)
+
+	p2 := newRelay(t)
+	p2.nextOf(t, "snapshot")
+	ev := p2.nextOf(t, "request.opened")
+	if !ev.Request.PasswordRejected {
+		t.Errorf("reconnected client was not told the password was rejected: %+v", ev.Request)
+	}
+	endedAs(t, result, "refused 1")
+	for _, item := range vaultItems() {
+		if exec.Command("security", "find-generic-password", "-s", item, "-a", "ucu").Run() == nil {
+			t.Errorf("%s is still in the keychain", item)
+		}
+	}
+	d.close()
+}
+
+// A wrong password submitted with "Always Allow" followed immediately by cancelling the
+// dialog must not be saved into the keychain.
+func TestSystemDialogAlwaysCancelDoesNotSave(t *testing.T) {
+	useStandIn(t)
+	result := filepath.Join(work, "cancel-result")
+	p := newRelay(t)
+	p.nextOf(t, "snapshot")
+
+	d := passDialog(t, "right", result)
+	req := p.nextOf(t, "request.opened").Request
+	ansDone := make(chan relayEvent, 1)
+	go func() {
+		ansDone <- p.answer(t, req.ID, req.action(t, "always"), "wrong")
+	}()
+	endedAs(t, result, "refused 1")
+	// Cancel/close the dialog 250 ms after refusal (well within the old 2 s poll window).
+	time.Sleep(250 * time.Millisecond)
+	d.close()
+	<-ansDone
+	p.nextOf(t, "request.closed")
+
+	for _, item := range vaultItems() {
+		if exec.Command("security", "find-generic-password", "-s", item, "-a", "ucu").Run() == nil {
+			t.Errorf("wrong password rule %s was saved into the keychain after cancel", item)
+		}
+	}
+	// A subsequent dialog must ask the user rather than auto-filling "wrong".
+	d2 := passDialog(t, "right", result)
+	ev := p.nextOf(t, "request.opened")
+	if ev.Request.PasswordRejected {
+		t.Fatalf("unexpected auto-fill of cancelled wrong password: %+v", ev.Request)
+	}
+	d2.close()
+}
+
 // A dialog that cannot be pictured does not say it has a picture, and says so once it can.
 func TestSystemDialogPicture(t *testing.T) {
 	useStandIn(t)

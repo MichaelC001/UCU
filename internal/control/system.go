@@ -14,6 +14,17 @@ import (
 
 const sysLifetime = 24 * time.Hour
 
+// Variables for tests.
+var (
+	fillSysDialog  = platform.FillSystemDialog
+	pressSysDialog = platform.PressSystemDialog
+	keychainGet    = platform.KeychainGet
+	keychainSet    = platform.KeychainSet
+	keychainDelete = platform.KeychainDelete
+	sysOriginOf    = originOf
+	dialogPic      = dialogPicture
+)
+
 // The system processes whose dialogs subscribers hear about. UCU_SYSTEM_DIALOG_OWNERS replaces
 // them in tests, which use a stand-in that takes a known password.
 func sysOwners() []string {
@@ -43,6 +54,17 @@ var (
 
 // Interpreters run whatever they are given, so a rule for one covers any script.
 var interpreters = []string{"osascript", "sudo", "python", "python3", "node", "ruby", "perl", "bash", "sh", "zsh", "swift", "osacompile"}
+
+// sysAuto tracks password fills per dialog window id across subscriber reconnects and
+// transient scan misses, until the window actually disappears, so an invalidated or
+// already-tried password is never auto-filled twice on the same dialog.
+type sysAuto struct {
+	pid      int
+	filling  bool
+	tried    bool
+	rejected bool
+	claimed  time.Time
+}
 
 // sysSeen is a dialog the watcher found. c.mu guards its fields, and those of its
 // sysRequest. Its request is offered, expired and offered anew by its own follow; the scan
@@ -127,9 +149,9 @@ func (c *Controller) forgetDialogs() {
 func (c *Controller) scanDialogs() {
 	found := map[uint32]platform.SysDialog{}
 	unread := map[uint32]bool{}
-	listed := map[uint32]bool{}
-	for _, d := range platform.SystemDialogs(sysOwners()) {
-		listed[d.Window] = true
+	listed := map[uint32]int{}
+	for _, d := range sysDialogs(sysOwners()) {
+		listed[d.Window] = d.PID
 		if d.Unread {
 			unread[d.Window] = true
 			continue
@@ -148,8 +170,13 @@ func (c *Controller) scanDialogs() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id := range c.hosted {
-		if !listed[id] {
+		if _, ok := listed[id]; !ok {
 			delete(c.hosted, id)
+		}
+	}
+	for id, a := range c.autoDialogs {
+		if pid, ok := listed[id]; (!ok || pid != a.pid) && !a.filling {
+			delete(c.autoDialogs, id)
 		}
 	}
 	for id, s := range c.dialogs {
@@ -193,6 +220,11 @@ func (c *Controller) follow(s *sysSeen) {
 	c.mu.Unlock()
 	if traced {
 		c.traceRequester(s)
+		c.mu.Lock()
+		if r := s.req; r != nil && !r.ended && !s.answering() && s.path != "" {
+			c.refreshCard(r, r.req.PasswordRejected)
+		}
+		c.mu.Unlock()
 	}
 	c.checkPicture(s)
 	for {
@@ -204,15 +236,25 @@ func (c *Controller) follow(s *sysSeen) {
 		var auto, picture bool
 		var expired *pending
 		r := s.req
+		a := c.autoDialogs[s.dialog.Window]
+		if a != nil && a.pid != s.dialog.PID {
+			a = nil
+		}
 		switch {
-		case r == nil && s.answering():
-			// Its rule has just filled it, and the scan has yet to see it go: offered now, the
-			// user was asked about a dialog that was no longer there.
+		case r == nil && (s.answering() || (a != nil && (a.filling || (!a.claimed.IsZero() && time.Since(a.claimed) < claimWindow)))):
+			// Its rule is filling it or has just filled it, and the scan has yet to see it
+			// go: wait rather than double-filling or asking about a dialog about to close.
 		case r == nil:
-			if !s.tried && s.path != "" && c.ruleFor(s) != nil {
+			alreadyTried := s.tried || (a != nil && a.tried)
+			if !alreadyTried && s.path != "" && c.ruleFor(s) != nil {
 				s.tried, auto = true, true
+				if c.autoDialogs == nil {
+					c.autoDialogs = map[uint32]*sysAuto{}
+				}
+				c.autoDialogs[s.dialog.Window] = &sysAuto{pid: s.dialog.PID, filling: true, tried: true}
 			} else {
-				c.openSystem(s, false)
+				s.tried = true
+				c.openSystem(s, a != nil && a.rejected)
 			}
 		case r.ended:
 		case time.Now().After(r.req.ExpiresAt):
@@ -333,7 +375,7 @@ func (c *Controller) checkPicture(s *sysSeen) {
 	c.mu.Lock()
 	d := s.dialog
 	c.mu.Unlock()
-	_, err := dialogPicture(d, dialogTitle(d))
+	_, err := dialogPic(d, dialogTitle(d))
 	c.setPicture(s, err == nil)
 }
 

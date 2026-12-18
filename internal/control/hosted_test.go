@@ -166,8 +166,10 @@ func TestSoleRequester(t *testing.T) {
 // for user idle), fillHosted re-reads the dialog at its new position and types into the
 // updated password field coordinates; a failure after input started is never retried.
 func TestFillHostedRereadsAfterDialogMoves(t *testing.T) {
-	oldDlg, oldParse := sysDialogs, parseHostedFn
-	t.Cleanup(func() { sysDialogs, parseHostedFn = oldDlg, oldParse })
+	oldDlg, oldParse, oldInput, oldAuth := sysDialogs, parseHostedFn, watchDialogInput, watchDialogAuth
+	t.Cleanup(func() { sysDialogs, parseHostedFn, watchDialogInput, watchDialogAuth = oldDlg, oldParse, oldInput, oldAuth })
+	watchDialogInput = func(int, uint32) (func() bool, func()) { return func() bool { return false }, func() {} }
+	watchDialogAuth = func(string, string) (func() authOutcome, func()) { return func() authOutcome { return authAccepted }, func() {} }
 
 	y, gone := 100.0, false
 	makeDialog := func(curY float64) platform.SysDialog {
@@ -201,7 +203,7 @@ func TestFillHostedRereadsAfterDialogMoves(t *testing.T) {
 		gone = true
 		return nil
 	}
-	if res := c.fillHosted(makeDialog(100), "解锁", "secret"); res != fillGone {
+	if res := c.fillHosted(makeDialog(100), "解锁", "secret", "", true); res != fillGone {
 		t.Fatalf("fillHosted after move = %d, want fillGone (%d)", res, fillGone)
 	}
 	if len(seen) != 2 || seen[0][1] != 329.5 || seen[1][1] != 366.5 {
@@ -214,7 +216,7 @@ func TestFillHostedRereadsAfterDialogMoves(t *testing.T) {
 		seen = append(seen, pts[0])
 		return errors.New("the dialog moved or changed during input")
 	}
-	if res := c.fillHosted(makeDialog(137), "解锁", "secret"); res != fillFailed || len(seen) != 1 {
+	if res := c.fillHosted(makeDialog(137), "解锁", "secret", "", true); res != fillFailed || len(seen) != 1 {
 		t.Fatalf("mid-input move: res=%d attempts=%d (want fillFailed, 1)", res, len(seen))
 	}
 }

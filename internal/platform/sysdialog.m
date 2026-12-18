@@ -29,7 +29,7 @@ static NSString *ucu_sd_button_label(AXUIElementRef e, BOOL *unread) {
     return [t isEqual:@"帮助"] || [t isEqual:@"Help"] ? nil : t;
 }
 
-static void ucu_sd_walk(AXUIElementRef e, NSMutableArray *texts, NSMutableArray *buttons, BOOL *secure, BOOL *unread, int depth) {
+static void ucu_sd_walk(AXUIElementRef e, NSMutableArray *texts, NSMutableArray *buttons, BOOL *secure, BOOL *secureEmpty, BOOL *unread, int depth) {
     if (depth > 8) return;
     NSString *role = ucu_sd_attr(e, kAXRoleAttribute, unread);
     if ([role isEqual:@"AXStaticText"]) {
@@ -40,8 +40,17 @@ static void ucu_sd_walk(AXUIElementRef e, NSMutableArray *texts, NSMutableArray 
         if (t.length) [buttons addObject:@{@"title": t, @"enabled": ucu_sd_attr(e, kAXEnabledAttribute, unread) ?: @YES}];
     } else if ([ucu_sd_attr(e, kAXSubroleAttribute, unread) isEqual:@"AXSecureTextField"]) {
         *secure = YES;
+        // NSSecureTextField masks AXValue with bullet placeholders (U+F79A) and does not expose
+        // AXNumberOfCharacters (verified on macOS 27.2, 2026-12-18). Check only whether it is empty.
+        id v = ucu_sd_attr(e, kAXValueAttribute, unread);
+        if ([v isKindOfClass:NSString.class]) {
+            *secureEmpty = [(NSString *)v length] == 0;
+        } else {
+            id count = ucu_sd_attr(e, kAXNumberOfCharactersAttribute, unread);
+            if ([count isKindOfClass:NSNumber.class]) *secureEmpty = [count intValue] == 0;
+        }
     }
-    for (id c in ucu_sd_attr(e, kAXChildrenAttribute, unread) ?: @[]) ucu_sd_walk((__bridge AXUIElementRef)c, texts, buttons, secure, unread, depth + 1);
+    for (id c in ucu_sd_attr(e, kAXChildrenAttribute, unread) ?: @[]) ucu_sd_walk((__bridge AXUIElementRef)c, texts, buttons, secure, secureEmpty, unread, depth + 1);
 }
 
 // Owners whose password dialogs show no elements. UCU_HOSTED_DIALOG_OWNERS adds a stand-in in tests.
@@ -108,7 +117,7 @@ static BOOL ucu_sd_lookup(int pid, uint32_t wid, int found) {
 }
 
 // Dialogs owned by the named processes, on any Space (one can wait unnoticed on another
-// desktop), as JSON. A password's own text is never read.
+// desktop), as JSON. A password's characters are never returned or logged.
 char *ucu_system_dialogs(const char *owners_json) {
     UCU_POOL;
     NSArray *owners = ucu_json_parse(owners_json);
@@ -150,14 +159,14 @@ char *ucu_system_dialogs(const char *owners_json) {
         if (ucu_hosted_window_in(list, pid, wid, NULL) || ucu_sd_lookup(pid, wid, -1)) continue;
         NSMutableArray *texts = [NSMutableArray array], *buttons = [NSMutableArray array];
         NSArray *shots = ucu_sd_shots(list, w);
-        BOOL secure = NO, unread = NO;
+        BOOL secure = NO, secureEmpty = NO, unread = NO;
         AXUIElementRef app = AXUIElementCreateApplication(pid);
         ucu_sd_attr(app, kAXWindowsAttribute, &unread);
         if (!unread) { // else the search below would wait for it thousands of times
             AXUIElementRef win = ucu_window_element(app, wid);
             ucu_sd_lookup(pid, wid, win != NULL);
             if (win) {
-                ucu_sd_walk(win, texts, buttons, &secure, &unread, 0);
+                ucu_sd_walk(win, texts, buttons, &secure, &secureEmpty, &unread, 0);
                 CFRelease(win);
             }
         }
@@ -171,7 +180,8 @@ char *ucu_system_dialogs(const char *owners_json) {
         }
         if (!buttons.count) continue; // not a dialog (a shadow, a helper window)
         NSDictionary *size = shots.count ? shots[0] : @{@"w": b[@"Width"] ?: @0, @"h": b[@"Height"] ?: @0};
-        [out addObject:@{@"pid": @(pid), @"owner": owner, @"window": @(wid), @"shots": shots, @"texts": texts, @"buttons": buttons, @"secure": @(secure),
+        [out addObject:@{@"pid": @(pid), @"owner": owner, @"window": @(wid), @"shots": shots, @"texts": texts, @"buttons": buttons,
+                         @"secure": @(secure), @"secure_empty": @(secureEmpty),
                          @"x": b[@"X"] ?: @0, @"y": b[@"Y"] ?: @0, @"w": size[@"w"], @"h": size[@"h"]}];
     }
     return ucu_json(out);
@@ -221,4 +231,103 @@ int ucu_system_dialog_fill(int pid, uint32_t window, const char *secret) {
     AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, (__bridge CFStringRef)@(secret));
     CFRelease(el);
     return err == kAXErrorSuccess;
+}
+
+// Watches passively for user input targeting a system dialog (clicks on the dialog, Escape,
+// Cmd+., or keys to the dialog process) while UCU waits for a password outcome. Used to tell
+// user cancellation apart from macOS accepting a password before saving an Always Allow rule.
+@interface UcuDialogWatch : NSObject {
+@public
+    int pid;
+    uint32_t wid;
+    _Atomic int touched;
+    _Atomic int stopping;
+    CFMachPortRef tap;
+    CFRunLoopRef loop;
+    dispatch_semaphore_t ended;
+}
+@end
+@implementation UcuDialogWatch
+- (void)dealloc {
+    if (tap) CFRelease(tap);
+    if (loop) CFRelease(loop);
+}
+@end
+
+static CGEventRef ucu_dialog_watch_tap(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *info) {
+    UCU_POOL;
+    UcuDialogWatch *w = (__bridge UcuDialogWatch *)info;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (!w->stopping && w->tap) CGEventTapEnable(w->tap, true);
+        return e;
+    }
+    if (CGEventGetIntegerValueField(e, kCGEventSourceUserData) == kUCUForegroundEventTag ||
+        CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID) == getpid()) {
+        return e;
+    }
+    int to = (int)CGEventGetIntegerValueField(e, kCGEventTargetUnixProcessID);
+    if (type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown) {
+        if (to > 0 && ucu_same_app(w->pid, to)) {
+            w->touched = 1;
+            return e;
+        }
+        NSDictionary *win = ucu_window_info(w->wid);
+        CGRect r;
+        if (win && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)win[(id)kCGWindowBounds], &r) &&
+            CGRectContainsPoint(r, CGEventGetLocation(e))) {
+            w->touched = 1;
+        }
+        return e;
+    }
+    if (type == kCGEventKeyDown) {
+        int64_t code = CGEventGetIntegerValueField(e, kCGKeyboardEventKeycode);
+        CGEventFlags flags = CGEventGetFlags(e);
+        BOOL cancelKey = code == 53 || (code == 47 && (flags & kCGEventFlagMaskCommand));
+        if (cancelKey || (to > 0 && ucu_same_app(w->pid, to))) {
+            w->touched = 1;
+        }
+    }
+    return e;
+}
+
+uintptr_t ucu_watch_dialog_input_start(int pid, uint32_t wid) {
+    UCU_POOL;
+    UcuDialogWatch *w = [UcuDialogWatch new];
+    w->pid = pid;
+    w->wid = wid;
+    w->ended = dispatch_semaphore_create(0);
+    CFMachPortRef tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+                                         CGEventMaskBit(kCGEventKeyDown) |
+                                         CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown),
+                                         ucu_dialog_watch_tap, (__bridge void *)w);
+    if (!tap) return 0;
+    w->tap = tap;
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    [NSThread detachNewThreadWithBlock:^{
+        CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
+        w->loop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
+        CFRunLoopAddSource(w->loop, source, kCFRunLoopDefaultMode);
+        CFRelease(source);
+        dispatch_semaphore_signal(ready);
+        CFRunLoopRun();
+        dispatch_semaphore_signal(w->ended);
+    }];
+    dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+    return (uintptr_t)CFBridgingRetain(w);
+}
+
+int ucu_watch_dialog_input_touched(uintptr_t handle) {
+    if (!handle) return 0;
+    UcuDialogWatch *w = (__bridge UcuDialogWatch *)(void *)handle;
+    return w->touched != 0;
+}
+
+void ucu_watch_dialog_input_stop(uintptr_t handle) {
+    if (!handle) return;
+    UCU_POOL;
+    UcuDialogWatch *w = CFBridgingRelease((CFTypeRef)(void *)handle);
+    w->stopping = 1;
+    if (w->tap) CFMachPortInvalidate(w->tap);
+    if (w->loop) CFRunLoopStop(w->loop);
+    dispatch_semaphore_wait(w->ended, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
 }

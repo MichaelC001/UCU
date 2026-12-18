@@ -212,9 +212,10 @@ type SysDialog struct {
 	Window  uint32      `json:"window"`
 	Shots   []SysShot   `json:"shots"` // windows that may show it, closest first; empty when none fits
 	Texts   []string    `json:"texts"`
-	Buttons []SysButton `json:"buttons"`
-	Secure  bool        `json:"secure"` // it has a password field
-	Unread  bool        `json:"unread"` // it shows, but did not answer: only PID, Owner and Window are known
+	Buttons     []SysButton `json:"buttons"`
+	Secure      bool        `json:"secure"`                 // it has a password field
+	SecureEmpty bool        `json:"secure_empty,omitempty"` // its password field reports zero characters
+	Unread      bool        `json:"unread"`                 // it shows, but did not answer: only PID, Owner and Window are known
 	X       float64     `json:"x"`
 	Y       float64     `json:"y"`
 	W       float64     `json:"w"`

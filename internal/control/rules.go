@@ -34,7 +34,7 @@ func (c *Controller) loadRules() {
 	if c.rulesLoaded {
 		return
 	}
-	text, found, err := platform.KeychainGet(vaultName("rules"))
+	text, found, err := keychainGet(vaultName("rules"))
 	if err != nil {
 		return // this build may not read them yet; dialogs are asked about meanwhile
 	}
@@ -45,7 +45,7 @@ func (c *Controller) loadRules() {
 			log.Printf("reading rules: %v", err)
 		}
 		if len(c.rules) == 0 { // an empty list is not kept; only UCU may delete its items
-			_ = platform.KeychainDelete(vaultName("rules"))
+			_ = keychainDelete(vaultName("rules"))
 		}
 	}
 }
@@ -55,14 +55,14 @@ func (c *Controller) loadRules() {
 // c.mu is held.
 func (c *Controller) setRules(rules []Rule) error {
 	if len(rules) == 0 {
-		err := errors.Join(platform.KeychainDelete(vaultName("rules")), platform.KeychainDelete(vaultName("password")))
+		err := errors.Join(keychainDelete(vaultName("rules")), keychainDelete(vaultName("password")))
 		if err == nil {
 			c.rules = nil
 		}
 		return err
 	}
 	b, _ := json.Marshal(rules)
-	if err := platform.KeychainSet(vaultName("rules"), string(b)); err != nil {
+	if err := keychainSet(vaultName("rules"), string(b)); err != nil {
 		return err
 	}
 	c.rules = rules
@@ -73,7 +73,7 @@ func (c *Controller) setRules(rules []Rule) error {
 // one password, which this one replaces: it is the one the system takes now. c.mu is held.
 func (c *Controller) addRule(r Rule, password string) {
 	c.loadRules()
-	if err := platform.KeychainSet(vaultName("password"), password); err != nil {
+	if err := keychainSet(vaultName("password"), password); err != nil {
 		log.Printf("saving the password: %v", err)
 		return
 	}
@@ -113,43 +113,91 @@ func (c *Controller) ruleRows() []ruleRow {
 	return out
 }
 
+// dropRules deletes the stored password and every rule after the system rejected the
+// password. In-memory rules are always cleared even if deleting from the keychain fails,
+// so an invalidated password is never auto-filled again. c.mu is held.
+func (c *Controller) dropRules() error {
+	err := c.setRules(nil)
+	c.rules = nil
+	c.rulesLoaded = true
+	return err
+}
+
 // autoFill answers a dialog by its rule. A password the system refused is dropped with
 // every rule, since they all fill it, and the user is asked: filling it again could lock
 // the account. A fill that could not be carried out (the user was at the keyboard, the
 // dialog would not come forward) leaves the rules as they are, and the user is asked this
 // once.
 func (c *Controller) autoFill(s *sysSeen) {
-	password, found, err := platform.KeychainGet(vaultName("password"))
 	c.mu.Lock()
+	d := s.dialog
+	wid := d.Window
+	c.mu.Unlock()
+	password, found, err := keychainGet(vaultName("password"))
+	c.mu.Lock()
+	clearFilling := func() {
+		if a := c.autoDialogs[wid]; a != nil && a.pid == d.PID {
+			a.filling = false
+		}
+	}
 	if err != nil || !found {
-		c.openSystem(s, false)
+		clearFilling()
+		if cur := c.dialogs[wid]; cur != nil && !cur.gone && cur.dialog.PID == d.PID && cur.req == nil {
+			c.openSystem(cur, false)
+		}
 		c.mu.Unlock()
 		return
 	}
-	d := s.dialog
-	press, origin, rule := submitButton(d), s.origin, filepath.Base(s.path)
+	d = s.dialog
+	press, origin, rulePath, rule := submitButton(d), s.origin, s.path, filepath.Base(s.path)
 	c.mu.Unlock()
-	result := c.fillDialog(d, press, password)
+	result := c.fillDialog(d, press, password, rulePath, false)
 	var now platform.SysDialog
+	stillThere := true
 	if result == fillRejected {
-		now = c.currentDialog(d) // reads it again, so not under c.mu
+		now, stillThere = c.currentDialog(d) // reads it again, so not under c.mu
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	clearFilling()
+	a := c.autoDialogs[wid]
+	cur := c.dialogs[wid]
+	if cur != nil && cur.dialog.PID != d.PID {
+		cur = nil
+	}
 	switch result {
 	case fillGone:
-		s.claimed = time.Now()
+		nowAt := time.Now()
+		if a != nil && a.pid == d.PID {
+			a.claimed = nowAt
+		}
+		if cur != nil {
+			cur.claimed = nowAt
+		}
 		c.publish(func(*Subscription) Event {
 			return Event{Type: "request.auto", Title: dialogTitle(d), From: &origin, Rule: rule, At: time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)}
 		})
 	case fillRejected:
-		if err := c.setRules(nil); err != nil {
+		if err := c.dropRules(); err != nil {
 			log.Printf("dropping the rules: %v", err)
 		}
+		if a != nil && a.pid == d.PID {
+			a.rejected = true
+		}
 		go c.push()
-		s.dialog = now
-		c.openSystem(s, true)
+		if stillThere && cur != nil && !cur.gone {
+			cur.dialog = now
+			if cur.req == nil {
+				c.openSystem(cur, true)
+			} else if !cur.req.ended {
+				c.refreshCard(cur.req, true)
+			}
+		}
+	case fillCancelled:
+		// The user cancelled the dialog on the Mac; do not publish request.auto or refill.
 	default:
-		c.openSystem(s, false)
+		if cur != nil && !cur.gone && cur.req == nil {
+			c.openSystem(cur, false)
+		}
 	}
 }
