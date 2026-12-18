@@ -109,6 +109,7 @@ func main() {
 	list := []string{"call", "list_apps", "{}"}
 
 	fmt.Println("1. what the package is kept from")
+	appDataBlocked := false
 	ask(dir, *pkg, *wait, plan{Folders: folders}, func(r report) {
 		check("the other side is part of a package", r.Package != "", r.Package)
 		for name, f := range folders {
@@ -118,15 +119,20 @@ func main() {
 		_, err := registry.OpenKey(registry.CURRENT_USER, probeKey, registry.QUERY_VALUE)
 		fmt.Printf("   %-16s what is written there is %s\n", "registry", map[bool]string{true: "seen", false: "NOT seen"}[err == nil])
 		check("the user's folder works", r.Connect["user's folder"] == "", "")
+		appDataBlocked = r.Connect["AppData Roaming"] != ""
 	})
 
 	fmt.Println("2. UCU's data under AppData, its daemon started outside: the package is told why it cannot connect")
-	outside(*ucu, old, list...)
-	ask(dir, *pkg, *wait, plan{UCU: *ucu, Commands: []command{{Name: "list_apps", Home: old, Args: list}}}, func(r report) {
-		c := r.Commands[0]
-		check("the error says so", c.Code != 0 && strings.Contains(c.Out, "does not let this program connect"), fmt.Sprintf("%s: %s", c.Took.Round(time.Millisecond), c.Out))
-	})
-	outside(*ucu, old, "stop")
+	if !appDataBlocked {
+		fmt.Println("   skip AppData Roaming is not blocked for this package (test with -package OpenAI.Codex)")
+	} else {
+		outside(*ucu, old, list...)
+		ask(dir, *pkg, *wait, plan{UCU: *ucu, Commands: []command{{Name: "list_apps", Home: old, Args: list}}}, func(r report) {
+			c := r.Commands[0]
+			check("the error says so", c.Code != 0 && strings.Contains(c.Out, "does not let this program connect"), fmt.Sprintf("%s: %s", c.Took.Round(time.Millisecond), c.Out))
+		})
+		outside(*ucu, old, "stop")
+	}
 
 	fmt.Println("3. the package starts UCU")
 	outside(*ucu, "", "stop")
@@ -156,7 +162,11 @@ func main() {
 // daemon tells which process runs UCU, from its lock file, and checks that it belongs to no
 // package and that the browsers find the extension's host.
 func daemon(home string) string {
-	b, _ := os.ReadFile(filepath.Join(home, ".ucu", "ucu.lock"))
+	b, err := os.ReadFile(filepath.Join(home, ".ucu", "ucu.lock"))
+	if err != nil {
+		check("the daemon runs", false, "reading ucu.lock: "+err.Error())
+		return ""
+	}
 	pid := strings.TrimSpace(string(b))
 	var n uint32
 	fmt.Sscan(pid, &n)

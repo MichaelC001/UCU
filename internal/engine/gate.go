@@ -420,6 +420,8 @@ func (e *Engine) confirmRisky(session string, t target, verb, label string, node
 		title = l10n.F("About to drag “%[2]s” in %[1]s", app, label)
 	case "drag to":
 		title = l10n.F("About to drag to “%[2]s” in %[1]s", app, label)
+	case "drop":
+		title = l10n.F("About to drop onto “%[2]s” in %[1]s", app, label)
 	}
 	what, scope := riskyScope(t, verb, rawLabel, node, detail)
 	return e.goAhead(session, t, time.Now(), askRisky(e.ctl, e.ctx, session, e.clientOf(session), title, what, t.app.Path, scope, e.aside(session, t)))

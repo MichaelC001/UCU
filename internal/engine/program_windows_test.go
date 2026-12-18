@@ -308,6 +308,7 @@ func TestProgramTidiesUpFiles(t *testing.T) {
 	r := runProgram(e, "const a = open("+string(path)+`);
 const at = a.windows().find(w => w.title.includes("ucu-tidy-"));
 print("window " + a.app + " " + at.id);
+a.manage("resize", {width: 1400, height: 1000});
 const item = name => ({role: "row", name});
 a.press("ctrl+shift+n"); a.type("ucu sorted"); a.press("Return");
 a.waitFor(item("ucu sorted"));

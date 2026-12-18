@@ -176,6 +176,7 @@ func KeyEvent(to, keycode int, flags uint64, down bool) {
 		postMessage(h, msg, uintptr(keycode), lp)
 		flush(h, 1)
 	})
+	noteExplorerKey(h, keycode, flags, down)
 }
 
 // pageKey gives a page a key that types a character. A character alone reaches the page as a
@@ -264,15 +265,71 @@ func readyForChars(h hwnd) {
 
 const vkNoName = 0xFC // a key no keyboard has
 
+// explorerBar remembers File Explorer windows whose WinUI XAML island (address/search bar)
+// was just opened by a shortcut or click, so explorerKeys does not yank focus back to the
+// file list while typing into the address bar or pressing Return (Windows 11, 2026-12-18).
+var explorerBar sync.Map // hwnd(CabinetWClass) -> time.Time
+
+func isExplorerIsland(h hwnd) bool {
+	return h.class() == "Microsoft.UI.Content.DesktopChildSiteBridge"
+}
+
+func noteExplorerClick(root, h hwnd) {
+	if root.class() != "CabinetWClass" {
+		return
+	}
+	if isExplorerIsland(h) {
+		explorerBar.Store(root, time.Now())
+	} else {
+		explorerBar.Delete(root)
+	}
+}
+
+func noteExplorerKey(h hwnd, keycode int, flags uint64, down bool) {
+	root := h.root()
+	if root.class() != "CabinetWClass" {
+		return
+	}
+	const vkF4 = 0x73
+	if down {
+		if flags == FlagControl && keycode == 'L' || flags == FlagOption && keycode == 'D' || flags == 0 && keycode == vkF4 {
+			explorerBar.Store(root, time.Now())
+		}
+		return
+	}
+	if keycode == KeyReturn || keycode == KeyEscape {
+		explorerBar.Delete(root)
+	}
+}
+
+func explorerBarActive(root, h hwnd) bool {
+	if !isExplorerIsland(h) {
+		return false
+	}
+	v, ok := explorerBar.Load(root)
+	if !ok {
+		return false
+	}
+	if time.Since(v.(time.Time)) > 30*time.Second {
+		explorerBar.Delete(root)
+		return false
+	}
+	return true
+}
+
 // explorerKeys is where a key for File Explorer goes: to its file list, unless a text field
 // has the focus (a name being changed, the address or the search field). Commands on files
 // (Ctrl+X, Ctrl+V, F2, Delete, Ctrl+Shift+N, Alt+Up) are the list's.
 func explorerKeys(pid int, h hwnd) hwnd {
-	if h.root().class() != "CabinetWClass" {
+	root := h.root()
+	if root.class() != "CabinetWClass" {
+		return h
+	}
+	if explorerBarActive(root, h) {
 		return h
 	}
 	if !strings.HasPrefix(h.baseClass(), "edit") {
-		if n := AXFocused(pid, uint32(h.root())); n == nil || !n.TextInput {
+		if n := AXFocused(pid, uint32(root)); n == nil || !n.TextInput {
 			if list := explorerList(h); list != 0 {
 				// A window that was never in front has not given its list the focus, and the list
 				// then leaves Ctrl+X, F2, Return and Ctrl+A alone: in one window of six nothing

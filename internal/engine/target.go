@@ -259,7 +259,18 @@ func resolveApp(spec string) (platform.App, error) {
 		if len(found) > 1 {
 			var names []string
 			for _, a := range found {
-				names = append(names, fmt.Sprintf("%s (pid %d)", a.Name, a.PID))
+				var ids []string
+				wins, _ := windowsOf(a.PID)
+				for _, w := range wins {
+					if usableWindow(w) && !w.Popup {
+						ids = append(ids, strconv.FormatUint(uint64(w.ID), 10))
+					}
+				}
+				detail := "no listed window"
+				if len(ids) > 0 {
+					detail = "windows " + strings.Join(ids, ", ")
+				}
+				names = append(names, fmt.Sprintf("%s (pid %d; %s)", a.Name, a.PID, detail))
 			}
 			return platform.App{}, severalError(fmt.Sprintf("%q matches several apps: %s; pass the pid", spec, strings.Join(names, ", ")))
 		}

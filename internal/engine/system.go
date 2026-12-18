@@ -431,11 +431,17 @@ type windowArgs struct {
 
 // showUser brings a window to the front for the user to watch, and leaves it there.
 func (e *Engine) showUser(t target) error {
+	if err := platform.AdminHoldsInput(); err != nil {
+		return err
+	}
 	letGo, err := e.lockFront()
 	if err != nil {
 		return err
 	}
 	defer letGo()
+	if err := platform.AdminHoldsInput(); err != nil {
+		return err
+	}
 	standDown(t.app.PID) // a watch from an earlier background action would send the app back
 	return platform.Activate(t.app.PID, t.win.ID)
 }

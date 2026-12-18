@@ -74,6 +74,25 @@ func errAsked(file string) error {
 		"if they allow it the app opens, as administrator, and UCU cannot operate it", filepath.Base(file), askingAdmin)
 }
 
+// sameAskedFile compares two targets as Windows resolves them, ignoring path
+// casing and separator differences so opening the same program twice never
+// stacks a second administrator prompt.
+func sameAskedFile(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.TrimSpace(s)
+		if filepath.IsAbs(s) {
+			s = filepath.Clean(s)
+		}
+		return s
+	}
+	return strings.EqualFold(norm(a), norm(b))
+}
+
+var (
+	shellExec            = shellExecute
+	consentCheckInterval = 300 * time.Millisecond
+)
+
 // shellOpen opens a file, program or address the way Explorer would, without activating
 // what it opens; it returns the started process, or 0 when an existing one took it over.
 // The agent is told of an administrator prompt instead of waiting for its answer, and
@@ -81,11 +100,12 @@ func errAsked(file string) error {
 func shellOpen(run command) (int, error) {
 	file := run.file
 	asked.Lock()
-	again := slices.Contains(asked.files, file)
+	again := slices.ContainsFunc(asked.files, func(f string) bool { return sameAskedFile(f, file) })
 	asked.Unlock()
 	if again {
 		return 0, errAsked(file)
 	}
+	beforeConsent := consentPIDs()
 	type opened struct {
 		pid int
 		err error
@@ -93,7 +113,7 @@ func shellOpen(run command) (int, error) {
 	done := make(chan opened, 1)
 	go func() {
 		var o opened
-		open := func() { o.pid, o.err = shellExecute(run) }
+		open := func() { o.pid, o.err = shellExec(run) }
 		if run.class != "" {
 			inApartment(open) // what opens a store app's class is a COM object
 		} else {
@@ -105,18 +125,20 @@ func shellOpen(run command) (int, error) {
 		select {
 		case o := <-done:
 			return o.pid, o.err
-		case <-time.After(300 * time.Millisecond):
-			if !AskingAdmin() {
+		case <-time.After(consentCheckInterval):
+			if !newConsent(beforeConsent) {
 				asking = 0
 			} else if asking++; asking > 3 { // not just an app that Windows starts without asking
 				asked.Lock()
-				asked.files = append(asked.files, file)
+				if !slices.ContainsFunc(asked.files, func(f string) bool { return sameAskedFile(f, file) }) {
+					asked.files = append(asked.files, file)
+				}
 				asked.Unlock()
 				go func() {
 					<-done
 					asked.Lock()
 					defer asked.Unlock()
-					asked.files = slices.DeleteFunc(asked.files, func(f string) bool { return f == file })
+					asked.files = slices.DeleteFunc(asked.files, func(f string) bool { return sameAskedFile(f, file) })
 				}()
 				return 0, errAsked(file)
 			}
@@ -423,6 +445,9 @@ func (w *launchWatch) belongsToApp(h hwnd) bool {
 
 func (w *launchWatch) finishWindow(h hwnd) (int, uint32, error) {
 	if w.run.minimized && h.iconic() {
+		if w.front != 0 {
+			procAllowSetForegroundWindow.Call(uintptr(w.front.pid()))
+		}
 		procShowWindow.Call(uintptr(h), swShowNoActivate)
 		if user := w.front.rootOwner(); user != 0 && user.exStyle()&wsExTopmost == 0 { // behind what the user works in
 			procSetWindowPos.Call(uintptr(h), uintptr(user), 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
@@ -488,7 +513,7 @@ func (w *launchWatch) scanWindows(behind *launchFront, start time.Time, unnamed 
 				pid, win, _ := w.finishWindow(h)
 				return pid, win, true
 			}
-		case isNew && w.belongsToApp(h) && *unnamed == 0:
+		case !w.before[h] && w.belongsToApp(h) && *unnamed == 0:
 			*unnamed, *came = h, time.Now()
 		}
 	}
@@ -502,13 +527,27 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 	w := newLaunchWatch(info, run)
 	store := strings.HasPrefix(run.file, appsFolder)
 	var behind *launchFront
+	keepAfter := false
 	if store && w.front != 0 {
 		var end func()
 		behind, end = keepStoreAppBehind(w.front, w.belongsToApp)
 		defer end()
 	} else {
+		// Hand any foreground-activation permission held by UCU back to the user's app so
+		// ShellExecuteExW does not pass it on to the launched program (e.g. File Explorer).
+		if w.front != 0 {
+			procAllowSetForegroundWindow.Call(uintptr(w.front.pid()))
+		}
 		behind = keepBehind(w.front, w.belongsToApp)
-		defer behind.end()
+		defer func() {
+			if keepAfter {
+				// Keep the 5 ms launch watch briefly after restoring a minimized folder window
+				// so File Explorer's delayed activation does not slip through before guardFocus.
+				time.AfterFunc(400*time.Millisecond, behind.end)
+				return
+			}
+			behind.end()
+		}()
 	}
 	unasked := everyWindow()
 	if pid, err = shellOpen(run); err != nil {
@@ -541,6 +580,7 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 			}
 		}
 		if gotPID, gotWin, ok := w.scanWindows(behind, start, &unnamed, &came); ok {
+			keepAfter = run.minimized && !store
 			return gotPID, gotWin, nil
 		}
 		if unnamed != 0 && time.Since(came) > 4*time.Second {
@@ -548,6 +588,7 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 		}
 	}
 	if unnamed != 0 {
+		debugf("unnamed window %x class=%s title=%q pid=%d for %s", unnamed, unnamed.class(), unnamed.title(), ownerPID(unnamed), w.document)
 		_, _, _ = w.finishWindow(unnamed) // a folder's, still minimized
 		return 0, 0, fmt.Errorf("%s was told to open %s, and a window of it came that does not name the file, "+
 			"so whether it is open is not known. list_windows tells the titles of its windows", info.Name, filepath.Base(info.Document))

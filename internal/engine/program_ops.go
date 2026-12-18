@@ -554,16 +554,32 @@ func onlyIn(rows map[int]*rowText, row *rowText, text string) bool {
 func (p *program) drag(a programArgs) (any, error) {
 	extra := map[string]any{}
 	names := []string{}
+	dst := a
+	if s, ok := a.Args["to_app"].(string); ok && strings.TrimSpace(s) != "" {
+		dst.App, dst.Window = s, ""
+	}
+	if s, ok := a.Args["to_window"].(string); ok && strings.TrimSpace(s) != "" {
+		dst.Window = s
+	}
 	for _, end := range []struct {
 		key string
+		in  programArgs
 		aim *aim
-	}{{"from", a.Target}, {"to", a.To}} {
+	}{{"from", a, a.Target}, {"to", dst, a.To}} {
 		if end.aim.point() {
 			extra[end.key+"_x"], extra[end.key+"_y"] = *end.aim.X, *end.aim.Y
 			names = append(names, end.aim.String())
 			continue
 		}
-		n, err := p.one(a, end.aim, "act")
+		if end.key == "to" && isDesktop(end.in.App) {
+			if end.aim != nil && end.aim.ID != 0 {
+				extra["to_element"] = end.aim.ID
+				names = append(names, fmt.Sprintf("[%d]", end.aim.ID))
+				continue
+			}
+			return nil, errors.New("to: pass [x, y] or a desktop element id for desktop")
+		}
+		n, err := p.one(end.in, end.aim, "act")
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", end.key, err)
 		}

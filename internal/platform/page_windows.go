@@ -231,12 +231,25 @@ func focusInPage(root hwnd, n *Node) error {
 	return takeAccFocus(root, el)
 }
 
+// restorePageFocus asks Chromium's FocusManager to restore its stored view without
+// calling SetForegroundWindow or triggering COM/MSAA activation.
+func restorePageFocus(root hwnd) {
+	const waActive = 1
+	sendWait(root, wmActivate, waActive, 0)
+	sendWait(root, wmSetFocus, 0, 0)
+	flush(root, 1)
+}
+
 func takeAccFocus(root hwnd, el *comObject) error {
 	const takeFocus = 1
 	user := holdFront(root)
 	hr := el.call(accSelect, takeFocus, uintptr(unsafe.Pointer(itself)))
 	flush(root, 1)
-	user.keep()
+	if user.keep() {
+		// Putting the user's window back sent Chromium WM_ACTIVATE(WA_INACTIVE), which
+		// cleared the focus accSelect just gave it (2026-12-18). Restore it quietly.
+		restorePageFocus(root)
+	}
 	return hrResult("focus", hr)
 }
 
@@ -291,6 +304,19 @@ func givePageKeys(root hwnd, fromBar bool) {
 		el.release()
 		if inBar := err == nil && y >= float64(r.Top) && y+h/2 < float64(page.rect().Top); !fromBar || !inBar {
 			return
+		}
+	} else {
+		// Try restoring Chromium's stored focus view via window messages first: MSAA
+		// accSelect(SELFLAG_TAKEFOCUS) can activate Chrome even when another app is in front,
+		// and putting the user's window back immediately clears the page focus again (2026-12-18).
+		restorePageFocus(root)
+		if w2, e2 := focused(root); w2 != nil {
+			w2.release()
+			if e2 != nil {
+				e2.release()
+				debugf("the page of %s regained focus via WM_ACTIVATE/WM_SETFOCUS", root.class())
+				return
+			}
 		}
 	}
 	doc, el := focused(page)

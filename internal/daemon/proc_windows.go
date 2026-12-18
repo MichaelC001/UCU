@@ -26,13 +26,18 @@ func launch(exe string, env map[string]string) error {
 }
 
 // tryLock takes the lock file without waiting.
+// lockOffset places the mandatory Win32 byte-range lock past the PID written at offset 0
+// so other processes (such as packaged.exe or diagnostics) can still read ucu.lock while
+// the daemon holds the exclusive lock (Windows 11, 2026-12-18).
+const lockOffset = 0x10000
+
 func tryLock(f *os.File) bool {
-	var ol windows.Overlapped
+	ol := windows.Overlapped{Offset: lockOffset}
 	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ol) == nil
 }
 
 func unlock(f *os.File) {
-	var ol windows.Overlapped
+	ol := windows.Overlapped{Offset: lockOffset}
 	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &ol)
 }
 

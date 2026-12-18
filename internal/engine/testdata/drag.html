@@ -1,0 +1,141 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ucu Drag</title>
+<style>
+  body { font: 16px Segoe UI, sans-serif; margin: 24px; user-select: none; }
+  #track { position: relative; width: 300px; height: 28px; background: #dde; margin: 14px 0; }
+  #handle { position: absolute; left: 0; top: 0; width: 28px; height: 28px; padding: 0; border: 0; background: #449; touch-action: none; }
+  #range { width: 300px; height: 28px; margin: 10px 0; }
+  .zone { display: inline-block; width: 130px; height: 64px; margin: 10px 14px 10px 0; border: 2px solid #666; text-align: center; line-height: 64px; font-weight: 600; }
+  #card { background: #fd8; }
+  #bin { background: #cfc; }
+  #blank { display: inline-block; width: 130px; height: 64px; margin: 10px 0; border: 1px dashed #aaa; text-align: center; line-height: 64px; color: #666; }
+  #long, #reset { font-size: 16px; padding: 10px 20px; margin: 10px 12px 0 0; }
+</style>
+</head>
+<body>
+<div id="track"><button id="handle" aria-label="Handle"></button></div>
+<div><input id="range" type="range" aria-label="Range" min="0" max="100" value="0"></div>
+<div>
+  <div id="card" class="zone" draggable="true" role="button" aria-label="Card">Card</div>
+  <div id="bin" class="zone" role="button" aria-label="Bin">Bin</div>
+  <div id="blank" role="button" aria-label="Blank">Blank</div>
+</div>
+<div>
+  <button id="long" aria-label="Long press">Long press</button>
+  <button id="reset" aria-label="Reset">Reset</button>
+</div>
+<script>
+const t0 = performance.now();
+let seq = 0;
+function report(kind, detail) {
+  fetch('/drag-event', {
+    method: 'POST',
+    body: JSON.stringify({ seq: ++seq, ms: Math.round(performance.now() - t0), kind, detail })
+  });
+}
+
+const handle = document.getElementById('handle');
+const range = document.getElementById('range');
+const card = document.getElementById('card');
+const bin = document.getElementById('bin');
+const longBtn = document.getElementById('long');
+const resetBtn = document.getElementById('reset');
+
+// Pointer-capture slider.
+let grab = null;
+handle.addEventListener('pointerdown', e => {
+  grab = e.clientX - handle.offsetLeft;
+  handle.setPointerCapture(e.pointerId);
+  report('handle_down', { x: Math.round(e.clientX), trusted: e.isTrusted });
+});
+handle.addEventListener('pointermove', e => {
+  if (grab === null) return;
+  const left = Math.max(0, Math.min(272, Math.round(e.clientX - grab)));
+  handle.style.left = left + 'px';
+  report('handle_move', { left, x: Math.round(e.clientX) });
+});
+handle.addEventListener('pointerup', e => {
+  grab = null;
+  report('handle_up', { left: parseInt(handle.style.left || '0', 10), trusted: e.isTrusted });
+});
+handle.addEventListener('pointercancel', e => {
+  grab = null;
+  report('handle_cancel', { left: parseInt(handle.style.left || '0', 10) });
+});
+handle.addEventListener('lostpointercapture', () => {
+  report('handle_lostcapture', { left: parseInt(handle.style.left || '0', 10) });
+});
+
+// Native range input.
+range.addEventListener('pointerdown', e => report('range_down', { value: range.value, x: Math.round(e.clientX), trusted: e.isTrusted }));
+range.addEventListener('input', e => report('range_input', { value: e.target.value, trusted: e.isTrusted }));
+range.addEventListener('pointerup', e => report('range_up', { value: range.value, trusted: e.isTrusted }));
+range.addEventListener('pointercancel', () => report('range_cancel', { value: range.value }));
+
+// Document-level mouseleave helps diagnose TrackMouseEvent / WM_MOUSELEAVE cancellations.
+document.addEventListener('mouseleave', () => report('doc_mouseleave', {}));
+document.addEventListener('pointercancel', e => report('doc_pointercancel', { target: e.target && e.target.id || '' }));
+
+// HTML5 drag-and-drop card -> bin.
+card.addEventListener('mousedown', e => {
+  bin.textContent = 'Bin';
+  bin.setAttribute('aria-label', 'Bin');
+  report('card_mousedown', { x: Math.round(e.clientX), y: Math.round(e.clientY), buttons: e.buttons });
+});
+card.addEventListener('dragstart', e => {
+  e.dataTransfer.setData('text/plain', 'card');
+  report('dragstart', { x: Math.round(e.clientX), y: Math.round(e.clientY), trusted: e.isTrusted });
+});
+card.addEventListener('dragend', e => {
+  report('dragend', { effect: e.dataTransfer ? e.dataTransfer.dropEffect : '' });
+});
+bin.addEventListener('dragover', e => {
+  e.preventDefault();
+  report('dragover', { x: Math.round(e.clientX), y: Math.round(e.clientY) });
+});
+bin.addEventListener('drop', e => {
+  e.preventDefault();
+  const data = e.dataTransfer.getData('text/plain');
+  bin.textContent = 'Got ' + data;
+  bin.setAttribute('aria-label', bin.textContent);
+  report('drop', { data, trusted: e.isTrusted });
+});
+
+// Long press button.
+let held = null;
+longBtn.addEventListener('pointerdown', e => {
+  report('long_down', { trusted: e.isTrusted });
+  held = setTimeout(() => {
+    held = null;
+    longBtn.textContent = 'Held';
+    longBtn.setAttribute('aria-label', 'Held');
+    report('longpress', { trusted: e.isTrusted });
+  }, 500);
+});
+longBtn.addEventListener('pointerup', () => {
+  if (held) { clearTimeout(held); held = null; }
+  report('long_up', {});
+});
+longBtn.addEventListener('pointercancel', () => {
+  if (held) { clearTimeout(held); held = null; }
+  report('long_cancel', {});
+});
+
+resetBtn.addEventListener('click', () => {
+  grab = null;
+  handle.style.left = '0px';
+  range.value = '0';
+  bin.textContent = 'Bin';
+  bin.setAttribute('aria-label', 'Bin');
+  longBtn.textContent = 'Long press';
+  longBtn.setAttribute('aria-label', 'Long press');
+  report('reset', {});
+});
+
+report('load', {});
+</script>
+</body>
+</html>

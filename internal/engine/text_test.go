@@ -226,3 +226,35 @@ func (a *appendField) insert(line string) error {
 	*a.val += line
 	return nil
 }
+
+// Pressing a character key into a web text field whose value stays unchanged must not be
+// reported as confirmed merely because an unrelated element (e.g. a Chrome tab's memory
+// tooltip) changed (2026-12-18).
+func TestTypedIntoChecksWebField(t *testing.T) {
+	origSee, origMap := seeNode, keymapNow
+	defer func() { seeNode, keymapNow = origSee, origMap }()
+	keymapNow = func() map[string]platform.KeyStroke {
+		return map[string]platform.KeyStroke{"a": {Code: 0}}
+	}
+	val := "你"
+	field := &platform.Node{ID: 27, Role: "AXTextField", TextInput: true, Web: true, Value: val}
+	seeNode = func(_ target, id int) (*platform.Node, error) {
+		if id != field.ID {
+			return nil, errors.New("not found")
+		}
+		n := *field
+		n.Value = val
+		return &n, nil
+	}
+	check := typedInto(target{}, field, []KeyCombo{{Code: 0}})
+	if check == nil {
+		t.Fatal("typedInto returned nil for a readable web text field")
+	}
+	if check() {
+		t.Error("typedInto reported change when the web field still held the same value")
+	}
+	val = "你a"
+	if !check() {
+		t.Error("typedInto missed a value change in the web field")
+	}
+}

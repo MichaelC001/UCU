@@ -47,6 +47,10 @@ const (
 	// DesktopTool describes get_desktop_state to agents.
 	DesktopTool = "Screenshot of a whole display plus the desktop's controls: menu bar status items, Dock items and the front app's menu titles. " +
 		"Use their ids with click app=\"desktop\" (needs allow_focus_change=true, since they open menus or switch apps)."
+
+	// DragFileNote explains how to send files into chat/mail apps in the background by
+	// pasting via the clipboard (verified on macOS, 2026-12-18).
+	DragFileNote = ` To send a file into chat or mail apps in the background without waiting for the user to pause, putting it on the clipboard in your shell (osascript -e 'set the clipboard to (POSIX file "/path/to/file")') and pasting with cmd+v in the target app often works (this replaces the user's clipboard); use cross-window drag where the target only takes drag and drop.`
 )
 
 // ScreenApproval tells the user what allowing the entire screen means.

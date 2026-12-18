@@ -46,7 +46,7 @@ var programHelps = map[string]string{
 	"select":     `a.select(target, option) chooses an option of a drop-down list by its name and reads it back; an unknown option is an error that lists them.`,
 	"check":      `a.check(target, on = true) has a check box or switch on or off, whatever it was.`,
 	"scroll":     `a.scroll("down", pages = 1, target?) ; also up, left, right.`,
-	"drag":       `a.drag(from, to, {hold, path, modifiers, foreground}); both are targets in the same window.`,
+	"drag":       `a.drag(from, to, {to_app, to_window, hold, path, modifiers, foreground}); without to_app/to_window both are in the same window; with them it drags into that window (or "desktop") with the real pointer.`,
 	"hover":      `a.hover(target, {seconds}) rests the real pointer there: takes the user's pointer for a moment.`,
 	"action":     `a.action(target, "Increment") runs one of the element's actions.`,
 	"menu":       `a.menu("File > Save As…") chooses from the menu bar. tool("list_menus", {app: "X", path: "File"}).text lists a menu.`,

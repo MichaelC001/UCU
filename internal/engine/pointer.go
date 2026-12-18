@@ -348,28 +348,51 @@ type dragArgs struct {
 	appArgs
 	pressArgs
 	FromElement flexInt  `json:"from_element"`
+	FromTarget  string   `json:"from_target"`
 	FromX       *float64 `json:"from_x"`
 	FromY       *float64 `json:"from_y"`
+	ToApp       string   `json:"to_app"`
+	ToWindow    string   `json:"to_window"`
+	ToDisplay   int      `json:"to_display"`
 	ToElement   flexInt  `json:"to_element"`
+	ToTarget    string   `json:"to_target"`
 	ToX         *float64 `json:"to_x"`
 	ToY         *float64 `json:"to_y"`
 }
 
 func (e *Engine) drag(session string, a dragArgs) Result {
+	if a.isCrossWindow() {
+		return e.crossDrag(session, a)
+	}
+	key, pinnedApp, pinnedWin, err := e.admitDragEndpoint(session, byApp, a.App, a.Window)
+	if err != nil {
+		return errorResult("%v", err)
+	}
+	a.App, a.Window = pinnedApp, pinnedWin
+	if key != "" {
+		unlock, err := e.lockApp(key, session)
+		if err != nil {
+			return errorResult("%v", err)
+		}
+		defer unlock()
+	}
+	if err := e.shownKept(session, key); err != nil {
+		return errorResult("%v", err)
+	}
 	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
-	x1, y1, from, err := resolvePoint(t, pointArgs{Element: a.FromElement, X: a.FromX, Y: a.FromY}, false)
-	if err == nil && a.FromElement == 0 && (a.FromX == nil || a.FromY == nil) {
-		err = errors.New("pass from_element or from_x and from_y")
+	x1, y1, from, err := resolvePoint(t, pointArgs{Element: a.FromElement, Target: a.FromTarget, X: a.FromX, Y: a.FromY}, false)
+	if err == nil && a.FromElement == 0 && strings.TrimSpace(a.FromTarget) == "" && (a.FromX == nil || a.FromY == nil) {
+		err = errors.New("pass from_element, from_target, or from_x and from_y")
 	}
 	if err != nil {
 		return errorResult("drag start: %v", err)
 	}
-	x2, y2, to, err := resolvePoint(t, pointArgs{Element: a.ToElement, X: a.ToX, Y: a.ToY}, false)
-	if err == nil && a.ToElement == 0 && (a.ToX == nil || a.ToY == nil) {
-		err = errors.New("pass to_element or to_x and to_y")
+	x2, y2, to, err := resolvePoint(t, pointArgs{Element: a.ToElement, Target: a.ToTarget, X: a.ToX, Y: a.ToY}, false)
+	if err == nil && a.ToElement == 0 && strings.TrimSpace(a.ToTarget) == "" && (a.ToX == nil || a.ToY == nil) {
+		err = errors.New("pass to_element, to_target, or to_x and to_y")
 	}
 	if err != nil {
 		return errorResult("drag end: %v", err)

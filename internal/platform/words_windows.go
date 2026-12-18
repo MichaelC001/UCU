@@ -52,6 +52,10 @@ const (
 	// DesktopTool describes get_desktop_state to agents.
 	DesktopTool = "Screenshot of a whole display plus the desktop's controls: the taskbar's buttons and the notification area's icons. " +
 		"Use their ids with click app=\"desktop\" (needs allow_focus_change=true, since they open flyouts or switch apps)."
+
+	// DragFileNote explains how to send files into chat/mail apps in the background by
+	// placing them on the clipboard and pasting with Ctrl+V (verified in round 72).
+	DragFileNote = ` To send a file into chat or mail apps in the background without waiting for the user to pause, putting it on the clipboard in your shell (powershell -NoProfile -Command "Set-Clipboard -Path 'C:\path\to\file'") and pasting with ctrl+v in the target app often works (this replaces the user's clipboard); use cross-window drag where the target only takes drag and drop.`
 )
 
 // ScreenApproval tells the user what allowing the entire screen means.

@@ -178,13 +178,10 @@ func askedWhichApp(before map[hwnd]bool) hwnd {
 // everyWindow is all top-level windows, the shell's panels included.
 func everyWindow() map[hwnd]bool {
 	all := map[hwnd]bool{}
-	for h := hwnd(0); ; {
-		next, _, _ := procFindWindowExW.Call(0, uintptr(h), 0, 0)
-		if h = hwnd(next); h == 0 || all[h] { // a window that went away starts the walk again
-			return all
-		}
+	for _, h := range allTopWindows() {
 		all[h] = true
 	}
+	return all
 }
 
 // closeQuestion closes that question, and ends its program when it stays: OpenWith.exe runs

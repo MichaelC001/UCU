@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -190,7 +191,11 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 	var before []string
 	enter := func() error {
 		if a.NewTab && a.Foreground {
-			if err := newTab(t); err != nil {
+			openTab := newTab
+			if e.userExtensionPage {
+				openTab = newExtensionTab
+			}
+			if err := openTab(t); err != nil {
 				return err
 			}
 		}
@@ -268,6 +273,69 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 	}
 	time.Sleep(700 * time.Millisecond)
 	return e.state(t, fmt.Sprintf(did, t.app.Name, a.URL)+beside, opt)
+}
+
+// browserTabIDs counts the browser chrome's tabs, excluding tab widgets within web pages.
+func browserTabIDs(nodes []platform.Node) []int {
+	var ids []int
+	for _, n := range nodes {
+		if browserChromeTab(n) {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
+}
+
+func browserChromeTab(n platform.Node) bool {
+	return !n.Web && !n.Menu && (n.Role == "AXTab" || n.Role == "AXRadioButton")
+}
+
+func browserOnboarding(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "chrome" && u.Scheme != "edge" {
+		return false
+	}
+	switch u.Host {
+	case "intro", "welcome", "signin", "fre":
+		return true
+	default:
+		return false
+	}
+}
+
+func newExtensionTab(t target) error {
+	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	if err != nil {
+		return err
+	}
+	before := browserTabIDs(snap.Nodes)
+	key, ok := platform.Keymap()["t"]
+	if !ok || len(before) == 0 {
+		return errors.New("the browser's tab strip is not ready")
+	}
+	if err := t.beforeKey(key.Code, true); err != nil {
+		return err
+	}
+	platform.HIDCombo(key.Code, platform.ShortcutFlag)
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if err := t.ended(); err != nil {
+			return err
+		}
+		if !platform.KeyboardStaysIn(t.app.PID, t.win.ID) {
+			return errors.New("the browser lost the keyboard before the new tab opened")
+		}
+		snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+		if err != nil {
+			continue
+		}
+		field := addressField(snap.Nodes)
+		if field != nil && field.Focused && slices.ContainsFunc(snap.Nodes, func(n platform.Node) bool {
+			return browserChromeTab(n) && n.Selected && !slices.Contains(before, n.ID)
+		}) {
+			return nil
+		}
+	}
+	return errors.New("the browser did not confirm a new tab with the address bar focused")
 }
 
 func (e *Engine) confirmExtensionPage(t target, want string) Result {

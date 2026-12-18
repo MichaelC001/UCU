@@ -27,10 +27,16 @@ func readDesktop() (*desktopWalk, error) {
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
 	d := &desktopWalk{reg: reg, keep: map[int]*comObject{}}
-	for _, h := range enumWindows() {
+	// Use allTopWindows so ShellExperienceHost's notification toasts and notification center
+	// (on higher Z-order bands skipped by EnumWindows) are included.
+	for _, h := range allTopWindows() {
 		cls := h.class()
 		overflow := strings.Contains(cls, "Overflow") && isExplorer(h.pid()) // NotifyIconOverflowWindow (10), TopLevelWindowForOverflowXamlIsland (11)
 		notice := cls == coreWindow && !h.cloaked() && strings.EqualFold(filepath.Base(processPath(h.pid())), "ShellExperienceHost.exe")
+		if notice {
+			r := h.rect()
+			notice = r.Right-r.Left > 2 && r.Bottom-r.Top > 2 // skip 1x1 hidden/placeholder CoreWindows
+		}
 		if cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd" && !overflow && !notice || !h.visible() {
 			continue
 		}

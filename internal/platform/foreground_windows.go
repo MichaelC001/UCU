@@ -113,7 +113,7 @@ func forceForeground(h hwnd) bool {
 		procShowWindow.Call(uintptr(h), 9) // SW_RESTORE
 	}
 	if UserIdleSeconds()*1000 > float64(foregroundLockTimeout()) {
-		if ok, _, _ := procSetForegroundWindow.Call(uintptr(h)); ok != 0 && cameForward(h) {
+		if ok, _, _ := procSetForegroundWindow.Call(uintptr(h)); ok != 0 && cameForward(h, 60*time.Millisecond) {
 			return true
 		}
 	}
@@ -129,7 +129,11 @@ func forceForeground(h hwnd) bool {
 		if fgTID != 0 && fgTID != self {
 			procAttachThreadInput.Call(uintptr(self), uintptr(fgTID), 0)
 		}
-		if ok != 0 && cameForward(h) || foregroundWindow().root() == h.root() {
+		wait := 20 * time.Millisecond
+		if try == 2 {
+			wait = 60 * time.Millisecond
+		}
+		if ok != 0 && cameForward(h, wait) || foregroundWindow().root() == h.root() {
 			return true
 		}
 		switch try {
@@ -144,9 +148,9 @@ func forceForeground(h hwnd) bool {
 	return false
 }
 
-// cameForward waits up to 120 ms for h to be the foreground window.
-func cameForward(h hwnd) bool {
-	for deadline := time.Now().Add(120 * time.Millisecond); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+// cameForward waits up to wait for h to be the foreground window.
+func cameForward(h hwnd, wait time.Duration) bool {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 		if foregroundWindow().root() == h.root() {
 			return true
 		}
@@ -219,7 +223,7 @@ func KeyboardPID() int { return ownerPID(settledForeground()) }
 
 // FrontPoll is how often to look whether an app came forward. WeChat's picture window held
 // the user's keyboard for 44 and 56 ms with a look every 100 ms (2026-12-12).
-const FrontPoll = 10 * time.Millisecond
+const FrontPoll = 5 * time.Millisecond
 
 // KeyboardWindow is the window receiving keyboard input right now, to go back to.
 func KeyboardWindow() uint32 { return uint32(settledForeground()) }
@@ -463,6 +467,17 @@ func ReleaseModifiers() {
 
 // WindowAt is the window a click at a point lands on, or 0.
 func WindowAt(x, y float64) uint32 { return uint32(windowAtPoint(point{int32(x), int32(y)}).root()) }
+
+// PointOnDesktop reports whether a real drop at a global point lands on the bare desktop
+// rather than an application window covering it.
+func PointOnDesktop(x, y float64) bool {
+	h := windowAtPoint(point{int32(x), int32(y)}).root()
+	if h == 0 {
+		return true
+	}
+	c := h.class()
+	return c == "Progman" || c == "WorkerW"
+}
 
 // WindowOwnerAt returns the app owning the window a click at a point lands on, or 0.
 func WindowOwnerAt(x, y float64) int {

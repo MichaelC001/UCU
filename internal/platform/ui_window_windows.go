@@ -321,7 +321,7 @@ func integrationsSection(st uiState) {
 func extensionRow(st uiState) {
 	extension := st.Extension
 	if extension.State == "" {
-		return
+		extension.State = "Checking Extension…"
 	}
 	formRow(func() { rowSymbol("puzzlepiece.extension") }, tr("Browser Extension"), tr(extension.State), func() {
 		if extension.Button != "" {

@@ -179,9 +179,12 @@ int ucu_activate(int pid, uint32_t wid, char **err) {
         }
     }
     // Activation right after another app took the front can be ignored; ask again, and
-    // after half a second use the window-server route.
+    // after half a second use the window-server route. When a specific window is named,
+    // leave the app's other windows where they are so they do not cover a cross-window
+    // drop target (Finder's other window covered EvalDrop, 2026-12-18).
+    NSApplicationActivationOptions opts = wid ? 0 : NSApplicationActivateAllWindows;
     for (int i = 0; i < 60; i++) {
-        if (i % 10 == 0) [app activateWithOptions:NSApplicationActivateAllWindows];
+        if (i % 10 == 0) [app activateWithOptions:opts];
         if (i == 20) {
             uint32_t front = wid ? wid : ucu_front_window_of(pid);
             if (front) ucu_force_front(pid, front);

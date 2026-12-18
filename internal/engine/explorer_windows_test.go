@@ -57,12 +57,12 @@ func TestExplorerInBackground(t *testing.T) {
 		if !within(10*time.Second, func() bool { w = window(title); return w != 0 }) {
 			t.Fatalf("no window for %s", dir)
 		}
-		// High enough to show every file: a list tells of those in view alone. File Explorer
-		// opens the next folder in the size of the last, so it gets the user's back.
+		// Wide and high enough to show every file: a list tells of those in view alone, and
+		// a narrow saved Explorer window pushes Details rows' centers past the right edge.
 		was := windowSize(pid, w)
-		_ = platform.AXWindow(pid, w, "resize", 0, 0, was.W, 1200)
+		_ = platform.AXWindow(pid, w, "resize", 0, 0, max(was.W, 1400), max(was.H, 1200))
 		t.Cleanup(func() {
-			_ = platform.AXWindow(pid, w, "resize", 0, 0, was.W, was.H)
+			_ = platform.AXWindow(pid, w, "resize", 0, 0, max(was.W, 1280), max(was.H, 860))
 			call("manage_window", map[string]any{"app": fmt.Sprint(pid), "window": fmt.Sprint(w), "action": "close"})
 		})
 		return w
@@ -126,17 +126,18 @@ func TestExplorerInBackground(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	find := func(name string) platform.Node {
+	find := func(name string) (platform.Node, int) {
 		t.Helper()
-		for _, n := range snap.Nodes {
+		for i, n := range snap.Nodes {
 			if n.Label == name && n.HasAction("Press") && n.W > 0 && n.H > 0 {
-				return n
+				return n, i
 			}
 		}
 		t.Fatalf("no file item %q in the list", name)
-		return platform.Node{}
+		return platform.Node{}, -1
 	}
-	two, three := find("ucu two"), find("ucu three")
+	two, _ := find("ucu two")
+	three, threeIdx := find("ucu three")
 	beforeX, beforeY := platform.MouseLocation()
 	toggle := func(args map[string]any, want string) {
 		t.Helper()
@@ -149,7 +150,25 @@ func TestExplorerInBackground(t *testing.T) {
 	selected(a, "ucu one", "ucu two")
 	win := windowSize(pid, a)
 	view := NewView(win.X, win.Y, win.W, win.H)
-	x, y := view.ToPixel(three.X+three.W/2, three.Y+three.H/2)
+	// Also intersect with the enclosing AXList viewport so Details-view rows never pick a
+	// midpoint over File Explorer's right-hand Details pane.
+	clickBox := three
+	for i := threeIdx - 1; i >= 0; i-- {
+		p := snap.Nodes[i]
+		if p.Depth < three.Depth && p.Role == "AXList" && p.W > 0 && p.H > 0 {
+			x0, y0 := max(clickBox.X, p.X), max(clickBox.Y, p.Y)
+			x1, y1 := min(clickBox.X+clickBox.W, p.X+p.W), min(clickBox.Y+clickBox.H, p.Y+p.H)
+			if x1 > x0 && y1 > y0 {
+				clickBox.X, clickBox.Y, clickBox.W, clickBox.H = x0, y0, x1-x0, y1-y0
+			}
+			break
+		}
+	}
+	gx, gy, ok := visiblePointInWindow(&clickBox, win, clickBox.X+clickBox.W/2, clickBox.Y+clickBox.H/2)
+	if !ok {
+		gx, gy = clickBox.X+clickBox.W/2, clickBox.Y+clickBox.H/2
+	}
+	x, y := view.ToPixel(gx, gy)
 	// An explicitly zero hold means a single click, just as leaving it out does.
 	toggle(map[string]any{"x": x, "y": y, "hold": 0}, "added to the selection")
 	selected(a, "ucu one", "ucu three", "ucu two")
@@ -281,7 +300,12 @@ func TestReplayExplorerTabs(t *testing.T) {
 		key("ctrl+w")
 		t.Skip("Explorer reused a pre-existing window")
 	}
-	t.Cleanup(func() { _ = platform.AXWindow(pid, win, "close", 0, 0, 0, 0) })
+	wasTab := windowSize(pid, win)
+	_ = platform.AXWindow(pid, win, "resize", 0, 0, max(wasTab.W, 1400), max(wasTab.H, 1000))
+	t.Cleanup(func() {
+		_ = platform.AXWindow(pid, win, "resize", 0, 0, max(wasTab.W, 1280), max(wasTab.H, 860))
+		_ = platform.AXWindow(pid, win, "close", 0, 0, 0, 0)
+	})
 	waitFor := func(dir string) {
 		t.Helper()
 		if !within(6*time.Second, func() bool {
@@ -306,8 +330,11 @@ func TestReplayExplorerTabs(t *testing.T) {
 	fileItem := func(label string) int {
 		t.Helper()
 		var id int
+		var lastSnap *platform.Snapshot
+		var lastErr error
 		if !within(5*time.Second, func() bool {
 			snap, err := platform.AXSnapshot(pid, win, 2000, 0, 0)
+			lastSnap, lastErr = snap, err
 			if err != nil {
 				return false
 			}
@@ -319,6 +346,13 @@ func TestReplayExplorerTabs(t *testing.T) {
 			}
 			return false
 		}) {
+			doc, unknown := platform.AXWindowDocument(pid, win)
+			if lastSnap != nil {
+				t.Logf("diag: doc=%q unknown=%v nodes=%d truncated=%v", doc, unknown, len(lastSnap.Nodes), lastSnap.Truncated)
+			} else {
+				t.Logf("diag: doc=%q unknown=%v snapErr=%v", doc, unknown, lastErr)
+			}
+			logTree(t, pid, win)
 			t.Fatalf("file %q did not appear", label)
 		}
 		return id

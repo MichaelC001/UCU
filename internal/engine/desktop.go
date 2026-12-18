@@ -114,7 +114,13 @@ func (e *Engine) desktopPress(session string, id int, action string, allow bool)
 	if err != nil {
 		return errorResult("%v; call get_desktop_state again", err)
 	}
+	if err := platform.AdminHoldsInput(); err != nil {
+		return errorResult("%v", err)
+	}
 	if err := e.waitUserIdle(); err != nil {
+		return errorResult("%v", err)
+	}
+	if err := platform.AdminHoldsInput(); err != nil {
 		return errorResult("%v", err)
 	}
 	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, 0) // menu bar and Dock: above all windows

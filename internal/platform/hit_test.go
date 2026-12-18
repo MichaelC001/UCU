@@ -24,7 +24,8 @@ var (
 	wechatWindow = windowAt{ID: 3, PID: wechatPID, Level: 0, Alpha: 1}
 	editorWindow = windowAt{ID: 4, PID: editorPID, Level: 0, Alpha: 1}
 	cursorWindow = windowAt{ID: 5, PID: ourPID, Level: 0, Alpha: 1}
-	pointer      = windowAt{ID: 9, PID: 70, Level: cursorLevel, Alpha: 1, W: 28, H: 40} // the window server's
+	pointer      = windowAt{ID: 9, PID: 70, Level: cursorLevel, Alpha: 1, W: 28, H: 40}   // the window server's
+	dragImage    = windowAt{ID: 10, PID: 70, Level: draggingLevel, Alpha: 1, W: 64, H: 64} // floating drag preview
 	dialogWindow = windowAt{ID: 6, PID: dialogsPID, Level: 8, Alpha: 1}
 )
 
@@ -38,6 +39,7 @@ func TestFrontPassesOverDisplayWideWindows(t *testing.T) {
 		{"under the Dock and Notification Center", []windowAt{centerWindow, dockWindow, wechatWindow}, wechatPID},
 		{"under ucu's cursor", []windowAt{cursorWindow, editorWindow}, editorPID},
 		{"with the pointer there", []windowAt{pointer, centerWindow, editorWindow}, editorPID},
+		{"under a drag preview", []windowAt{pointer, dragImage, editorWindow}, editorPID},
 		{"covered by another app", []windowAt{centerWindow, editorWindow, wechatWindow}, editorPID},
 		{"under the Dock's own tiles", []windowAt{centerWindow, dockTiles, editorWindow}, dockPID},
 		{"under another app's panel", []windowAt{dialogWindow, editorWindow}, dialogsPID},
