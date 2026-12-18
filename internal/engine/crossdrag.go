@@ -532,9 +532,9 @@ func (e *Engine) runCrossDrag(
 			cancelActiveDrag()
 			return errLeft
 		}
-		// Right before the final dwell/release at the destination, confirm the drop target
+		// Right before the final dwell and release at the destination, confirm the drop target
 		// is still uncovered so nothing is dropped onto a window that appeared meanwhile.
-		if i == len(p.pts)-1 && !dstVisible() {
+		if (i == len(p.pts)-1 || i == len(p.pts)) && !dstVisible() {
 			cancelActiveDrag()
 			return errCovered
 		}
