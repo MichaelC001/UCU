@@ -76,13 +76,13 @@ func TestAuthStateStreamingFilter(t *testing.T) {
 			want: authAccepted,
 		},
 		{
-			name:   "software update accepted allowed for System Settings",
+			name:   "unattributed authenticationSuccessful rejected even for System Settings",
 			owner:  "System Settings",
 			path:   "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
 			pid:    500,
 			strict: true,
 			lines:  []string{"2026-10-31 04:43:41.000 Df SoftwareUpdateSettingsExtension[456] authenticationSuccessful"},
-			want:   authAccepted,
+			want:   authUnknown,
 		},
 		{
 			name:   "unattributed authenticationSuccessful ignored for SecurityAgent",

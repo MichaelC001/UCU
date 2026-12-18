@@ -93,9 +93,11 @@ func TestDialogActionIDs(t *testing.T) {
 	faces := []platform.SysDialog{
 		{Owner: "System Settings", Hosted: true, Buttons: []platform.SysButton{{Title: "使用密码…."}, {Title: "取消"}}},
 		{Owner: "System Settings", Hosted: true, Secure: true, Buttons: []platform.SysButton{{Title: "修改设置"}, {Title: "取消"}}},
+		{Owner: "SecurityAgent", Secure: true, Buttons: []platform.SysButton{{Title: "修改设置"}, {Title: "取消"}}},
 	}
 	want := []map[string]string{
-		{"password": "使用密码….", "cancel": "取消", "always": "使用密码…."},
+		{"password": "使用密码….", "cancel": "取消"},
+		{"password": "修改设置", "cancel": "取消"},
 		{"password": "修改设置", "cancel": "取消", "always": "修改设置"},
 	}
 	c := &Controller{}
@@ -212,8 +214,8 @@ func TestFillHostedRereadsAfterDialogMoves(t *testing.T) {
 		gone = true
 		return nil
 	}
-	if res, sent := c.fillHosted(makeDialog(100), "解锁", "secret", "", 0, true); !sent || res != fillAccepted {
-		t.Fatalf("fillHosted after move = (%d, %v), want (fillAccepted, true)", res, sent)
+	if res, sent := c.fillHosted(makeDialog(100), "解锁", "secret", "", 0, true); !sent || res != fillUnknown {
+		t.Fatalf("fillHosted after move = (%d, %v), want (fillUnknown, true)", res, sent)
 	}
 	if len(seen) != 2 || seen[0][1] != 329.5 || seen[1][1] != 366.5 {
 		t.Fatalf("field points sent = %v, want [230 329.5] then [230 366.5]", seen)

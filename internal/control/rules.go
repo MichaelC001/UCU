@@ -70,9 +70,16 @@ func (c *Controller) setRules(rules []Rule) error {
 }
 
 // addRule remembers a dialog after the system accepted its password. Every rule fills the
-// one password, which this one replaces: it is the one the system takes now. c.mu is held.
+// one password, which this one replaces: it is the one the system takes now. If saving the
+// rules list fails after writing the password, the previous password is restored (or the new
+// one deleted if none existed). c.mu is held.
 func (c *Controller) addRule(r Rule, password string) error {
 	c.loadRules()
+	prevPass, hadPrev, err := keychainGet(vaultName("password"))
+	if err != nil {
+		log.Printf("reading previous password: %v", err)
+		return err
+	}
 	if err := keychainSet(vaultName("password"), password); err != nil {
 		log.Printf("saving the password: %v", err)
 		return err
@@ -80,6 +87,16 @@ func (c *Controller) addRule(r Rule, password string) error {
 	rules := append(slices.DeleteFunc(slices.Clone(c.rules), func(x Rule) bool { return x.key() == r.key() }), r)
 	if err := c.setRules(rules); err != nil {
 		log.Printf("saving rules: %v", err)
+		var rbErr error
+		if hadPrev {
+			rbErr = keychainSet(vaultName("password"), prevPass)
+		} else {
+			rbErr = keychainDelete(vaultName("password"))
+		}
+		if rbErr != nil {
+			log.Printf("restoring previous password: %v", rbErr)
+			return errors.Join(err, rbErr)
+		}
 		return err
 	}
 	go c.push()

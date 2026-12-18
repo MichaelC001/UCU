@@ -16,6 +16,7 @@ type fakeVault struct {
 	mu        sync.Mutex
 	items     map[string]string
 	setErr    error
+	setErrFor map[string]error
 	deleteErr error
 }
 
@@ -35,6 +36,9 @@ func useFakeVault(t *testing.T) *fakeVault {
 		defer v.mu.Unlock()
 		if v.setErr != nil {
 			return v.setErr
+		}
+		if err := v.setErrFor[service]; err != nil {
+			return err
 		}
 		v.items[service] = value
 		return nil
@@ -60,10 +64,15 @@ func (v *fakeVault) seed(path, text, password string) {
 	v.items[vaultName("password")] = password
 }
 
-func (v *fakeVault) has(item string) bool {
+func (v *fakeVault) get(item string) (string, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	_, ok := v.items[vaultName(item)]
+	val, ok := v.items[vaultName(item)]
+	return val, ok
+}
+
+func (v *fakeVault) has(item string) bool {
+	_, ok := v.get(item)
 	return ok
 }
 
@@ -106,17 +115,34 @@ func TestReconnectDoesNotRefillSystemPassword(t *testing.T) {
 		sysOriginOf = func(pid int) (Origin, map[string]string) {
 			return Origin{PID: pid, Chain: []Proc{{PID: pid, Path: appPath}}}, nil
 		}
-		sysDialogs = func([]string) []platform.SysDialog { return []platform.SysDialog{dlg} }
+		var mu sync.Mutex
+		cleared := false
+		sysDialogs = func([]string) []platform.SysDialog {
+			mu.Lock()
+			defer mu.Unlock()
+			d := dlg
+			d.SecureEmpty = cleared
+			return []platform.SysDialog{d}
+		}
 
 		var fills atomic.Int32
 		firstFillStarted := make(chan struct{})
+		releaseRefusal := make(chan struct{})
 		fillSysDialog = func(platform.SysDialog, string) error {
 			if fills.Add(1) == 1 {
 				close(firstFillStarted)
 			}
 			return nil
 		}
-		pressSysDialog = func(platform.SysDialog, string) error { return nil }
+		pressSysDialog = func(platform.SysDialog, string) error {
+			go func() {
+				<-releaseRefusal
+				mu.Lock()
+				cleared = true
+				mu.Unlock()
+			}()
+			return nil
+		}
 
 		c := New()
 		sub1 := c.Subscribe(nil)
@@ -139,6 +165,7 @@ func TestReconnectDoesNotRefillSystemPassword(t *testing.T) {
 		defer c.Unsubscribe(sub2)
 		nextEventOf(t, sub2, "snapshot")
 		c.scanDialogs()
+		close(releaseRefusal)
 
 		ev := nextEventOf(t, sub2, "request.opened")
 		if got := fills.Load(); got != 1 {
@@ -220,7 +247,12 @@ func TestReconnectDoesNotRefillSystemPassword(t *testing.T) {
 			fills.Add(1)
 			return nil
 		}
-		pressSysDialog = func(platform.SysDialog, string) error { return nil }
+		pressSysDialog = func(platform.SysDialog, string) error {
+			mu.Lock()
+			current[0].SecureEmpty = true // dialog cleared password field on refusal
+			mu.Unlock()
+			return nil
+		}
 
 		c := New()
 		sub := c.Subscribe(nil)
@@ -623,77 +655,153 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 		}
 	})
 
-	t.Run("hosted dialog cancelled or unconfirmed does not save", func(t *testing.T) {
-		for _, tc := range []struct {
-			name        string
-			userCancels bool
-			auth        authOutcome
-			wantErr     error
-		}{
-			{"user cancels during outcome wait", true, authUnknown, ErrDialogGone},
-			{"closed without confirmed acceptance", false, authUnknown, ErrNotSaved},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				v := useFakeVault(t)
-				stubSysDialogHooks(t)
+	t.Run("hosted dialog omits Always Allow and never confirms acceptance to save", func(t *testing.T) {
+		v := useFakeVault(t)
+		stubSysDialogHooks(t)
 
-				dlg := platform.SysDialog{
-					PID: 500, Owner: "System Settings", Window: 7030, Hosted: true,
-					X: 100, Y: 100, W: 260, H: 338, Secure: true,
-					FieldX: 230, FieldY: 329.5,
-					Texts:   []string{"输入你的密码以继续。"},
-					Buttons: []platform.SysButton{{Title: "解锁", Enabled: true, X: 230, Y: 366}, {Title: "取消", Enabled: true, X: 230, Y: 402}},
-				}
-				var mu sync.Mutex
-				open, userCancelled := true, false
-				sysDialogs = func([]string) []platform.SysDialog {
-					mu.Lock()
-					defer mu.Unlock()
-					if !open {
-						return nil
-					}
-					return []platform.SysDialog{{PID: 500, Owner: "System Settings", Window: 7030, Hosted: true, X: 100, Y: 100, W: 260, H: 338}}
-				}
-				parseHostedFn = func(platform.SysDialog) (platform.SysDialog, bool) { return dlg, true }
-				watchDialogInput = func(int, uint32) (func() bool, bool, func()) {
-					return func() bool {
-						mu.Lock()
-						defer mu.Unlock()
-						return userCancelled
-					}, true, func() {}
-				}
-				watchDialogAuth = func(string, string, int) (func(bool) authOutcome, bool, func()) {
-					return func(bool) authOutcome { return tc.auth }, true, func() {}
-				}
-
-				c := New()
-				c.hooks.RealInput = func(_ platform.SysDialog, _ [][2]float64, _ string, beforeSend func()) error {
-					if beforeSend != nil {
-						beforeSend()
-					}
-					go func() {
-						time.Sleep(100 * time.Millisecond)
-						mu.Lock()
-						userCancelled = tc.userCancels
-						open = false
-						mu.Unlock()
-					}()
-					return nil
-				}
-				s := &sysSeen{first: time.Now(), dialog: dlg, path: "/System/Applications/System Settings.app/Contents/MacOS/System Settings"}
-				c.mu.Lock()
-				c.dialogs[dlg.Window] = s
-				c.openSystem(s, false)
-				reqID := s.req.req.ID
-				c.mu.Unlock()
-
-				if err := c.Respond(Answer{ID: reqID, Action: "always", Password: "wrong-password"}); !errors.Is(err, tc.wantErr) {
-					t.Fatalf("hosted dialog returned %v, want %v", err, tc.wantErr)
-				}
-				if v.has("password") || v.has("rules") {
-					t.Fatal("wrong password was saved on hosted dialog without confirmed acceptance")
-				}
-			})
+		dlg := platform.SysDialog{
+			PID: 500, Owner: "System Settings", Window: 7030, Hosted: true,
+			X: 100, Y: 100, W: 260, H: 338, Secure: true,
+			FieldX: 230, FieldY: 329.5,
+			Texts:   []string{"输入你的密码以继续。"},
+			Buttons: []platform.SysButton{{Title: "解锁", Enabled: true, X: 230, Y: 366}, {Title: "取消", Enabled: true, X: 230, Y: 402}},
 		}
+		s := &sysSeen{first: time.Now(), dialog: dlg, path: "/System/Applications/System Settings.app/Contents/MacOS/System Settings"}
+		c := New()
+		c.mu.Lock()
+		c.dialogs[dlg.Window] = s
+		c.openSystem(s, false)
+		acts := append([]Action(nil), s.req.req.Actions...)
+		reqID := s.req.req.ID
+		c.mu.Unlock()
+
+		for _, a := range acts {
+			if a.ID == "always" {
+				t.Fatalf("hosted System Settings dialog must not offer Always Allow: %+v", acts)
+			}
+		}
+		if err := c.Respond(Answer{ID: reqID, Action: "always", Password: "wrong-password"}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("always on hosted dialog returned %v, want ErrInvalid", err)
+		}
+		// Even direct verification of a vanished hosted dialog never returns fillAccepted.
+		if got := verifyDialogGone(dlg, true, false, true, true, false, authAccepted); got != fillUnknown {
+			t.Fatalf("verifyDialogGone(hosted) = %d, want fillUnknown (%d)", got, fillUnknown)
+		}
+		if got := verifyDialogGone(dlg, true, true, true, true, false, authUnknown); got != fillCancelled {
+			t.Fatalf("verifyDialogGone(hosted cancelled) = %d, want fillCancelled (%d)", got, fillCancelled)
+		}
+		if v.has("password") || v.has("rules") {
+			t.Fatal("password or rule saved for hosted dialog")
+		}
+	})
+
+	t.Run("timeouts without explicit rejection return fillUnknown and keep existing rules", func(t *testing.T) {
+		oldNative, oldHosted := nativeWaitLimit, hostedOutcomeWait
+		nativeWaitLimit = 150 * time.Millisecond
+		hostedOutcomeWait = 200 * time.Millisecond
+		t.Cleanup(func() { nativeWaitLimit, hostedOutcomeWait = oldNative, oldHosted })
+
+		t.Run("native dialog readable past wait without busy or clear", func(t *testing.T) {
+			v := useFakeVault(t)
+			stubSysDialogHooks(t)
+
+			dlg := makeDlg("SecurityAgent", 7040)
+			v.seed(appPath, dialogText(dlg), "good-pass")
+			sysDialogs = func([]string) []platform.SysDialog { return []platform.SysDialog{dlg} }
+			fillSysDialog = func(platform.SysDialog, string) error { return nil }
+			pressSysDialog = func(platform.SysDialog, string) error { return nil }
+
+			c := New()
+			c.mu.Lock()
+			c.loadRules()
+			s := &sysSeen{first: time.Now(), dialog: dlg, path: appPath, origin: Origin{PID: 777}}
+			c.dialogs[dlg.Window] = s
+			c.autoDialogs[dlg.Window] = &sysAuto{pid: dlg.PID, filling: true, tried: true}
+			c.mu.Unlock()
+
+			c.autoFill(s)
+			if !v.has("password") || !v.has("rules") {
+				t.Fatal("native verification timeout deleted existing password/rules")
+			}
+		})
+
+		t.Run("hosted dialog still shown past wait without attributed denial", func(t *testing.T) {
+			v := useFakeVault(t)
+			stubSysDialogHooks(t)
+
+			dlg := platform.SysDialog{
+				PID: 500, Owner: "System Settings", Window: 7041, Hosted: true,
+				X: 100, Y: 100, W: 260, H: 338, Secure: true,
+				FieldX: 230, FieldY: 329.5,
+				Texts:   []string{"输入你的密码以继续。"},
+				Buttons: []platform.SysButton{{Title: "解锁", Enabled: true, X: 230, Y: 366}, {Title: "取消", Enabled: true, X: 230, Y: 402}},
+			}
+			v.seed("/System/Applications/System Settings.app/Contents/MacOS/System Settings", dialogText(dlg), "good-pass")
+			sysDialogs = func([]string) []platform.SysDialog {
+				return []platform.SysDialog{{PID: 500, Owner: "System Settings", Window: 7041, Hosted: true, X: 100, Y: 100, W: 260, H: 338}}
+			}
+			parseHostedFn = func(platform.SysDialog) (platform.SysDialog, bool) { return dlg, true }
+
+			c := New()
+			c.hooks.RealInput = func(_ platform.SysDialog, _ [][2]float64, _ string, beforeSend func()) error {
+				if beforeSend != nil {
+					beforeSend()
+				}
+				return nil
+			}
+			c.mu.Lock()
+			c.loadRules()
+			s := &sysSeen{first: time.Now(), dialog: dlg, path: "/System/Applications/System Settings.app/Contents/MacOS/System Settings"}
+			c.dialogs[dlg.Window] = s
+			c.autoDialogs[dlg.Window] = &sysAuto{pid: dlg.PID, hosted: true, filling: true, tried: true}
+			c.mu.Unlock()
+
+			c.autoFill(s)
+			if !v.has("password") || !v.has("rules") {
+				t.Fatal("hosted verification timeout deleted existing password/rules")
+			}
+		})
+	})
+
+	t.Run("rules save failure rolls back password in keychain", func(t *testing.T) {
+		t.Run("deletes newly written password when none existed before", func(t *testing.T) {
+			v := useFakeVault(t)
+			stubSysDialogHooks(t)
+			v.setErrFor = map[string]error{vaultName("rules"): errors.New("keychain write refused")}
+
+			c := New()
+			c.mu.Lock()
+			err := c.addRule(Rule{Path: appPath, Text: "prompt"}, "brand-new-pass")
+			c.mu.Unlock()
+			if err == nil {
+				t.Fatal("expected error when saving rules fails")
+			}
+			if v.has("password") || v.has("rules") {
+				t.Fatal("orphan password remained in keychain after rules save failed")
+			}
+		})
+
+		t.Run("restores previous password when updating fails", func(t *testing.T) {
+			v := useFakeVault(t)
+			stubSysDialogHooks(t)
+			v.seed("/usr/bin/sudo", "existing prompt", "old-pass")
+			v.setErrFor = map[string]error{vaultName("rules"): errors.New("keychain write refused")}
+
+			c := New()
+			c.mu.Lock()
+			err := c.addRule(Rule{Path: appPath, Text: "new prompt"}, "new-pass")
+			rulesLeft := len(c.rules)
+			c.mu.Unlock()
+			if err == nil {
+				t.Fatal("expected error when saving rules fails")
+			}
+			got, ok := v.get("password")
+			if !ok || got != "old-pass" {
+				t.Fatalf("password after rollback = (%q, %v), want (old-pass, true)", got, ok)
+			}
+			if rulesLeft != 1 {
+				t.Fatalf("in-memory rules count = %d, want 1", rulesLeft)
+			}
+		})
 	})
 }

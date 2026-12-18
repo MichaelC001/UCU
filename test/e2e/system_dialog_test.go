@@ -383,7 +383,8 @@ func TestHostedDialog(t *testing.T) {
 		if r := p.answer(t, req.ID, req.passwordAction(t), "wrong"); !r.OK {
 			t.Fatalf("%v wrong password: %+v", env, r)
 		}
-		up := p.refused(t)
+		endedAs(t, result, "refused 1")
+		up := p.nextOf(t, "request.updated").Request
 		if r := p.answer(t, req.ID, up.passwordAction(t), "right"); !r.OK {
 			t.Fatalf("%v right password: %+v", env, r)
 		}

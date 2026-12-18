@@ -105,10 +105,14 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 	case fillUnknown: // dialog ended or timed out without confirmed acceptance: never save
 		if stillThere {
 			r.answered = ""
+			s.dialog = now
+			if !r.ended {
+				c.refreshCard(r, false)
+			}
 			if a.Action == "always" {
 				return ErrNotSaved
 			}
-			return ErrDialogGone
+			return nil
 		}
 		s.claimed = time.Now()
 		if a.Action == "always" {
@@ -142,6 +146,7 @@ var (
 	sysDialogs       = platform.SystemDialogs
 	watchDialogInput = platform.WatchDialogInput
 	watchDialogAuth  = startAuthWatch
+	nativeWaitLimit  = 2 * time.Second
 )
 
 func isRealSystemDialog(owner string) bool {
@@ -180,6 +185,11 @@ func verifyDialogGone(d platform.SysDialog, strict, touched, watchOK, authOK, am
 	}
 	if auth == authCancelled || touched {
 		return fillCancelled
+	}
+	// Hosted System Settings dialogs expose no accessibility elements and run auth in separate
+	// extensions without reliable dialog-level attribution: never confirm acceptance to save.
+	if d.Hosted {
+		return fillUnknown
 	}
 	if isRealSystemDialog(d.Owner) {
 		if !watchOK || !authOK || ambiguous || auth != authAccepted {
@@ -324,8 +334,9 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password, requester
 		return fillUnknown, false
 	}
 	// Its buttons grey out while the system checks the password: gone is verified against
-	// user input and system logs, and back as it was or a cleared password field means refused.
-	// One that stays unreadable until the deadline ends as fillUnknown (neither save nor drop).
+	// user input and system logs, and back-after-busy or a cleared password field means refused.
+	// Merely staying readable past 2 s without explicit rejection evidence returns fillUnknown
+	// so slow verification never deletes shared rules.
 	deadline, since := time.Now().Add(15*time.Second), time.Now()
 	for sawBusy := false; time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		now, there := findDialog(d)
@@ -341,8 +352,16 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password, requester
 			since = time.Now()
 		case busy:
 			sawBusy = true
-		case sawBusy || (filledVisible && now.SecureEmpty) || time.Since(since) > 2*time.Second:
+		case sawBusy || (filledVisible && now.SecureEmpty):
 			return fillRejected, true
+		case time.Since(since) > nativeWaitLimit:
+			if !ambiguous {
+				ambiguous = c.ambiguousSystemDialog(d, requesterPID)
+			}
+			if !ambiguous && finishAuth(strict) == authDenied {
+				return fillRejected, true
+			}
+			return fillUnknown, true
 		}
 	}
 	return fillUnknown, true

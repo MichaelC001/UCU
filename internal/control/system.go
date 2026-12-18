@@ -476,7 +476,7 @@ func (c *Controller) describeDialog(r *pending, rejected bool) {
 		}
 		sr.acts = append(sr.acts, a)
 	}
-	if secret && sr.seen.path != "" && submit != "" { // the only way a rule can recognize it next time
+	if secret && !d.Hosted && sr.seen.path != "" && submit != "" { // hosted System Settings dialogs have no attributable acceptance signal
 		name := filepath.Base(sr.seen.path)
 		label := l10n.F("Always Allow %s", name)
 		if slices.Contains(interpreters, name) {

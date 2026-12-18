@@ -35,14 +35,13 @@ var (
 // authState filters macOS authentication log lines incrementally in O(1) memory instead of
 // buffering raw log output.
 type authState struct {
-	owner                string
-	requesterPath        string
-	requesterPID         int
-	attributedAccepted   bool
-	unattributedAccepted bool
-	denied               bool
-	cancelled            bool
-	ambiguousFailure     bool
+	owner              string
+	requesterPath      string
+	requesterPID       int
+	attributedAccepted bool
+	denied             bool
+	cancelled          bool
+	ambiguousFailure   bool
 }
 
 func (s *authState) matchesAuthdClient(line string) bool {
@@ -115,14 +114,11 @@ func (s *authState) observe(line string) {
 		return
 	}
 	// Unattributed lines (no path and no PID, e.g. bare Evaluate denied / PasscodeRejected or
-	// SoftwareUpdateSettingsExtension authenticationSuccessful): never promote an unattributed
-	// denial to authDenied (which would drop shared rules when another auth request fails), and
-	// only accept unattributed acceptance for System Settings' hosted extension.
+	// unattributed authenticationSuccessful): never promote an unattributed denial to authDenied
+	// (which would drop shared rules when another auth request fails) and never accept an
+	// unattributed success line (which could come from another process's authentication).
 	if denied || cancelled {
 		s.ambiguousFailure = true
-	}
-	if accepted && (s.owner == "系统设置" || s.owner == "System Settings") {
-		s.unattributedAccepted = true
 	}
 }
 
@@ -139,7 +135,7 @@ func (s *authState) outcome(strict bool) authOutcome {
 			return authAccepted
 		}
 		return authUnknown
-	case s.attributedAccepted || s.unattributedAccepted:
+	case s.attributedAccepted:
 		return authAccepted
 	default:
 		return authUnknown

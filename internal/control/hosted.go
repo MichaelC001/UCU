@@ -304,7 +304,10 @@ func hostedButton(d platform.SysDialog, title string) (platform.SysButton, bool)
 }
 
 // parseHostedFn is parseHosted, a variable for tests.
-var parseHostedFn = parseHosted
+var (
+	parseHostedFn     = parseHosted
+	hostedOutcomeWait = 8 * time.Second
+)
 
 // ErrDialogMoved reports that a hosted dialog moved or resized before real input began,
 // so the caller may re-read its coordinates and try again without having sent anything.
@@ -404,14 +407,12 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password, requester
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the
 // window of one that did, hidden and blank, so gone is its window no longer reading as a
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
-// It shows nothing that says it is busy, so one still visibly shown after the check had time
-// did not take it; one that could not be read ends as fillUnknown.
+// Merely staying visible past the wait window without explicit attributed rejection returns
+// fillUnknown so slow verification or an ignored button never drops shared rules.
 func (c *Controller) hostedOutcome(d platform.SysDialog, requesterPID int, strict bool, touched func() bool, watchOK bool, finishAuth func(bool) authOutcome, authOK, ambiguous bool) fillOutcome {
 	var lost time.Time
-	lastSt := hostedUnread
-	for start := time.Now(); time.Since(start) < 8*time.Second || (!lost.IsZero() && time.Since(start) < 10*time.Second); time.Sleep(500 * time.Millisecond) {
+	for start := time.Now(); time.Since(start) < hostedOutcomeWait || (!lost.IsZero() && time.Since(start) < hostedOutcomeWait+2*time.Second); time.Sleep(500 * time.Millisecond) {
 		_, st := c.rereadHosted(d)
-		lastSt = st
 		switch {
 		case st == hostedAbsent:
 			if !ambiguous {
@@ -429,7 +430,10 @@ func (c *Controller) hostedOutcome(d platform.SysDialog, requesterPID int, stric
 			return verifyDialogGone(d, strict, touched(), watchOK, authOK, ambiguous, finishAuth(strict))
 		}
 	}
-	if lastSt == hostedShown {
+	if !ambiguous {
+		ambiguous = c.ambiguousSystemDialog(d, requesterPID)
+	}
+	if !ambiguous && finishAuth(strict) == authDenied {
 		return fillRejected
 	}
 	return fillUnknown
