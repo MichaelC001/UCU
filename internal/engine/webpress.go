@@ -179,7 +179,12 @@ func (e *Engine) webPressPage(web browser.Calls, session string, at browser.At, 
 	if w.to != 0 || (w.moves() && spots.Drop != nil) {
 		end = &browser.DragEnd{Expect: at.ExpectTo, Drop: spots.Drop}
 		if w.to != 0 {
-			end.To, end.X, end.Y = w.to, spots.To.X-w.dx, spots.To.Y-w.dy
+			end.To = w.to
+			if spots.ToMid != nil {
+				end.X, end.Y = spots.ToMid.X, spots.ToMid.Y
+			} else {
+				end.X, end.Y = spots.To.X-w.dx, spots.To.Y-w.dy
+			}
 		}
 	}
 	pressed, err = web.Press(at, w.from, path, p.up, w.reach, end, e.tabGroup(session))

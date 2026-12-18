@@ -140,6 +140,10 @@ func (c *Config) addSite(id string) {
 	if d := wholeDomain(id); d != "" {
 		c.decideDomain(d, true)
 	} else if strings.HasPrefix(id, SitePrefix) {
+		want := canonicalID(id)
+		if slices.ContainsFunc(c.Deny, func(x string) bool { return canonicalID(x) == want }) {
+			return
+		}
 		c.decide(id, true)
 	}
 }
@@ -170,10 +174,17 @@ func (c *Config) siteInput(text string) (id string, existing bool) {
 		}
 		id = SitePrefix + origin
 	}
-	for _, list := range [][]string{c.Allow, c.Deny} {
-		if slices.Contains(list, id) {
-			return id, true
+	// Check exact matches before whole-domain entries, with denials taking precedence over
+	// allowances so legacy trailing-dot denials are recognized and selected rather than
+	// treated as new entries and overwritten.
+	for _, list := range [][]string{c.Deny, c.Allow} {
+		for _, e := range list {
+			if canonicalID(e) == id {
+				return e, true
+			}
 		}
+	}
+	for _, list := range [][]string{c.Deny, c.Allow} {
 		for _, e := range list {
 			if d := wholeDomain(e); d != "" && under(id, d) {
 				return e, true

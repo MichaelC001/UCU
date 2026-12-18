@@ -497,14 +497,27 @@ export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
     if (!end?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
   }
   const b = end ? place(end, { x: 0.5, y: 0.5 }) : start;
-  const dest = { x: b.x + dx, y: b.y + dy };
+  const clamp = (v, max) => (max > 0 ? Math.min(Math.max(v, 0), max - 1) : 0);
+  const dest = { x: clamp(b.x + dx, innerWidth), y: clamp(b.y + dy, innerHeight) };
   let drop = null;
   if (to || dx || dy) {
     let hit = document.elementFromPoint(dest.x, dest.y);
     for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(dest.x, dest.y)) && inner !== hit; ) hit = inner;
-    if (hit && hit.nodeType === Node.ELEMENT_NODE) drop = __ucu.subject(hit);
+    if (hit && hit.nodeType === Node.ELEMENT_NODE) {
+      const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
+      let target = hit.closest?.(dropSel) ?? hit;
+      drop = __ucu.subject(target);
+      if (!drop.name && target === hit) {
+        for (let p = hit.parentElement; p && p.tagName !== "BODY" && p.tagName !== "HTML"; p = p.parentElement) {
+          if (p.getAttribute?.("aria-label") || p.getAttribute?.("aria-labelledby") || p.getAttribute?.("title")) {
+            drop = __ucu.subject(p);
+            break;
+          }
+        }
+      }
+    }
   }
-  return { from: start, to: dest, drop, width: innerWidth, height: innerHeight };
+  return { from: start, to: dest, ...(end ? { toMid: b } : {}), drop, width: innerWidth, height: innerHeight };
 }
 
 /**
@@ -525,7 +538,18 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
   const dropAt = (p) => {
     let hit = document.elementFromPoint(p.x, p.y);
     for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(p.x, p.y)) && inner !== hit; ) hit = inner;
-    return hit && hit.nodeType === Node.ELEMENT_NODE ? __ucu.subject(hit) : null;
+    if (!hit || hit.nodeType !== Node.ELEMENT_NODE) return null;
+    const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
+    const target = hit.closest?.(dropSel) ?? hit;
+    const sub = __ucu.subject(target);
+    if (!sub.name && target === hit) {
+      for (let node = hit.parentElement; node && node.tagName !== "BODY" && node.tagName !== "HTML"; node = node.parentElement) {
+        if (node.getAttribute?.("aria-label") || node.getAttribute?.("aria-labelledby") || node.getAttribute?.("title")) {
+          return __ucu.subject(node);
+        }
+      }
+    }
+    return sub;
   };
   const checkDrop = () => {
     if (end?.to) {
@@ -646,6 +670,14 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
     fire(source, DragEvent, "dragend", drag(last));
     await yieldOnce(); // what the page does with it shows
     return { done: true, dragAndDrop: true, dropped: accepted, changed: __ucu.seen.last > 0 };
+  }
+  if (end && (moved || end.to || end.drop)) {
+    const dropErr = checkDrop();
+    if (dropErr) {
+      fire(captor() ?? target, PointerEvent, "pointercancel", pointer(last, 0));
+      fire(document, MouseEvent, "mouseup", mouse(first, 0));
+      return dropErr;
+    }
   }
   const at = captor() ?? under(last);
   fire(at, PointerEvent, "pointerup", pointer(last, 0));

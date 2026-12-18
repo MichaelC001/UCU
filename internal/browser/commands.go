@@ -443,9 +443,10 @@ type PagePoint struct {
 // Spots is where a press goes in a page (spotsOf in page.js) and, when Visible, how the
 // page maps onto the screen: Origin plus the point scaled by the enclosing frames and Zoom.
 type Spots struct {
-	From    PagePoint `json:"from"`
-	To      PagePoint `json:"to"`
-	Drop    *Subject  `json:"drop,omitempty"` // element currently under To
+	From    PagePoint  `json:"from"`
+	To      PagePoint  `json:"to"`
+	ToMid   *PagePoint `json:"toMid,omitempty"` // unclamped center of to_element when dragging to an element
+	Drop    *Subject   `json:"drop,omitempty"`  // element currently under To
 	Width   float64   `json:"width"`
 	Height  float64   `json:"height"`
 	Inner   bool      `json:"inner"` // a control inside the element takes a press anywhere in it

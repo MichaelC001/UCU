@@ -167,6 +167,28 @@ func TestSiteInput(t *testing.T) {
 	}
 }
 
+func TestSiteInputFindsLegacyTrailingDotDenialAndPrefersDeny(t *testing.T) {
+	c := Config{
+		Allow: []string{"site:*.example.org", "site:https://both.example.net"},
+		Deny:  []string{"site:https://bank.example.org.", "site:https://both.example.net.", "site:https://solo.example."},
+	}
+	// A legacy trailing-dot denial (alone or under an allowed whole domain) must be recognized
+	// as existing and selected with denials taking precedence, never treated as new.
+	if id, existing := c.siteInput("solo.example"); !existing || id != "site:https://solo.example." {
+		t.Fatalf("solo legacy dotted denial: got (%q, %v), want (%q, true)", id, existing, "site:https://solo.example.")
+	}
+	if id, existing := c.siteInput("bank.example.org"); !existing || id != "site:https://bank.example.org." {
+		t.Fatalf("legacy dotted denial: got (%q, %v), want (%q, true)", id, existing, "site:https://bank.example.org.")
+	}
+	if id, existing := c.siteInput("both.example.net"); !existing || id != "site:https://both.example.net." {
+		t.Fatalf("denial vs allow precedence: got (%q, %v), want (%q, true)", id, existing, "site:https://both.example.net.")
+	}
+	c.addSite("site:https://solo.example")
+	if !c.denied("site:https://solo.example") || c.allowed("site:https://solo.example") {
+		t.Fatalf("addSite must not overwrite an existing legacy trailing-dot denial: %+v", c)
+	}
+}
+
 func TestDenyAllOverridesExistingGrants(t *testing.T) {
 	c := Config{Allow: []string{"app", AllSites}}
 	c.decide("*", false)
