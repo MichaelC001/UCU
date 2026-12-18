@@ -1421,3 +1421,147 @@ func TestCrossDragPaymentBindingIncludesRowWordsAndRole(t *testing.T) {
 		t.Fatalf("scoped payment missing both endpoint places: %+v", scOrder1.Places)
 	}
 }
+
+// TestCrossDragDisappearedElementNotReplacedBySameNameControl verifies that when an
+// element-id source or destination disappears (seeNode fails), recheckDragNode and
+// runCrossDrag refuse even if hit-testing at (x, y) finds a different node with the exact
+// same role and label (e.g. a refreshed form replacing the original upload area), both
+// before pressing and before dropping.
+func TestCrossDragDisappearedElementNotReplacedBySameNameControl(t *testing.T) {
+	origSee, origElemAt, origRowWords, origWithin := seeNode, elementAt, rowWords, isWithin
+	origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor
+	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
+	t.Cleanup(func() {
+		seeNode, elementAt, rowWords, isWithin = origSee, origElemAt, origRowWords, origWithin
+		crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove
+		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
+	})
+
+	src := target{app: platform.App{PID: 101, Name: "Source"}, win: platform.Window{ID: 11, X: 0, Y: 0, W: 400, H: 400}}
+	dst := target{app: platform.App{PID: 202, Name: "Dest"}, win: platform.Window{ID: 22, X: 500, Y: 0, W: 400, H: 400}}
+
+	srcOrig := &platform.Node{ID: 5, Role: "AXGroup", Label: "Upload file", X: 80, Y: 80, W: 120, H: 40}
+	srcReplacement := &platform.Node{ID: 505, Role: "AXGroup", Label: "Upload file", X: 80, Y: 80, W: 120, H: 40}
+	dstOrig := &platform.Node{ID: 7, Role: "AXGroup", Label: "Upload file", X: 580, Y: 80, W: 120, H: 40}
+	dstReplacement := &platform.Node{ID: 707, Role: "AXGroup", Label: "Upload file", X: 580, Y: 80, W: 120, H: 40}
+
+	rowWords = func(int, uint32, int) []string { return nil }
+	isWithin = func(int, uint32, int, int) bool { return false }
+
+	// Direct check: seeNode fails while elementAt returns a different node with identical role and label.
+	seeNode = func(target, int) (*platform.Node, error) { return nil, errors.New("element gone") }
+	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return dstReplacement, nil }
+	if err := recheckDragNode(dst, &spot{n: dstOrig, x: 600, y: 100}, dstOrig, nil, 600, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("disappeared element-id target replaced by same-name control: got %v, want errMoved", err)
+	}
+
+	// End-to-end runCrossDrag checks before press (source gone) and before release (destination gone).
+	var mx, my float64 = 100, 100
+	crossSettleDelay = 0
+	crossActivate = func(int, uint32) error { return nil }
+	crossPointIn = func(int, uint32, float64, float64) bool { return true }
+	crossHIDCombo = func(int, uint64) {}
+	crossMouseLoc = func() (float64, float64) { return mx, my }
+	crossWarpMouse = func(x, y float64) { mx, my = x, y }
+	crossReleaseMods = func() {}
+	crossScreens = func() ([]platform.Screen, error) { return []platform.Screen{{X: 0, Y: 0, W: 1600, H: 1000, Scale: 1}}, nil }
+	crossKeysOnlyTo = func(int) func() { return func() {} }
+	crossAdminHolds = func() error { return nil }
+	crossFrontmostPID = func() int { return src.app.PID }
+	crossSameApp = func(a, b int) bool { return a == b }
+	crossKeyboardIn = func(pid int, _ uint32) bool { return pid == src.app.PID }
+	crossUserFront = func(int) front { return front{pid: 999} }
+	crossRestore = func(front) {}
+	crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
+	crossMoveCursor = func(*Engine, string, float64, float64, uint32) {}
+	placePointer = func(x, y float64) { mx, my = x, y }
+	keyboardStays = func(int, uint32) bool { return true }
+	windowThere = func(x, _ float64) uint32 {
+		if x < 450 {
+			return src.win.ID
+		}
+		return dst.win.ID
+	}
+	windowApart = func(t target, other uint32) bool { return other != t.win.ID }
+	interrupted = func() bool { return false }
+
+	srcSpot := &spot{n: srcOrig, x: 100, y: 100}
+	dstSpot := &spot{n: dstOrig, x: 600, y: 100}
+	guards := crossDragGuards{
+		checkSrc: func() error { return recheckDragNode(src, srcSpot, srcOrig, nil, 100, 100) },
+		checkDst: func() error { return recheckDragNode(dst, dstSpot, dstOrig, nil, 600, 100) },
+	}
+
+	// Case A: source disappears before pressing while another same-name control sits at (100, 100).
+	seeNode = func(t target, id int) (*platform.Node, error) {
+		if t.app.PID == src.app.PID && id == srcOrig.ID {
+			return nil, errors.New("source element gone")
+		}
+		return dstOrig, nil
+	}
+	elementAt = func(pid int, _ uint32, _, _ float64) (*platform.Node, error) {
+		if pid == src.app.PID {
+			return srcReplacement, nil
+		}
+		return dstOrig, nil
+	}
+	pressed := false
+	crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+		if err := before(0); err != nil {
+			return platform.UnwrapRetreat(err)
+		}
+		pressed = true
+		return nil
+	}
+	e := New(nil)
+	e.cursor = false
+	var outPress press
+	if err := e.runCrossDrag("s1", src, dst, guards, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress); !errors.Is(err, errMoved) || pressed {
+		t.Fatalf("source gone before press: err=%v pressed=%v, want errMoved and pressed=false", err, pressed)
+	}
+
+	// Case B: destination disappears before dropping while another same-name control takes its place.
+	mx, my = 100, 100
+	dstGone := false
+	seeNode = func(t target, id int) (*platform.Node, error) {
+		if t.app.PID == src.app.PID && id == srcOrig.ID {
+			return srcOrig, nil
+		}
+		if t.app.PID == dst.app.PID && id == dstOrig.ID {
+			if dstGone {
+				return nil, errors.New("destination element gone")
+			}
+			return dstOrig, nil
+		}
+		return nil, errors.New("unknown element")
+	}
+	elementAt = func(pid int, _ uint32, _, _ float64) (*platform.Node, error) {
+		if pid == src.app.PID {
+			return srcOrig, nil
+		}
+		if dstGone {
+			return dstReplacement, nil
+		}
+		return dstOrig, nil
+	}
+	dropped := false
+	retreated := false
+	crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+		if err := before(0); err != nil {
+			return platform.UnwrapRetreat(err)
+		}
+		mx, my = pts[len(pts)-1].X, pts[len(pts)-1].Y
+		dstGone = true
+		if err := before(len(pts)); err != nil {
+			retreated = platform.IsRetreat(err)
+			return platform.UnwrapRetreat(err)
+		}
+		dropped = true
+		return nil
+	}
+	if err := e.runCrossDrag("s1", src, dst, guards, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress); !errors.Is(err, errMoved) || dropped || !retreated {
+		t.Fatalf("destination gone before drop: err=%v dropped=%v retreated=%v, want errMoved with Retreat and dropped=false", err, dropped, retreated)
+	}
+}

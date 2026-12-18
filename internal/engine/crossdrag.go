@@ -436,18 +436,10 @@ func sameDragRowWords(was, now []string) bool {
 // covered by an intra-window overlay at (x, y) before pressing or dropping.
 func recheckDragNode(t target, s *spot, orig *platform.Node, origWords []string, x, y float64) error {
 	if s != nil {
+		// Require the original element-id control itself to remain readable at (x, y); if it
+		// disappeared, do not accept another same-name control that took its place.
 		now, err := seeNode(t, s.n.ID)
-		if err != nil {
-			at, hitErr := elementAt(t.app.PID, t.win.ID, x, y)
-			if hitErr != nil || at == nil || !holdsPoint(at, x, y) || !sameNodeIdentity(s.n, at) {
-				return errMoved
-			}
-			if len(s.words) > 0 && (at.ID == 0 || !sameDragRowWords(s.words, rowWords(t.app.PID, t.win.ID, at.ID))) {
-				return errMoved
-			}
-			return nil
-		}
-		if now == nil || !holdsPoint(now, x, y) || !sameNodeIdentity(s.n, now) {
+		if err != nil || now == nil || !holdsPoint(now, x, y) || !sameNodeIdentity(s.n, now) {
 			return errMoved
 		}
 		if len(s.words) > 0 && !sameDragRowWords(s.words, rowWords(t.app.PID, t.win.ID, now.ID)) {
