@@ -254,7 +254,7 @@ void ucu_hid_click(double x, double y, int button, int nth) {
     usleep(60000);
 }
 
-void ucu_hid_scroll(double x, double y, int dx, int dy, uintptr_t guard) {
+void ucu_hid_scroll(int dx, int dy, uintptr_t guard) {
     int steps = ucu_scroll_steps(dx, dy);
     for (int i = 0; i < steps; i++) {
         if (!ucu_before_send(guard, i)) return;

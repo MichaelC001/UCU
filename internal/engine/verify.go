@@ -22,7 +22,6 @@ type probe struct {
 	pid     int
 	shown   bool // the window is on the screen, not on another desktop or minimized
 	windows map[uint32]platform.Window
-	front   uint32 // the window in front among the app's
 	user    front  // whose keyboard it was
 	listed  uint32 // the window the action opened whose elements the state lists too
 	opened  []int  // windows opened by the action, filled in by verdict
@@ -88,9 +87,6 @@ func appWindows(pid int, list func(pid int) ([]platform.Window, error)) map[uint
 func (e *Engine) takeProbe(t target, gx, gy float64, point, pixels bool, read listing) *probe {
 	p := &probe{px: -1, py: -1, pid: t.app.PID, shown: t.win.Onscreen}
 	p.windows = p.windowsIn(windowsBefore)
-	if w, err := windowIn(t.app, "", windowsBefore); err == nil {
-		p.front = w.ID
-	}
 	if p.nodes = read; read == nil {
 		if snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
 			p.nodes = listingFrom(snap)

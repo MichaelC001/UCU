@@ -10,7 +10,7 @@ ucu's code is written from scratch. It copies no source code from the projects b
 | [Cua Driver](https://github.com/trycua/cua) (Copyright (c) Cua AI, Inc.) | SkyLight routing fields, Chromium's (-1,-1) pre-click, warming up with a move event; focusing web text fields with a coordinate click |
 | [computer-use-mcp](https://github.com/minghinmatthewlam/computer-use-mcp) (Copyright (c) Matthew Lam) | A shared daemon, one cursor layer per display, telling from HID state whether the user is active, turning a coordinate hit into an accessibility action |
 
-The Claude Code spark and the Codex and Antigravity marks in the window's "Connect agents" section use the vector paths in `src/assets/providers` of [MonoCode](https://github.com/hardbeat920/monocode) (Copyright (c) 2026 Nick, MIT license); see `internal/platform/harness_icon.m`. The banner at the top of the README (`docs/images/banner.webp`) uses the Claude Code, Codex, Cursor and Antigravity marks from the same folder of MonoCode (Copyright (c) 2026 Nick, MIT license); the Pi mark there is the dot pattern drawn for the UCU window. These marks are trademarks of their owners and only name the products they stand for.
+The Claude Code spark and the Codex and Antigravity marks in the window's "Connect agents" section use the vector paths in `src/assets/providers` of [MonoCode](https://github.com/hardbeat920/monocode) (Copyright (c) 2026 Nick, MIT license); see `internal/platform/harness_icon.m` and `internal/platform/ui_marks_windows.go`. The banner at the top of the README (`docs/images/banner.webp`) uses the Claude Code, Codex, Cursor and Antigravity marks from the same folder of MonoCode (Copyright (c) 2026 Nick, MIT license); the Pi mark there is the dot pattern drawn for the UCU window. These marks are trademarks of their owners and only name the products they stand for.
 
 The MIT license text:
 
@@ -32,7 +32,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 DEALINGS IN THE SOFTWARE.
 ```
 
-UCU tells a website's registrable domain (github.com for docs.github.com, while alice.github.io stays its own) with the Go team's [golang.org/x/net/publicsuffix](https://pkg.go.dev/golang.org/x/net/publicsuffix), which is compiled into the app. Its public suffix table comes from [publicsuffix.org](https://publicsuffix.org) under the Mozilla Public License 2.0. The package's license:
+UCU normalizes internationalized website hostnames and tells a website's registrable domain (github.com for docs.github.com, while alice.github.io stays its own) with the Go team's [golang.org/x/net/idna](https://pkg.go.dev/golang.org/x/net/idna) and [golang.org/x/net/publicsuffix](https://pkg.go.dev/golang.org/x/net/publicsuffix), which are compiled into the app. Its public suffix table comes from [publicsuffix.org](https://publicsuffix.org) under the Mozilla Public License 2.0. The package's license:
 
 ```
 Copyright 2009 The Go Authors.

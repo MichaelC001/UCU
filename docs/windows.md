@@ -328,7 +328,7 @@ MyGo（纯 Go）：托盘图标和托盘弹出面板对应菜单栏图标和弹�
 
 - 在 Mac 上：`make build`、`make vet` 和改动所在包的单元测试照常通过。平台层的 Windows 文件在 Mac 上用 `go vet`（`GOOS=windows`）检查。`TestAddressesReachTheSystemWhole` 在 Mac 上也能查出缺 `//go:uintptrescapes` 的地方。
 - 在 Windows 上：用 `make windows-test PKG=./internal/platform/`（或 `./internal/engine/`、`./internal/agents/`）编出该包的测试程序，连同 `test/windows` 里的脚本拷到 Windows 电脑上运行，加 `-test.v`。测试自己开窗口、自己关，每 2 毫秒查一次前台；引擎的授权另放，不碰 UCU 的设置。
-- 一次跑完：`make windows-tests-all` 在 `bin/windows-all` 放好两个测试程序（`操作.exe` 是 engine，`系统.exe` 是 platform）和脚本 `全部测试.ps1`。脚本逐项运行，没通过的再跑一遍，屏幕上只有每项的结果，完整输出写进 `%TEMP%\ucu-tests`；`-VSCode`、`-Sublime`、`-Godot` 指明程序在哪里，没给就跳过；`-Only 名字` 只跑一部分。
+- 一次跑完：`make windows-tests-all` 在 `bin/windows-all` 放好三个测试程序（`操作.exe` 是 engine，`系统.exe` 是 platform，`记录.exe` 是 journal）和脚本 `全部测试.ps1`。脚本逐项运行，没通过的再跑一遍，屏幕上只有每项的结果，完整输出写进 `%TEMP%\ucu-tests`；`-VSCode`、`-Sublime`、`-Godot` 指明程序在哪里，没给就跳过；`-Only 名字` 只跑一部分。
 - 要另外的程序才能跑的测试，用环境变量指明程序在哪里，没有指明又没有安装就跳过：`TestCodeEditorInBackground` 用 `UCU_TEST_VSCODE`，`TestSublimeTextInBackground` 用 `UCU_TEST_SUBLIME`（安全模式，先处理开头的提示窗口），`TestGodotInBackground` 用 `UCU_TEST_GODOT`（名字里不带 console 的那个；打开 `internal/engine/testdata/godot` 的小项目，输入框里有什么由它写进文件）。
 - 测试用临时的 `UCU_HOME`，里面的 `config.json` 写 `{"allow":["*"]}`，不弹授权；用完先 `ucu.exe stop` 再删目录。结束进程只按进程号。托盘图标、暂停快捷键只在不设 `UCU_HOME` 的服务上测（默认目录 `%USERPROFILE%\.ucu`。请用单独的 Windows 测试账户，测完清理该账户的测试数据和登记）。
 - 前后台的核对：每一步前后各跑一次 `test/windows/front.ps1`，对比前台窗口、鼠标位置、按着的修饰键是否变了。查应用会不会自己跑到前台，另开一个终端跑 `test/windows/fgwatch.ps1`，它每 2 毫秒查一次前台，记下每一次切换的毫秒时间，几十毫秒的切换也能记到（系统的前台事件会晚到、顺序颠倒，所以不用事件）。服务带 `UCU_DEBUG=1` 启动时，日志里同样按毫秒记下临时禁用的调用、放回前台和设焦点失败，可以和它对照。动真实鼠标键盘之前先看一眼有没有人在操作；跑完还原前台窗口和鼠标位置，不留下按着的键。

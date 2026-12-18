@@ -156,8 +156,8 @@ func reconcileCodex(statePath, configPath string, enabled, desktop bool) error {
 		if change == (codexChange{}) {
 			continue
 		}
-		previous, tracked := state.Plugins[name]
-		if !tracked || previous.Inserted != "" && change.Inserted != "" {
+		prevPlugin, tracked := state.Plugins[name]
+		if !tracked || prevPlugin.Inserted != "" && change.Inserted != "" {
 			if state.Plugins == nil {
 				state.Plugins = make(map[string]codexChange)
 			}

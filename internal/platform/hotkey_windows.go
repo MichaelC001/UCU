@@ -33,7 +33,9 @@ type kbdLLHook struct {
 	extra                 uintptr
 }
 
-// SetPauseShortcut installs the pause shortcut ("esc3", "esc2", "ctrl+opt+cmd+p", "off").
+// SetPauseShortcut sets the pause shortcut ("esc3", "esc2", "ctrl+opt+cmd+p", "off").
+// "off" disables triggering pause without removing an already-installed hook, which also
+// tracks user key activity (noteUserKey).
 func SetPauseShortcut(spec string) {
 	hotkey.Lock()
 	defer hotkey.Unlock()

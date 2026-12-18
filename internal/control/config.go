@@ -22,6 +22,9 @@ import (
 
 // Config is the settings file.
 type Config struct {
+	// Windows only: disable Codex Desktop's built-in computer-use plugin while Codex is
+	// connected; setting this to false also restores UCU's managed Codex entries (including
+	// default approval rules).
 	DisableCodexDesktopComputerUse *bool  `json:"disable_codex_desktop_computer_use,omitempty"`
 	PauseShortcut                  string `json:"pause_shortcut"`          // esc3, esc2, ctrl+opt+cmd+p, off
 	ConfirmRisky                   *bool  `json:"confirm_risky,omitempty"` // default true

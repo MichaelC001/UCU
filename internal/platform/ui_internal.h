@@ -8,10 +8,10 @@
 
 UCUState *ucu_status_state(void);                     // status.m: the latest state Go pushed
 void ucu_status_send(NSString *action, NSString *arg); // status.m: a choice back to Go (ui_state.h names them)
-void ucu_status_highlight(BOOL on);
+void ucu_status_highlight(BOOL on);                     // status.m: the item looks pressed while its panel is open
 // status.m: a website typed in the window, read by Go at once: the entry for it, or the
 // one already listed (listed set), or "" when it cannot be added.
-NSString *ucu_site_input(NSString *text, BOOL *listed);                   // status.m: the item looks pressed while its panel is open
+NSString *ucu_site_input(NSString *text, BOOL *listed);
 void ucu_main_window_refresh(void);                   // window.m: redraw with the latest state
 void ucu_main_window_show_now(BOOL autoRequest);      // window.m: on the main thread
 void ucu_popover_toggle(NSStatusBarButton *button);   // popover.m: the menu bar item's panel

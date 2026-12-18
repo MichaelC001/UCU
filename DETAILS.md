@@ -1,7 +1,7 @@
 # 目录与文件职责
 
 ```
-cmd/ucu/main.go              命令行入口：mcp、call、script、tools、doctor、setup、log、pause、resume、stop、daemon
+cmd/ucu/main.go              命令行入口：mcp、call、script、tools、doctor、setup、extension、record、replay、log、pause、resume、stop、daemon
 cmd/ucu/requests.go          ucu requests：把等用户处理的事告诉接入的程序（不写进帮助，不给智能体看）
 cmd/ucu/replay.go            record 与 replay：开始和结束录制，按角色和标签重新定位后回放
 cmd/ucu/system_*.go          命令行里两个系统不同的部分：是不是从图标打开的、权限相关的帮助和 ucu setup、ucu extension 显示扩展文件夹和加载步骤
@@ -12,6 +12,8 @@ internal/
     identity.go              编译时嵌入 identity.env，扩展编号由公钥算出
   daemon/
     daemon.go                守护进程：unix socket、单实例锁、空闲退出、AppKit 主循环；一条连接上的工具调用并行执行，按请求编号回复；连接断开或客户端取消某次调用时，这次调用不再等用户；工具内部出错只让该次调用失败；各种退出方式共用一个收尾
+    conn.go                  客户端连接上的请求分派、流式通知与取消处理
+    front_darwin.go          Mac 守护进程前台窗口变化通知（无操作占位）
     client.go                客户端：连接、按身份替换旧守护进程（自己的程序文件已被更新换掉时不替换）、自动启动；多个调用共用一条连接，各自按编号等回复；不等了就告诉守护进程取消
     update.go                自动更新的时机：每小时看一次是否该检查，空闲时或“立即更新”时安装，交给新版本并确认它接手，失败时拿回锁和通信文件
     proc_darwin.go / proc_windows.go  单实例锁、日志重定向、启动守护进程（Mac 经 LaunchServices，Windows 用 UCU.exe；从打包的程序里启动时以资源管理器为父进程）、本程序是不是在打包的程序里运行、取本地连接对端的进程号
@@ -22,6 +24,7 @@ internal/
     install.go               复制到 UCU.app 旁边，原子对换；新版不接手时换回
     install_windows.go       Windows 上还不安装更新
   mcp/server.go              MCP stdio 服务（JSON-RPC），把调用转发给守护进程；智能体取消调用时转告守护进程，不再回复
+  mcp/instructions_*.go      Mac 与 Windows 各自的 MCP 服务器使用提示
   l10n/                      界面文字的翻译：按 UCU 或系统的语言读 Localizable.strings，Go 和原生界面共用（见 docs/localization.md）
     l10n.go                  查译文、带参数的文字
     l10n_darwin.go           Mac：从 UCU.app 的资源里读
@@ -31,6 +34,7 @@ internal/
   journal/oldkeys.go         升级后第一次启动时，去掉旧日志和录制里打字的按键
   browser/                   浏览器扩展的连接
     hub.go                   守护进程一侧：保存扩展的连接，发送标签页命令并等待回复
+    browsers.go              多浏览器与多用户资料的连接管理、名称去重与最近使用排序
     commands.go              扩展的每条命令各自的参数和返回结构（字段名与 background.js 一致）
     host.go                  本机通信程序（由 Chrome 启动，在扩展和守护进程之间中转，握手报文由命令入口用守护进程的请求结构生成）；扩展文件的落地
     register_darwin.go       Mac：清单写进 Chrome 的文件夹，浏览器进程号取父进程，随 UCU.app 带的扩展
@@ -50,7 +54,9 @@ internal/
     sysanswer.go             执行接入方的答复：按按钮、填密码、看框是否接受
     hosted.go                系统设置里没有界面元素的密码框：从截图识别、重读、真实键盘填写
     rules.go                 始终允许的规则和共用的密码：钥匙串存取、自动填入
+    codex_*.go               Windows 上巡检并同步停用 Codex 桌面版自带电脑操作（Mac 为空实现）
   agents/agents.go           在窗口里一键接入 Claude Code（MCP）、Codex（config.toml）、Antigravity（mcp_config.json）、pi（mcp.json）
+  agents/codex_*.go          Codex 配置解析与状态判断（codex_settings.go）、TOML 局部编辑（codex_edit.go）、默认允许规则（codex_approval.go）、托管记录与恢复（codex_managed.go）、Mac 与 Windows 接入入口（codex_darwin.go / codex_windows.go）
   agents/find_*.go           两个系统上 Claude Code、Codex 装在哪里、接入时写哪个 ucu 命令
   agents/places.go           同一个智能体装在几处（Windows 和 WSL 里的各个 Linux）时，全部接上才算已接入；正在接入的状态
   agents/wsl.go              WSL 里的智能体：在 Linux 里用用户自己的身份读写设置的脚本，以及和 Windows 共用 Codex 文件夹时的写法
@@ -63,6 +69,7 @@ internal/
     run.go                   守护进程一侧：启动子进程、回答请求、到时限或取消时结束它
     protocol.go              两边的消息和限额
     rejections.go            找出没人等待的异步错误和它的行号
+    process_*.go             脚本子进程的平台进程隔离与结束处理
   engine/                    工具逻辑，与具体系统接口无关的部分
     engine.go                调用入口（每次调用带着智能体是否还在等）、每个应用轮流执行、让步于用户、光标调用、动作前的准备；会察觉电脑操作的应用名单（只用截图和事件操作）
     target.go                应用和窗口解析：按名称、包标识或进程号找应用，按编号或标题找窗口，没有窗口时请应用打开一个
@@ -81,10 +88,13 @@ internal/
     webgroup.go              智能体开的标签页所在的标签组：组名、按光标颜色选的分组颜色、每个会话的组编号和它开过的标签页；会话结束时关掉这些标签页
     webtabs.go               标签页列表（按用户最近使用的时间排序、未授权的给标题）、打开网址（已经开着的原样返回）、在窗口里显示标签页并换回
     webdialog.go             网页的对话框：命令没有答复时在窗口里寻找、读出和回答
+    webdialogfind.go         在浏览器窗口与元素树里定位原生网页对话框、判断网页是否卡住
     session.go               会话结束：光标退场，清掉该会话的比较记录、客户端、使用说明记录和用户的决定，关掉它开的、还在组里的标签页
     webconfirm.go            网页上的点击和填写：危险操作和支付页面的确认，与桌面工具同一套判断
     website.go               网站：授权的单位，请求和查询授权
-    text.go                  type_text、press_key、set_value，兼顾输入法的文字输入
+    text.go                  type_text 以及兼顾输入法的文字输入与回读核对
+    keys.go                  按键组合解析（随键盘布局变化）与 press_key 执行和核对
+    setvalue.go              set_value 直接写值、下拉选值与回读核对
     field.go                 字进哪个框：指定的窗口接收按键，指定的框有焦点才打；密码框的写入和结果判断
     input.go                 每次发送前统一检查授权、暂停、窗口、输入框、按键和指针位置
     pressguard.go            连续切换焦点后判断按键是否需要询问，保护密码框中的按键
@@ -104,7 +114,8 @@ internal/
     program_ops.go           程序的每种请求怎样变成普通的工具调用；填写、选择、勾选后读回核对
     spot.go                  按下前核对元素还在那个位置；列表移动了就等它停住，按新位置再按
     program_aim.go           程序按原文或正则表达式寻找元素，辨别列表是否完整和稳定，找不到时提示相近文字
-    program_web.go           程序里操作网页的请求：寻找元素、每步之后的状态、把标签页交给窗口操作
+    program_web.go           程序里网页的定位、等待稳定、元素与行列表读取
+    program_web_ops.go       程序里网页操作分派（点击、填写、勾选、拖动、切标签、收尾读取）
     program_record.go        程序保存过的元素还在不在原来那一行
     program_items.go         Windows 的列表怎样读成行和单元格；同一个文件的条目和名称列只算一个
     program_help.go          run_script 的工具说明，和程序里 help() 给出的用法
@@ -112,7 +123,6 @@ internal/
     pick.go                  网页的下拉框和日期框：按键选、填，再核对
     desk / explorer / form / program / chrome / code_windows_test.go  在 Windows 上自己开窗口跑的测试：资源管理器、老式 .NET 窗口、一次写一小段程序、Chrome 的两个窗口、VS Code（见 docs/windows.md）
     zoom.go                  截图局部放大；标注截图用的元素框
-    keys.go                  按键组合解析（随键盘布局变化）
     coords.go                截图像素与屏幕坐标换算、截图尺寸规则
   platform/                  只做系统调用，Mac 和 Windows 各一份，函数和类型相同（见 docs/windows.md）
     types.go                 两个系统共用的类型：元素、快照、应用、窗口、显示器、按键、系统弹窗等
@@ -122,10 +132,15 @@ internal/
     titles.go                窗口标题写的是不是这个文件：打开文件后靠它确认，免得读到用户别的内容
     putback.go / tug.go      应用自己跑到前面被放回的次数；反复回到前面的不再放回
     renumber.go              每次读取都换编号的行，保留原来的编号
+    grid.go                  截图上的像素网格绘制辅助
+    insertion.go             按选区前后文拼接写入值的纯逻辑
+    switching.go             判断两次前台窗口切换是否属于用户主动切走
+    taskbar_color.go         从任务栏图标像素判断按钮是否处于点亮状态
     addresses_test.go        检查 Windows 源码里把地址交给系统的写法（写错会丢结果或崩溃）
     datadir_darwin.go / datadir_windows.go  UCU 的数据目录（Mac 在应用支持文件夹，Windows 在用户目录的 .ucu）
     keys_darwin.go / keys_windows.go  键名到键码、回车等常用键、快捷键用的修饰键、是否按键输入文字
     —— Mac（cgo + Objective-C）——
+    cgo.go                   cgo 编译标志与链接框架声明
     bridge.h                 Go 调用的 C 接口，按定义所在的文件分组，写明返回值约定
     util.h                   Objective-C 共用的辅助函数：释放池、JSON 读写、PNG 编解码、等待异步结果、主线程执行、前台事件的标记
     skylight.h               运行时取用的系统私有调用（SkyLight、进程管理），以及发给进程的事件记录的字节布局
@@ -186,7 +201,10 @@ internal/
     composing_windows.go     用户是否正打着没上屏的字；Chromium 报告的旧词不算
     keybox_windows.go        按键之前核对焦点：不进藏起来的标签页，没有焦点时给窗口的主文本框
     caret_windows.go         文字里的选区和光标：读出来、写完文字后放到刚写的字后面
-    ax_windows.go            元素树快照（控件类型映射成 Mac 的角色名，编号按运行时标识稳定）、命中测试、动作、写值、插入文字
+    ax_windows.go            元素树快照（控件类型映射成 Mac 的角色名，编号按运行时标识稳定）、命中测试、单元素重读与登记清理
+    ax_edit_windows.go       Windows 元素的动作执行、选区切换、写值、插入文字与后台聚焦
+    emoji_windows.go         Qt/微信后台输入表情时的焦点队列修复
+    explorer_windows.go      Windows 资源管理器标签页路径、列表选区与剪贴板辅助
     app_windows.go           按显示器缩放、应用和窗口列表（任务切换器的规则）、显示器、空闲时间
     desktops_windows.go      窗口是不是开在别的虚拟桌面上（和挂起的商店应用一样被系统隐去，要问外壳才分得开）
     choice_windows.go        程序用的下拉框选择、按住 Shift 选一段、滑块写数字
@@ -197,7 +215,8 @@ internal/
     wgc_windows.go           系统的窗口捕获（Windows.Graphics.Capture）：Direct3D 设备、无边框的一次性捕获、读回像素
     menu_windows.go          菜单：传统菜单栏直接读和发命令，应用自己画的菜单经 UI Automation 逐级展开后点选
     ocr_windows.go           文字识别（Windows.Media.Ocr），等待系统异步操作、读系统字符串和列表
-    input_windows.go         后台点击、滚动、拖动、按键和文字：投递窗口消息给最深的子窗口；调用期间临时禁用目标窗口，防止它抢前台
+    input_windows.go         后台键盘输入与文字发送：投递按键和字符消息到目标焦点窗口
+    pointer_windows.go       后台鼠标点击、滚动与按压拖动：投递指针消息给最深的子窗口并统一处理支持的修饰键
     foreground_windows.go    前台兜底：调到前台、真实鼠标和键盘（带标记，文字按字符发送，不经键盘布局和输入法）、某点处的窗口、调用方的进程链
     window_windows.go        窗口管理：最小化、移动、调整大小、关闭，都不激活
     keychain_windows.go      凭据管理器存取

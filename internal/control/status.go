@@ -47,10 +47,10 @@ type ruleRow struct {
 	Key   string `json:"key"`
 }
 
-// push sends the current state to the menu bar item. Only copying the state holds c.mu:
-// naming apps, reading the keychain and the agents' settings can be slow, and pausing,
-// answers and approvals wait for c.mu. Pushes take turns, so the last state shown is the
-// latest.
+// push sends the current state to the menu bar item. Copying the state holds c.mu briefly
+// (c.ruleRows reads the keychain only on first load); naming apps and reading agents'
+// settings happen outside c.mu so pausing, answers and approvals are not delayed. Pushes
+// take turns, so the last state shown is the latest.
 func (c *Controller) push() {
 	c.pushMu.Lock()
 	defer c.pushMu.Unlock()

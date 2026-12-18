@@ -11,13 +11,12 @@ import (
 // buying, paying. English words match whole words; Chinese matches anywhere.
 var (
 	risks = []struct {
-		kind string
 		word *regexp.Regexp
 		han  []string
 	}{
-		{"delete", regexp.MustCompile(`(?i)\b(delete|remove|erase|discard|trash|uninstall|wipe|destroy)\b`), []string{"删除", "移除", "抹掉", "清除", "丢弃", "废纸篓", "卸载", "清空"}},
-		{"send", regexp.MustCompile(`(?i)\bsend\b`), []string{"发送"}},
-		{"pay", regexp.MustCompile(`(?i)\b(buy|purchase|pay|place order|transfer)\b`), []string{"购买", "支付", "付款", "下单", "提交订单", "转账"}},
+		{regexp.MustCompile(`(?i)\b(delete|remove|erase|discard|trash|uninstall|wipe|destroy)\b`), []string{"删除", "移除", "抹掉", "清除", "丢弃", "废纸篓", "卸载", "清空"}},
+		{regexp.MustCompile(`(?i)\bsend\b`), []string{"发送"}},
+		{regexp.MustCompile(`(?i)\b(buy|purchase|pay|place order|transfer)\b`), []string{"购买", "支付", "付款", "下单", "提交订单", "转账"}},
 	}
 	// Pages where any click or typing may spend money.
 	paymentURL = regexp.MustCompile(`(?i)(checkout|payment|/pay\b|/pay/|billing|cashier|收银|支付|结算)`)

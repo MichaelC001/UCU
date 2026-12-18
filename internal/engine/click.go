@@ -222,7 +222,7 @@ func (e *Engine) holdAt(session string, t target, gx, gy float64, node *platform
 		}
 	}
 	at := spotOf(t, node, a.pointArgs, gx, gy)
-	if webModifiers { // it finds the element itself
+	if webModifiers { // ModifiedPagePress checks the element or page point directly
 		at = nil
 	}
 	hold := 0.06

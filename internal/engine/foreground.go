@@ -360,7 +360,7 @@ func typeForeground(t target, text string) (err error) {
 }
 
 // awaitPaste waits until the paste has landed: the focused element's value changed, or 1.5 s
-// for one that shows none (a password field). An app reads the clipboard when it gets to
+// for one that shows none (such as a rich editor or a field that does not expose its value). An app reads the clipboard when it gets to
 // the paste: a busy browser took longer than the 300 ms once waited, and pasted the user's
 // own clipboard, put back by then. Asking the clipboard who read it does not tell: other
 // programs read it the moment it changes.

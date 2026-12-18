@@ -78,7 +78,7 @@ uint32_t ucu_ax_focused_window(int pid);
 uint32_t ucu_ax_sheet(int pid, uint32_t wid); // the sheet on a window, or 0
 int ucu_ax_stands_alone(int pid, uint32_t wid); // whether a window is a document's, not a dialog or panel
 int ucu_belongs_to(int pid, uint32_t wid, uint32_t other); // whether a window is wid or hangs on it
-int ucu_ax_is_list(int pid, uint32_t wid); // a window that is nothing but a list // 0 when the app names none
+int ucu_ax_is_list(int pid, uint32_t wid); // a window that is nothing but a list
 uint32_t ucu_ax_keys_to(int pid, uint32_t wid, int change); // the other window that takes the keys, or 0
 int ucu_ax_window(int pid, uint32_t wid, const char *action, double x, double y, double w, double h, char **err);
 int ucu_ax_window_minimized(int pid, uint32_t wid);
@@ -135,7 +135,7 @@ int ucu_secure_entry(void);
 void ucu_place_pointer(double x, double y);
 int ucu_before_send(uintptr_t guard, int step);
 void ucu_hid_click(double x, double y, int button, int nth);
-void ucu_hid_scroll(double x, double y, int dx, int dy, uintptr_t guard);
+void ucu_hid_scroll(int dx, int dy, uintptr_t guard);
 void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, double up, int button, uint64_t flags, uintptr_t guard);
 void ucu_hid_combo(int keycode, uint64_t flags, uint16_t types);
 uint64_t ucu_modifiers_held(void);

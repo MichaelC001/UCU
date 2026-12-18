@@ -214,7 +214,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "type_text",
-		Description: "Type text at the cursor of an element (it gets the focus first) or, without one, of the app's focused element. \\n presses Return, which sends the message in many chat boxes; shift+Return (press_key) usually breaks the line there.",
+		Description: "Type text at the cursor of an element (it gets the focus first) or, without one, of the app's focused element. \\n usually presses Return (which sends the message in many chat boxes, where shift+Return via press_key breaks the line); with foreground=true on Mac while an input method is enabled, text is pasted instead of pressing Return.",
 		InputSchema: schema([]string{"app", "text"}, with(acting, map[string]any{"element": pElement, "target": pTarget, "text": prop("string", "Text to type."), "foreground": pFore})),
 		run:         bind((*Engine).typeText),
 		record:      true,
@@ -449,7 +449,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "ask_user",
-		Description: "Hand a step to the user and wait until they finish, up to 10 minutes: passwords, two-factor codes, CAPTCHAs, payments, anything they should do themselves. Returns the app's state afterwards.",
+		Description: "Hand a step to the user and wait for them to finish: passwords, two-factor codes, CAPTCHAs, payments, anything they should do themselves. Each call waits up to 4 minutes while the panel stays open up to 10 minutes; call again with the same app and message to keep waiting. Returns the app's state afterwards.",
 		InputSchema: schema([]string{"message"}, map[string]any{
 			"message": prop("string", "What the user should do, in their language."),
 			"app":     pApp, "window": pWindow, "screenshot": pShot,

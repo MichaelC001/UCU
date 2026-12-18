@@ -24,7 +24,6 @@ var (
 	procSysAllocString   = oleaut32.NewProc("SysAllocString")
 	procSysFreeString    = oleaut32.NewProc("SysFreeString")
 	procVariantClear     = oleaut32.NewProc("VariantClear")
-	procSafeArrayDestroy = oleaut32.NewProc("SafeArrayDestroy")
 )
 
 type comObject struct{ vtbl *[256]uintptr }
@@ -130,14 +129,12 @@ type variant struct {
 }
 
 const (
-	vtEmpty   = 0
-	vtI4      = 3
-	vtR8      = 5
-	vtBSTR    = 8
-	vtBool    = 11
-	vtUnknown = 13
-	vtI2      = 2
-	vtArray   = 0x2000
+	vtI4    = 3
+	vtR8    = 5
+	vtBSTR  = 8
+	vtBool  = 11
+	vtI2    = 2
+	vtArray = 0x2000
 )
 
 func (v *variant) clear() { procVariantClear.Call(uintptr(unsafe.Pointer(v))) }
@@ -191,29 +188,4 @@ func (v *variant) doubles() []float64 {
 		return nil
 	}
 	return append([]float64(nil), unsafe.Slice((*float64)(sa.data), sa.count)...)
-}
-
-// ints reads a VT_ARRAY|VT_I4 value, such as a runtime id.
-func (v *variant) ints() []int32 {
-	if v.vt != vtArray|vtI4 || v.ptr == nil {
-		return nil
-	}
-	sa := (*safeArray)(v.ptr)
-	if sa.dims != 1 || sa.data == nil {
-		return nil
-	}
-	return append([]int32(nil), unsafe.Slice((*int32)(sa.data), sa.count)...)
-}
-
-// intArray reads a SAFEARRAY of int32 returned directly (GetRuntimeId) and destroys it.
-func intArray(p unsafe.Pointer) []int32 {
-	if p == nil {
-		return nil
-	}
-	defer procSafeArrayDestroy.Call(uintptr(p))
-	sa := (*safeArray)(p)
-	if sa.dims != 1 || sa.data == nil {
-		return nil
-	}
-	return append([]int32(nil), unsafe.Slice((*int32)(sa.data), sa.count)...)
 }

@@ -93,7 +93,7 @@ func ClickHere(x, y float64, button, nth int) {
 func HIDScroll(x, y float64, dx, dy int, before func() error) error {
 	g := newGuard(func(int) error { return before() })
 	defer g.close()
-	C.ucu_hid_scroll(C.double(x), C.double(y), C.int(dx), C.int(dy), g.id)
+	C.ucu_hid_scroll(C.int(dx), C.int(dy), g.id)
 	return g.err
 }
 

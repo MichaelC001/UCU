@@ -226,7 +226,6 @@ func (e *Engine) webAct(session string, s webStep) Result {
 // webAfter reports an action that went through: what it did, then the page's changes.
 func (e *Engine) webAfter(session string, at browser.At, tab browser.TabNow, done webDone, letBe func(pageDialog)) Result {
 	note := done.note + unseenNote(done.Dialogs, tab.Active) + e.newTabsNote(session, done.Opened)
-	at.DocumentID, at.Expect, at.Sites = "", nil, nil
 	if p := e.prog; p != nil { // it reads what it wants itself
 		p.web.did(done)
 		return Result{Text: note, IsError: done.failed}

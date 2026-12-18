@@ -28,8 +28,6 @@ const (
 	mouseRightUp   = 0x0010
 	mouseWheel     = 0x0800
 	mouseHWheel    = 0x1000
-	mouseAbsolute  = 0x8000
-	mouseVirtual   = 0x4000
 
 	keyExtended = 0x0001
 	keyUp       = 0x0002

@@ -561,7 +561,7 @@ var actCommands = map[string]bool{"open": true, "click": true, "type": true, "pr
 const stallLook = 300 * time.Millisecond
 
 // pageCommands wait for the page: a dialog it has open holds them up.
-var pageCommands = map[string]bool{"snapshot": true, "elements": true, "rows": true, "state": true, "name": true, "point": true,
+var pageCommands = map[string]bool{"snapshot": true, "elements": true, "rows": true, "name": true, "point": true,
 	"spots": true, "probe": true, "changes": true, "press": true, "click": true, "type": true, "scroll": true, "navigate": true, "close": true}
 
 // Held is a command that was sent and waits for something other than the extension: Cause.
