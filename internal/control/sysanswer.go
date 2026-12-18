@@ -12,12 +12,12 @@ import (
 // and seeing whether it took it.
 
 // answerSystem carries out what a subscriber answered, on the dialog.
-func (c *Controller) answerSystem(r *pending, a Answer) error {
+func (c *Controller) answerSystem(r *pending, a Answer) (AnswerResult, error) {
 	c.mu.Lock()
 	sr, s := r.sys, r.sys.seen
 	if r.ended || s.gone {
 		c.mu.Unlock()
-		return ErrExpired
+		return AnswerResult{}, ErrExpired
 	}
 	var act *sysAction
 	for i := range sr.acts {
@@ -27,63 +27,92 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 	}
 	if act == nil || (act.Password && a.Password == "") {
 		c.mu.Unlock()
-		return ErrInvalid
+		return AnswerResult{}, ErrInvalid
 	}
 	if s.answering() { // one answer at a time: real keys of two would run together
 		c.mu.Unlock()
-		return ErrBusy
+		return AnswerResult{}, ErrBusy
 	}
 	sr.busy, r.answered = true, a.Action
 	d, rule := s.dialog, Rule{s.path, dialogText(s.dialog)}
 	c.mu.Unlock()
-	result := fillGone
+	outcome, sent := fillAccepted, true
 	if act.Password {
-		result = c.fillDialog(d, act.press, a.Password)
+		outcome, sent = c.fillDialog(d, act.press, a.Password)
 	} else if !c.pressed(d, act.press) {
-		result = fillFailed
+		outcome, sent = fillUnknown, false
 	}
 	var now platform.SysDialog
-	if result == fillRejected {
+	if outcome == fillRejected {
 		now = c.currentDialog(d) // reads it again, so not under c.mu
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	sr.busy = false
-	switch result {
-	case fillAccepted, fillGone: // pressed, or it took the password; the request closes when the dialog is gone
+	if !sent {
+		r.answered = ""
+		return AnswerResult{}, ErrDialogGone
+	}
+	switch outcome {
+	case fillAccepted:
 		s.claimed = time.Now()
-		// Only persist to the keychain when the dialog disappeared after showing verification
-		// activity; an unconfirmed disappearance (e.g. user cancel) must not overwrite the shared password.
-		if result == fillAccepted && a.Action == "always" && rule.Path != "" {
-			c.addRule(rule, a.Password)
+		// Only persist to the keychain when a non-hosted dialog with fewer than two prior
+		// rejections disappeared after buttons greyed out during verification.
+		if a.Action == "always" {
+			var saveErr error
+			if !d.Hosted && sr.rejects < 2 && rule.Path != "" {
+				saveErr = c.addRule(rule, a.Password)
+			} else {
+				saveErr = errors.New("password could not be saved for this dialog")
+			}
+			if saveErr != nil {
+				r.answered, r.saveErr = "password", saveErr
+				return AnswerResult{Action: "password", SaveError: saveErr.Error()}, nil
+			}
 		}
-		return nil
+		return AnswerResult{Action: r.answered}, nil
+	case fillCancelled, fillUnknown:
+		// Never save or delete rules when verification was not confirmed.
+		s.claimed = time.Now()
+		if a.Action == "always" {
+			saveErr := errors.New("password acceptance could not be confirmed, so it was not saved")
+			if outcome == fillCancelled {
+				saveErr = errors.New("dialog closed without verification, so password was not saved")
+			}
+			r.answered, r.saveErr = "password", saveErr
+			return AnswerResult{Action: "password", SaveError: saveErr.Error()}, nil
+		}
+		return AnswerResult{Action: r.answered}, nil
 	case fillRejected: // not retried here: filling wrong again could lock the account
 		r.answered = ""
+		sr.rejects++
 		s.dialog = now
 		if !r.ended {
 			c.refreshCard(r, true)
 		}
-		return nil
+		return AnswerResult{Action: a.Action}, nil
 	}
 	r.answered = ""
-	return ErrDialogGone
+	return AnswerResult{}, ErrDialogGone
 }
 
 // ErrDialogGone says the dialog could not take the answer.
 var ErrDialogGone = errors.New("dialog_gone")
 
+// The four password verification outcomes shared across interactive answers and auto-fill:
+// only fillAccepted may persist a password/rule; only fillRejected may delete rules.
 const (
-	fillAccepted = iota // disappeared after showing verification activity
-	fillGone            // disappeared without observed verification (unconfirmed)
-	fillRejected
-	fillFailed
+	fillAccepted  = iota // confirmed accepted: buttons disabled during verification, then dialog closed
+	fillRejected         // confirmed rejected: dialog remained open and readable after check
+	fillCancelled        // dialog closed without verification (e.g. user cancelled)
+	fillUnknown          // read timeout, unresponsive, hosted dialog without check signal, or deadline expired
 )
 
 var (
 	findSystemDialog  = findDialog
 	fillSystemInput   = platform.FillSystemDialog
 	pressSystemButton = platform.PressSystemDialog
+	fillWaitDeadline  = 15 * time.Second
 )
 
 // pressed presses a button, on the dialog as it is now. A dialog that closes at once can
@@ -160,15 +189,15 @@ func (c *Controller) currentDialog(d platform.SysDialog) platform.SysDialog {
 	return now
 }
 
-// fillDialog writes the password, presses the button and sees how it ends. A dialog with
-// "Use Password" shows its field only after that button.
-func (c *Controller) fillDialog(d platform.SysDialog, press, password string) int {
+// fillDialog writes the password, presses the button and classifies the outcome into one of
+// the four verification states. sent is false when the dialog could not be filled or pressed.
+func (c *Controller) fillDialog(d platform.SysDialog, press, password string) (outcome int, sent bool) {
 	if d.Hosted {
 		return c.fillHosted(d, press, password)
 	}
 	if passwordLabel.MatchString(press) {
 		if !c.pressed(d, press) {
-			return fillFailed
+			return fillUnknown, false
 		}
 		press = ""
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -183,7 +212,7 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password string) in
 			}
 		}
 		if press == "" {
-			return fillFailed
+			return fillUnknown, false
 		}
 	}
 	grey := map[string]bool{} // buttons greyed out before: they say nothing about the check
@@ -191,36 +220,41 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password string) in
 		grey[b.Title] = !b.Enabled
 	}
 	if filled, _ := carryOut(d, func() error { return fillSystemInput(d, password) }); !filled {
-		return fillFailed
+		return fillUnknown, false
 	}
 	pressed, gone := carryOut(d, func() error { return pressSystemButton(d, press) })
 	if !pressed {
 		if gone {
-			return fillGone
+			return fillCancelled, true
 		}
-		return fillFailed
+		return fillUnknown, false
 	}
-	// Its buttons grey out (or the dialog briefly stops responding) while the system checks
-	// the password: gone after that means accepted; gone without ever seeing a check is
-	// unconfirmed so a cancelled or failed dialog never overwrites the saved password.
-	deadline, since := time.Now().Add(15*time.Second), time.Now()
-	for sawBusy := false; time.Now().Before(deadline); {
+	// Its buttons grey out while the system checks the password: gone after that means
+	// accepted; gone after only a read timeout is unknown; gone with neither is cancelled.
+	deadline, since := time.Now().Add(fillWaitDeadline), time.Now()
+	for sawBusy, sawUnread := false, false; time.Now().Before(deadline); {
 		now, there := findSystemDialog(d)
 		if !there {
-			if sawBusy {
-				return fillAccepted
+			switch {
+			case sawBusy:
+				return fillAccepted, true
+			case sawUnread:
+				return fillUnknown, true
+			default:
+				return fillCancelled, true
 			}
-			return fillGone
 		}
 		busy := slices.ContainsFunc(now.Buttons, func(b platform.SysButton) bool { return !b.Enabled && !grey[b.Title] })
 		switch {
 		case now.Unread:
-			sawBusy = true
+			// Keep waiting without marking sawBusy: a transient read timeout is neither
+			// proof of verification nor a reason to reject immediately once readable again.
+			sawUnread = true
 			since = time.Now()
 		case busy:
 			sawBusy = true
 		case sawBusy || time.Since(since) > 2*time.Second:
-			return fillRejected
+			return fillRejected, true
 		}
 		step := 200 * time.Millisecond
 		if !sawBusy && time.Since(since) < time.Second {
@@ -228,5 +262,5 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password string) in
 		}
 		time.Sleep(step)
 	}
-	return fillRejected
+	return fillUnknown, true
 }

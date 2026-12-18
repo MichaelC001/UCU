@@ -71,17 +71,19 @@ func (c *Controller) setRules(rules []Rule) error {
 
 // addRule remembers a dialog after the system accepted its password. Every rule fills the
 // one password, which this one replaces: it is the one the system takes now. c.mu is held.
-func (c *Controller) addRule(r Rule, password string) {
+func (c *Controller) addRule(r Rule, password string) error {
 	c.loadRules()
 	if err := platform.KeychainSet(vaultName("password"), password); err != nil {
 		log.Printf("saving the password: %v", err)
-		return
+		return err
 	}
 	rules := append(slices.DeleteFunc(slices.Clone(c.rules), func(x Rule) bool { return x.key() == r.key() }), r)
 	if err := c.setRules(rules); err != nil {
 		log.Printf("saving rules: %v", err)
+		return err
 	}
 	go c.push()
+	return nil
 }
 
 // removeRule forgets a rule, and with the last one the password. c.mu is held.
@@ -129,15 +131,19 @@ func (c *Controller) autoFill(s *sysSeen) {
 	d := s.dialog
 	press, origin, rule := submitButton(d), s.origin, filepath.Base(s.path)
 	c.mu.Unlock()
-	result := c.fillDialog(d, press, password)
+	outcome, sent := c.fillDialog(d, press, password)
 	var now platform.SysDialog
-	if result == fillRejected {
+	if outcome == fillRejected {
 		now = c.currentDialog(d) // reads it again, so not under c.mu
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch result {
-	case fillAccepted, fillGone:
+	if !sent {
+		c.openSystem(s, false)
+		return
+	}
+	switch outcome {
+	case fillAccepted:
 		s.claimed = time.Now()
 		c.publish(func(*Subscription) Event {
 			return Event{Type: "request.auto", Title: dialogTitle(d), From: &origin, Rule: rule, At: time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)}
@@ -149,7 +155,12 @@ func (c *Controller) autoFill(s *sysSeen) {
 		go c.push()
 		s.dialog = now
 		c.openSystem(s, true)
-	default:
-		c.openSystem(s, false)
+	case fillCancelled:
+		// User cancelled without verification: keep existing rules and do not claim auto-fill.
+	case fillUnknown:
+		// Outcome unconfirmed (e.g. read timeout or hosted dialog): keep existing rules.
+		if !s.gone {
+			c.openSystem(s, false)
+		}
 	}
 }

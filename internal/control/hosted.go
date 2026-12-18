@@ -316,10 +316,10 @@ func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 
 // fillHosted types the password and presses the button, into the dialog as it is now and
 // only while it is still there: a password goes nowhere else.
-func (c *Controller) fillHosted(d platform.SysDialog, press, password string) int {
+func (c *Controller) fillHosted(d platform.SysDialog, press, password string) (int, bool) {
 	now, st := c.rereadHosted(d)
 	if st != hostedShown {
-		return fillFailed
+		return fillUnknown, false
 	}
 	d = now
 	if passwordLabel.MatchString(press) && now.Secure { // a Touch ID face left alone turns into a password one
@@ -327,7 +327,7 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) in
 	}
 	if passwordLabel.MatchString(press) { // a Touch ID face: its password field comes after this button
 		if !c.pressHosted(d, press) {
-			return fillFailed
+			return fillUnknown, false
 		}
 		press = ""
 		for deadline := time.Now().Add(4 * time.Second); press == "" && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
@@ -336,38 +336,38 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) in
 			}
 		}
 		if press == "" || passwordLabel.MatchString(press) {
-			return fillFailed
+			return fillUnknown, false
 		}
 	}
 	b, ok := hostedButton(d, press)
 	if !ok || c.hooks.RealInput == nil {
-		return fillFailed
+		return fillUnknown, false
 	}
 	if err := c.hooks.RealInput(d, [][2]float64{{d.FieldX, d.FieldY}, {b.X, b.Y}}, password); err != nil {
 		log.Printf("filling a dialog: %v", err)
-		return fillFailed
+		return fillUnknown, false
 	}
-	return c.hostedOutcome(d)
+	return c.hostedOutcome(d), true
 }
 
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the
 // window of one that did, hidden and blank, so gone is its window no longer reading as a
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
 // Because a hosted dialog exposes no verification-in-progress signal, disappearance returns
-// fillGone (unconfirmed) so an unverified password is never written to the keychain.
+// fillUnknown so an unconfirmed password is never written to the keychain.
 func (c *Controller) hostedOutcome(d platform.SysDialog) int {
 	var lost time.Time
 	for start := time.Now(); time.Since(start) < 8*time.Second || (!lost.IsZero() && time.Since(start) < 10*time.Second); time.Sleep(500 * time.Millisecond) {
 		_, st := c.rereadHosted(d)
 		switch {
 		case st == hostedAbsent:
-			return fillGone
+			return fillUnknown
 		case st == hostedShown:
 			lost = time.Time{}
 		case lost.IsZero():
 			lost = time.Now()
 		case time.Since(lost) >= hostedGone:
-			return fillGone
+			return fillUnknown
 		}
 	}
 	return fillRejected

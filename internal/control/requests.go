@@ -425,7 +425,7 @@ func (c *Controller) RespondDetail(a Answer) (AnswerResult, error) {
 	}
 	if r.sys != nil {
 		c.mu.Unlock()
-		return AnswerResult{Action: a.Action}, c.answerSystem(r, a)
+		return c.answerSystem(r, a)
 	}
 	choice := -1
 	for i, b := range r.buttons {

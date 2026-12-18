@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"ucu/internal/platform"
 )
@@ -92,9 +93,11 @@ func TestDialogActionIDs(t *testing.T) {
 	faces := []platform.SysDialog{
 		{Owner: "System Settings", Hosted: true, Buttons: []platform.SysButton{{Title: "使用密码…."}, {Title: "取消"}}},
 		{Owner: "System Settings", Hosted: true, Secure: true, Buttons: []platform.SysButton{{Title: "修改设置"}, {Title: "取消"}}},
+		{Owner: "SecurityAgent", Secure: true, Buttons: []platform.SysButton{{Title: "修改设置"}, {Title: "取消"}}},
 	}
 	want := []map[string]string{
-		{"password": "使用密码….", "cancel": "取消", "always": "使用密码…."},
+		{"password": "使用密码….", "cancel": "取消"},
+		{"password": "修改设置", "cancel": "取消"},
 		{"password": "修改设置", "cancel": "取消", "always": "修改设置"},
 	}
 	c := &Controller{}
@@ -173,10 +176,10 @@ func TestFillDialogRequiresObservedVerification(t *testing.T) {
 	}
 	c := &Controller{}
 
-	// Disappearing without ever showing disabled buttons or unread state is unconfirmed.
+	// Disappearing without ever showing disabled buttons or unread state is cancelled.
 	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) { return d, false }
-	if got := c.fillDialog(base, "OK", "secret"); got != fillGone {
-		t.Fatalf("immediate disappearance: got %d, want fillGone (%d)", got, fillGone)
+	if got, sent := c.fillDialog(base, "OK", "secret"); !sent || got != fillCancelled {
+		t.Fatalf("immediate disappearance: got (%d, %v), want (fillCancelled=%d, true)", got, sent, fillCancelled)
 	}
 
 	// Disappearing after buttons grey out during verification is confirmed accepted.
@@ -190,7 +193,129 @@ func TestFillDialogRequiresObservedVerification(t *testing.T) {
 		}
 		return d, false
 	}
-	if got := c.fillDialog(base, "OK", "secret"); got != fillAccepted {
-		t.Fatalf("verified disappearance: got %d, want fillAccepted (%d)", got, fillAccepted)
+	if got, sent := c.fillDialog(base, "OK", "secret"); !sent || got != fillAccepted {
+		t.Fatalf("verified disappearance: got (%d, %v), want (fillAccepted=%d, true)", got, sent, fillAccepted)
+	}
+}
+
+func TestUnreadTimeoutDoesNotConfirmPasswordOrTriggerImmediateRejection(t *testing.T) {
+	origFind, origFill, origPress, origDeadline := findSystemDialog, fillSystemInput, pressSystemButton, fillWaitDeadline
+	t.Cleanup(func() {
+		findSystemDialog, fillSystemInput, pressSystemButton, fillWaitDeadline = origFind, origFill, origPress, origDeadline
+	})
+	fillSystemInput = func(platform.SysDialog, string) error { return nil }
+	pressSystemButton = func(platform.SysDialog, string) error { return nil }
+
+	base := platform.SysDialog{
+		Window: 43, Owner: "SecurityAgent", Secure: true,
+		Buttons: []platform.SysButton{{Title: "Cancel", Enabled: true}, {Title: "OK", Enabled: true}},
+	}
+	c := &Controller{}
+
+	// Unread timeout followed by disappearance without disabled buttons must stay unknown.
+	polls := 0
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		polls++
+		if polls == 1 {
+			u := base
+			u.Unread = true
+			return u, true
+		}
+		return d, false
+	}
+	if got, sent := c.fillDialog(base, "OK", "secret"); !sent || got != fillUnknown {
+		t.Fatalf("unread then gone: got (%d, %v), want (fillUnknown=%d, true)", got, sent, fillUnknown)
+	}
+
+	// Staying unread until deadline expires must return fillUnknown (never fillRejected).
+	fillWaitDeadline = 120 * time.Millisecond
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		u := base
+		u.Unread = true
+		return u, true
+	}
+	if got, sent := c.fillDialog(base, "OK", "secret"); !sent || got != fillUnknown {
+		t.Fatalf("persistent unread until deadline: got (%d, %v), want (fillUnknown=%d, true)", got, sent, fillUnknown)
+	}
+	fillWaitDeadline = origDeadline
+
+	// Transient unread followed by readable enabled buttons must keep waiting, not immediately reject.
+	polls = 0
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		polls++
+		switch polls {
+		case 1:
+			u := base
+			u.Unread = true
+			return u, true
+		case 2:
+			return base, true
+		case 3:
+			busy := base
+			busy.Buttons = []platform.SysButton{{Title: "Cancel", Enabled: false}, {Title: "OK", Enabled: false}}
+			return busy, true
+		default:
+			return d, false
+		}
+	}
+	if got, sent := c.fillDialog(base, "OK", "secret"); !sent || got != fillAccepted {
+		t.Fatalf("transient unread then busy then gone: got (%d, %v), want (fillAccepted=%d, true)", got, sent, fillAccepted)
+	}
+
+	// Answering "always" when outcome is fillUnknown must report effective action "password" with SaveError.
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		u := base
+		u.Unread = true
+		if polls == 0 {
+			polls++
+			return u, true
+		}
+		return d, false
+	}
+	polls = 0
+	seen := &sysSeen{dialog: base, path: "/usr/bin/tool"}
+	req := &pending{
+		done: make(chan struct{}),
+		sys: &sysRequest{
+			dialog: base,
+			seen:   seen,
+			acts:   []sysAction{{Action: Action{ID: "always", Password: true}, press: "OK"}},
+		},
+	}
+	res, err := c.answerSystem(req, Answer{ID: "r1", Action: "always", Password: "secret"})
+	if err != nil {
+		t.Fatalf("answerSystem unknown: %v", err)
+	}
+	if res.Action != "password" || res.SaveError == "" {
+		t.Fatalf("unknown always answer = %+v, want Action=password and SaveError", res)
+	}
+}
+
+func TestHostedAndMultiRejectedDialogsOmitAlwaysAllow(t *testing.T) {
+	c := &Controller{}
+	path := "/usr/bin/tool"
+	hosted := platform.SysDialog{
+		Owner: "System Settings", Hosted: true, Secure: true,
+		Buttons: []platform.SysButton{{Title: "Modify Settings", Enabled: true}, {Title: "Cancel", Enabled: true}},
+	}
+	rHosted := &pending{sys: &sysRequest{dialog: hosted, seen: &sysSeen{path: path}}}
+	c.describeDialog(rHosted, false)
+	for _, a := range rHosted.sys.acts {
+		if a.ID == "always" {
+			t.Fatalf("hosted dialog must not offer always action: %+v", rHosted.sys.acts)
+		}
+	}
+
+	// After 2 failed attempts on the same dialog, conservatively stop offering always.
+	native := platform.SysDialog{
+		Owner: "SecurityAgent", Secure: true,
+		Buttons: []platform.SysButton{{Title: "OK", Enabled: true}, {Title: "Cancel", Enabled: true}},
+	}
+	rRetry := &pending{sys: &sysRequest{dialog: native, seen: &sysSeen{path: path}, rejects: 2}}
+	c.describeDialog(rRetry, true)
+	for _, a := range rRetry.sys.acts {
+		if a.ID == "always" {
+			t.Fatalf("dialog after 2 rejections must not offer always action: %+v", rRetry.sys.acts)
+		}
 	}
 }

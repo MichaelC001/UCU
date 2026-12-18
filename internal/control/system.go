@@ -74,10 +74,11 @@ func (s *sysSeen) answering() bool {
 
 // sysRequest ties a request to the dialog on screen.
 type sysRequest struct {
-	busy   bool // an answer is being carried out
-	dialog platform.SysDialog
-	seen   *sysSeen
-	acts   []sysAction
+	busy    bool // an answer is being carried out
+	rejects int  // rejected password attempts on this dialog
+	dialog  platform.SysDialog
+	seen    *sysSeen
+	acts    []sysAction
 }
 
 type sysAction struct {
@@ -298,7 +299,11 @@ func (c *Controller) openSystem(s *sysSeen, rejected bool) {
 	// The program that asked is still blocked on the dialog, so it goes on by itself once
 	// answered: that counts as a call waiting, and nothing needs to wake the agent.
 	r := &pending{done: make(chan struct{}), choice: -1, token: randomText(12), waiters: 1}
-	r.sys = &sysRequest{dialog: s.dialog, seen: s}
+	rejects := 0
+	if rejected {
+		rejects = 1
+	}
+	r.sys = &sysRequest{dialog: s.dialog, seen: s, rejects: rejects}
 	s.req = r
 	now := time.Now().UTC().Truncate(time.Second)
 	r.req = Waiting{ID: r.token, CreatedAt: now, ExpiresAt: now.Add(sysLifetime), Source: "system",
@@ -387,7 +392,9 @@ func (c *Controller) describeDialog(r *pending, rejected bool) {
 		}
 		sr.acts = append(sr.acts, a)
 	}
-	if secret && sr.seen.path != "" && submit != "" { // the only way a rule can recognize it next time
+	// Hosted dialogs expose no verifiable button state, and after two failed attempts the
+	// next wrong password may close the dialog on retry limit; omit "always" in both cases.
+	if secret && !d.Hosted && sr.rejects < 2 && sr.seen.path != "" && submit != "" { // the only way a rule can recognize it next time
 		name := filepath.Base(sr.seen.path)
 		label := l10n.F("Always Allow %s", name)
 		if slices.Contains(interpreters, name) {
