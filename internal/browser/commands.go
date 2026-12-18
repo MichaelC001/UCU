@@ -569,3 +569,9 @@ func (c Calls) Capture(at At) (Shot, error) {
 	_, err := c.do("capture", at, nil, &r)
 	return r, err
 }
+
+// Focus gives an element of the page the keyboard, for keys from outside it.
+func (c Calls) Focus(at At, element int) error {
+	_, err := c.do("focus", at, elementArgs{element}, nil)
+	return err
+}

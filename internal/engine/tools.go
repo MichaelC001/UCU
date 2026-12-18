@@ -443,6 +443,8 @@ var Tools = []ToolSpec{
 		InputSchema: schema([]string{"tab_id", "key"}, map[string]any{
 			"tab_id": pTab,
 			"key":    prop("string", "As in press_key: a key or combination, several separated by spaces."),
+			"element": prop("integer", "Where the keys go: the element gets the keyboard first. Without it they go where the page has it, "+
+				"often a search box or nothing that scrolls; give the region to scroll or the map, board or editor the keys are for."),
 		}),
 		run:     bind((*Engine).webKey),
 		admitBy: bySelf,

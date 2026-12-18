@@ -152,8 +152,9 @@ func (e *Engine) webShot(session string, at browser.At, tab browser.TabNow) ([]b
 }
 
 type webKeyArgs struct {
-	TabID flexInt `json:"tab_id"`
-	Key   string  `json:"key"`
+	TabID   flexInt `json:"tab_id"`
+	Key     string  `json:"key"`
+	Element flexInt `json:"element"`
 }
 
 // webKey presses keys in the session's tab, staged in its own window: they reach the page
@@ -163,10 +164,15 @@ func (e *Engine) webKey(session string, a webKeyArgs) Result {
 		return errorResult("key is empty")
 	}
 	var secure bool
-	r := e.webAct(session, webStep{tab: a.TabID, kind: actScroll, act: func(_ browser.Calls, at browser.At) (webDone, error) {
+	r := e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: actScroll, act: func(web browser.Calls, at browser.At) (webDone, error) {
 		pid, win, err := e.stageTab(session, at)
 		if err != nil {
 			return webDone{}, err
+		}
+		if a.Element != 0 {
+			if err := web.Focus(at, int(a.Element)); err != nil {
+				return webDone{}, err
+			}
 		}
 		pressed := e.pressKey(session, keyArgs{appArgs: appArgs{App: fmt.Sprint(pid), Window: fmt.Sprint(win.ID), Screenshot: new(false)}, Key: a.Key})
 		secure = pressed.secure

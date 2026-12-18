@@ -77,6 +77,10 @@ func TestPagePicture(t *testing.T) {
 		}
 		call(t, "browser_key", map[string]any{"tab_id": mine, "key": "pagedown"})
 		eventually(t, "the page to scroll", func() bool { ev := reported("mine", "scrolled"); return ev != nil && ev["y"].(float64) > 0 })
+		// Given an element, the keys go to the region it is in, not to the page.
+		page := call(t, "browser_read", map[string]any{"tab_id": mine})
+		call(t, "browser_key", map[string]any{"tab_id": mine, "key": "pagedown", "element": webElement(t, page, "link", "笔记")})
+		eventually(t, "the notes to scroll", func() bool { ev := reported("mine", "notes"); return ev != nil && ev["y"].(float64) > 0 })
 		if reported("theirs", "key") != nil {
 			t.Error("a key reached the user's page")
 		}

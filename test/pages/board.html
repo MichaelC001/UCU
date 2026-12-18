@@ -2,9 +2,12 @@
 <style>
 #board { position: fixed; left: 0; top: 0; width: 300px; height: 200px; }
 #rest { height: 3000px; }
+#notes { position: fixed; left: 320px; top: 0; width: 300px; height: 200px; overflow: auto; }
+#notes div { height: 2000px; }
 </style></head><body>
 <canvas id="board" width="300" height="200"></canvas>
 <dialog id="tip"><p>欢迎使用白板</p></dialog>
+<div id="notes"><a href="#top">笔记</a><div></div></div>
 <div id="rest"></div>
 <script src="common.js"></script>
 <script>
@@ -20,5 +23,6 @@ addEventListener("keydown", (e) => {
 const tip = document.getElementById("tip");
 tip.addEventListener("close", (e) => log("closed", {}, e));
 addEventListener("scroll", () => log("scrolled", { y: scrollY }), { passive: true });
+document.getElementById("notes").addEventListener("scroll", (e) => log("notes", { y: e.target.scrollTop }), { passive: true });
 tip.showModal();
 </script></body></html>

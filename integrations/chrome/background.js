@@ -15,7 +15,7 @@ import { CommandError, frameOfElement, frameTree, linesOf, originOf, readDocumen
 import { listing } from "./listing.js";
 import { cancelCall, changesSince } from "./collect.js";
 import { instance } from "./numbers.js";
-import { clickElement, coverOf, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
+import { clickElement, coverOf, focusElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
 import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
 import { capture, stage, unstage } from "./stage.js";
 
@@ -653,6 +653,12 @@ const handlers = {
       });
     });
     return { ...result, opened, ...did };
+  },
+
+  /** Gives an element the keyboard, for keys pressed from outside the page. */
+  async focus(args) {
+    await requireOrigin(args);
+    return runInPage(args, focusElement, [args.element]);
   },
 
   async scroll(args, job) {
