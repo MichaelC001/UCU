@@ -1629,10 +1629,15 @@ func TestCrossDragPointerLagAndLateralTakeover(t *testing.T) {
 		completed := false
 		maxLag := 0.0
 		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			dwellIdx := len(pts) - 1 // repeated endpoint after 125ms dwell
 			for i := range pts {
 				// Simulate macOS WindowServer pointer location lagging one step behind the
-				// previously posted drag event (at pts[i-2] while pts[i-1] was just posted).
-				if i >= 2 {
+				// previously posted drag event during active motion (~16ms steps); once the
+				// pointer rests 125ms at the destination before the repeated endpoint, the
+				// readout has caught up to the destination.
+				if i == dwellIdx {
+					*mx, *my = pts[i-1].X, pts[i-1].Y
+				} else if i >= 2 {
 					*mx, *my = pts[i-2].X, pts[i-2].Y
 					if d := math.Hypot(pts[i-1].X-pts[i-2].X, pts[i-1].Y-pts[i-2].Y); d > maxLag {
 						maxLag = d
@@ -1697,6 +1702,47 @@ func TestCrossDragPointerLagAndLateralTakeover(t *testing.T) {
 		}
 		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
 			t.Fatalf("after takeover: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
+				retreated, escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
+
+	t.Run("user pulls pointer back along path during destination dwell stops before re-pulling", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		var retreated bool
+		stoppedAt := -1
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			dwellIdx := len(pts) - 1 // second identical endpoint point sent midway through dropPause
+			for i := range pts {
+				if i == dwellIdx {
+					// After first arriving at destination, during the 125ms dwell before the
+					// repeated endpoint event, the user pulls the mouse 20 pt back along the
+					// incoming path toward the start.
+					end := pts[dwellIdx-1]
+					*mx, *my = end.X-20, end.Y
+				} else if i >= 2 {
+					*mx, *my = pts[i-2].X, pts[i-2].Y
+				}
+				if err := before(i); err != nil {
+					stoppedAt = i
+					retreated = platform.IsRetreat(err)
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			*mx, *my = pts[len(pts)-1].X, pts[len(pts)-1].Y
+			return before(len(pts))
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("pull back along path during destination dwell: err=%v, want errDragTakeover", err)
+		}
+		if stoppedAt != len(outPress.pts)-1 {
+			t.Fatalf("stoppedAt=%d, want immediate stop at dwell checkpoint %d", stoppedAt, len(outPress.pts)-1)
+		}
+		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
+			t.Fatalf("after dwell pullback takeover: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
 				retreated, escapes.Load(), warps.Load(), restores.Load())
 		}
 	})

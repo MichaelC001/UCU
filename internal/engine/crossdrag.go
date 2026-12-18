@@ -867,11 +867,13 @@ func distToSegment(px, py, ax, ay, bx, by float64) float64 {
 }
 
 // pointerOffDragPath reports whether the real pointer (px, py) has left UCU's recent drag
-// trajectory by 8 pt or more. Stationary checkpoints (i == 0 before press, i == 1 right after
-// mouse-down, and i >= len(pts) after the final drop dwell) compare directly to the expected
-// point; mid-drag steps (2 <= i < len(pts)) compare against the last two posted segments so a
-// 1-2 step WindowServer readout lag on long drags does not trigger false user takeover while a
-// lateral pull or held-back pointer still stops cleanly.
+// trajectory by 8 pt or more. Stationary checkpoints — before press (i == 0), right after
+// mouse-down (i == 1), during destination dwell (repeated endpoint after resting >= 50 ms),
+// and right before release (i >= len(pts)) — compare directly to the stationary point so
+// pulling the mouse back along the incoming path during dwell stops immediately. During active
+// motion (2 <= i < len(pts)), it measures distance to the single most recently posted segment
+// [pts[i-2], pts[i-1]] so a 1-step WindowServer readout lag does not false-trigger while
+// holding the pointer back or pulling off-path stops cleanly.
 func pointerOffDragPath(px, py float64, pts []platform.PathPoint, i int, x1, y1 float64) bool {
 	switch {
 	case i == 0 || len(pts) == 0:
@@ -882,13 +884,11 @@ func pointerOffDragPath(px, py float64, pts []platform.PathPoint, i int, x1, y1 
 		last := pts[len(pts)-1]
 		return math.Hypot(px-last.X, py-last.Y) >= 8
 	}
-	minDist := math.Inf(1)
-	for k := max(1, i-2); k <= i-1; k++ {
-		if d := distToSegment(px, py, pts[k-1].X, pts[k-1].Y, pts[k].X, pts[k].Y); d < minDist {
-			minDist = d
-		}
+	prev, cur := pts[i-1], pts[i]
+	if math.Hypot(cur.X-prev.X, cur.Y-prev.Y) < 0.5 && cur.At-prev.At >= 0.05 {
+		return math.Hypot(px-prev.X, py-prev.Y) >= 8
 	}
-	return minDist >= 8
+	return distToSegment(px, py, pts[i-2].X, pts[i-2].Y, prev.X, prev.Y) >= 8
 }
 
 func (e *Engine) crossDragReport(
