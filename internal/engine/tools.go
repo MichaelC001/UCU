@@ -255,7 +255,7 @@ var Tools = []ToolSpec{
 		Name: "drag",
 		Description: "Press at an element or screenshot pixel point, move to another and release: sliders, selecting text, moving things, drawing, or dragging into another app's window or onto the desktop (pass to_app and/or to_window). " +
 			"Cross-window drags always use the real pointer (waiting for the user to pause, briefly pausing at the drop point before releasing, then restoring pointer and foreground) and report changes on both sides. " +
-			"For moving or copying files in " + platform.FileManager + ", your own shell or file tools are faster and stay out of the way. " +
+			"For moving or copying files in " + platform.FileManager + ", your own shell or file tools are faster and stay out of the way." + platform.DragFileNote + " " +
 			"A same-window system drag and drop mostly takes nothing from the background: when the Result shows no change, retry with foreground=true. For web pages use browser_drag.",
 		InputSchema: schema([]string{"app"}, with(acting, map[string]any{
 			"from_element": pElement, "from_target": prop("string", "Source element's text, instead of from_element or from_x,from_y."), "from_x": pX, "from_y": pY,

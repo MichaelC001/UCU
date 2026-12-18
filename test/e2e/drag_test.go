@@ -362,7 +362,7 @@ func TestCrossWindowDrag(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	finderOut := call(t, "get_app_state", map[string]any{"app": "Finder", "window": finderWin, "screenshot": false})
-	reFile := regexp.MustCompile(`\[(\d+)\][^"\n]*` + regexp.QuoteMeta(sampleName))
+	reFile := regexp.MustCompile(`(?m)^\s*(\d+)\s+\S+\s+"[^"\n]*` + regexp.QuoteMeta(sampleName))
 	m := reFile.FindStringSubmatch(finderOut)
 	if m == nil {
 		t.Fatalf("could not find %s in Finder state:\n%s", sampleName, finderOut)

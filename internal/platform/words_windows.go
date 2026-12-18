@@ -52,6 +52,9 @@ const (
 	// DesktopTool describes get_desktop_state to agents.
 	DesktopTool = "Screenshot of a whole display plus the desktop's controls: the taskbar's buttons and the notification area's icons. " +
 		"Use their ids with click app=\"desktop\" (needs allow_focus_change=true, since they open flyouts or switch apps)."
+
+	// DragFileNote is filled in once Set-Clipboard -Path + background Ctrl+V is verified on Windows.
+	DragFileNote = ""
 )
 
 // ScreenApproval tells the user what allowing the entire screen means.
