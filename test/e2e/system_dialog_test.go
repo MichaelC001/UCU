@@ -308,7 +308,12 @@ func TestHostedDialog(t *testing.T) {
 		if r := p.answer(t, req.ID, req.passwordAction(t), "wrong"); !r.OK {
 			t.Fatalf("%v wrong password: %+v", env, r)
 		}
-		up := p.refused(t)
+		// Hosted dialogs expose no explicit rejection signal, so a visible timeout reopens the
+		// card as unknown (PasswordRejected=false) rather than claiming rejection.
+		up := p.nextOf(t, "request.updated").Request
+		if up.PasswordRejected {
+			t.Fatalf("%v hosted timeout unexpectedly marked PasswordRejected: %+v", env, up)
+		}
 		if r := p.answer(t, req.ID, up.passwordAction(t), "right"); !r.OK {
 			t.Fatalf("%v right password: %+v", env, r)
 		}

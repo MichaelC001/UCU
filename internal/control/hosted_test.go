@@ -466,3 +466,117 @@ func TestAddRuleFailureRestoresOrDeletesPasswordAndReportsError(t *testing.T) {
 		t.Fatalf("password after answerSystem rule save failure = %q, want %q", got, "old-pass")
 	}
 }
+
+func TestHostedDialogVisibleTimeoutReturnsUnknownAndPreservesRules(t *testing.T) {
+	origWait, origMaxWait, origStep, origGone, origReread := hostedOutcomeWait, hostedOutcomeMaxWait, hostedOutcomeStep, hostedGoneWait, rereadHostedDialog
+	origGet, origSet, origDel := keychainGet, keychainSet, keychainDelete
+	t.Cleanup(func() {
+		hostedOutcomeWait, hostedOutcomeMaxWait, hostedOutcomeStep, hostedGoneWait, rereadHostedDialog = origWait, origMaxWait, origStep, origGone, origReread
+		keychainGet, keychainSet, keychainDelete = origGet, origSet, origDel
+	})
+	t.Setenv("UCU_HOME", t.TempDir())
+
+	hostedOutcomeWait = 40 * time.Millisecond
+	hostedOutcomeMaxWait = 80 * time.Millisecond
+	hostedOutcomeStep = 15 * time.Millisecond
+	hostedGoneWait = 200 * time.Millisecond
+
+	hosted := platform.SysDialog{
+		Window: 60, Owner: "System Settings", Hosted: true, Secure: true,
+		FieldX: 100, FieldY: 100,
+		Buttons: []platform.SysButton{{Title: "Modify Settings", Enabled: true, X: 120, Y: 140}, {Title: "Cancel", Enabled: true, X: 60, Y: 140}},
+	}
+	rereadHostedDialog = func(_ *Controller, _ platform.SysDialog) (platform.SysDialog, hostedState) {
+		return hosted, hostedShown
+	}
+
+	vault := map[string]string{
+		vaultName("password"): "secret",
+		vaultName("rules"):    `[{"path":"/System/Applications/System Settings.app/Contents/MacOS/System Settings","text":"prompt"}]`,
+	}
+	keychainGet = func(item string) (string, bool, error) { v, ok := vault[item]; return v, ok, nil }
+	keychainSet = func(item, val string) error { vault[item] = val; return nil }
+	keychainDelete = func(item string) error { delete(vault, item); return nil }
+
+	c := &Controller{
+		waiting: map[string]*pending{},
+		dialogs: map[uint32]*sysSeen{},
+		hooks: Hooks{
+			RealInput: func(platform.SysDialog, [][2]float64, string) error { return nil },
+		},
+	}
+	if got := c.hostedOutcome(hosted); got != fillUnknown {
+		t.Fatalf("hosted visible timeout: got %d, want fillUnknown=%d", got, fillUnknown)
+	}
+	c.autoFill(&sysSeen{dialog: hosted, path: "/System/Applications/System Settings.app/Contents/MacOS/System Settings"})
+	if vault[vaultName("password")] != "secret" || vault[vaultName("rules")] == "" {
+		t.Fatalf("autoFill deleted legacy rules/password after hosted timeout: %+v", vault)
+	}
+}
+
+func TestRetryAlwaysClearsPriorSaveError(t *testing.T) {
+	origFind, origFill, origPress := findSystemDialog, fillSystemInput, pressSystemButton
+	origStart := fillStartTimeout
+	origGet, origSet, origDel := keychainGet, keychainSet, keychainDelete
+	t.Cleanup(func() {
+		findSystemDialog, fillSystemInput, pressSystemButton = origFind, origFill, origPress
+		fillStartTimeout = origStart
+		keychainGet, keychainSet, keychainDelete = origGet, origSet, origDel
+	})
+	t.Setenv("UCU_HOME", t.TempDir())
+	fillSystemInput = func(platform.SysDialog, string) error { return nil }
+	pressSystemButton = func(platform.SysDialog, string) error { return nil }
+	fillStartTimeout = 40 * time.Millisecond
+
+	vault := map[string]string{}
+	keychainGet = func(item string) (string, bool, error) { v, ok := vault[item]; return v, ok, nil }
+	keychainSet = func(item, val string) error { vault[item] = val; return nil }
+	keychainDelete = func(item string) error { delete(vault, item); return nil }
+
+	base := platform.SysDialog{
+		Window: 61, Owner: "SecurityAgent", Secure: true,
+		Buttons: []platform.SysButton{{Title: "Cancel", Enabled: true}, {Title: "OK", Enabled: true}},
+	}
+	c := &Controller{waiting: map[string]*pending{}, dialogs: map[uint32]*sysSeen{}}
+	seen := &sysSeen{dialog: base, path: "/usr/bin/tool"}
+	req := &pending{
+		done: make(chan struct{}),
+		sys: &sysRequest{
+			dialog: base,
+			seen:   seen,
+			acts:   []sysAction{{Action: Action{ID: "always", Password: true}, press: "OK"}},
+		},
+	}
+
+	// Attempt 1: times out with dialog still visible -> fillUnknown, SaveError reported, card reopened.
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) { return base, true }
+	res1, err := c.answerSystem(req, Answer{ID: "r-retry", Action: "always", Password: "secret"})
+	if err != nil {
+		t.Fatalf("attempt 1: %v", err)
+	}
+	if res1.Action != "password" || res1.SaveError == "" {
+		t.Fatalf("attempt 1 result = %+v, want Action=password and SaveError", res1)
+	}
+
+	// Attempt 2: buttons grey out then dialog closes -> fillAccepted and saved; stale saveErr must be cleared.
+	polls := 0
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		polls++
+		if polls == 1 {
+			busy := base
+			busy.Buttons = []platform.SysButton{{Title: "Cancel", Enabled: false}, {Title: "OK", Enabled: false}}
+			return busy, true
+		}
+		return d, false
+	}
+	res2, err := c.answerSystem(req, Answer{ID: "r-retry", Action: "always", Password: "secret"})
+	if err != nil {
+		t.Fatalf("attempt 2: %v", err)
+	}
+	if res2.Action != "always" || res2.SaveError != "" {
+		t.Fatalf("attempt 2 result = %+v, want Action=always and empty SaveError", res2)
+	}
+	if req.saveErr != nil {
+		t.Fatalf("stale saveErr remained on request after successful retry: %v", req.saveErr)
+	}
+}

@@ -33,7 +33,7 @@ func (c *Controller) answerSystem(r *pending, a Answer) (AnswerResult, error) {
 		c.mu.Unlock()
 		return AnswerResult{}, ErrBusy
 	}
-	sr.busy, r.answered = true, a.Action
+	sr.busy, r.answered, r.saveErr = true, a.Action, nil
 	d, rule := s.dialog, Rule{s.path, dialogText(s.dialog)}
 	c.mu.Unlock()
 	outcome, sent := fillAccepted, true
@@ -93,7 +93,7 @@ func (c *Controller) answerSystem(r *pending, a Answer) (AnswerResult, error) {
 			res = AnswerResult{Action: "password", SaveError: saveErr.Error()}
 		}
 		if outcome == fillUnknown && stillThere {
-			r.answered = ""
+			r.answered, r.saveErr = "", nil
 			s.dialog = now
 			if !r.ended {
 				c.refreshCard(r, false)

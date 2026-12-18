@@ -361,14 +361,13 @@ var (
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the
 // window of one that did, hidden and blank, so gone is its window no longer reading as a
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
-// Because a hosted dialog exposes no verification-in-progress signal, disappearance returns
-// fillUnknown so an unconfirmed password is never written to the keychain.
+// Because a hosted dialog exposes neither a verification-in-progress signal nor an explicit
+// rejection signal, both disappearance and timeout return fillUnknown so passwords are never
+// saved unconfirmed and legacy auto-fill rules are never deleted on a timeout.
 func (c *Controller) hostedOutcome(d platform.SysDialog) int {
 	var lost time.Time
-	last := hostedShown
 	for start := time.Now(); time.Since(start) < hostedOutcomeWait || (!lost.IsZero() && time.Since(start) < hostedOutcomeMaxWait); time.Sleep(hostedOutcomeStep) {
 		_, st := rereadHostedDialog(c, d)
-		last = st
 		switch {
 		case st == hostedAbsent:
 			return fillUnknown
@@ -380,8 +379,5 @@ func (c *Controller) hostedOutcome(d platform.SysDialog) int {
 			return fillUnknown
 		}
 	}
-	if last != hostedShown {
-		return fillUnknown
-	}
-	return fillRejected
+	return fillUnknown
 }
