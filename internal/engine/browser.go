@@ -205,11 +205,13 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 			}
 			return fmt.Errorf("no address field found in the toolbar of %s; leave out app to open the address in the default browser", t.app.Name)
 		}
-		before = pageAddresses(t)
-		if a.NewTab {
-			before = append(before, "about:blank") // what it holds, whether it tells or not
+		if !e.userExtensionPage {
+			before = pageAddresses(t)
+			if a.NewTab {
+				before = append(before, "about:blank") // what it holds, whether it tells or not
+			}
+			e.moveCursor(session, field.X+field.W/2, field.Y+field.H/2, t.win.ID)
 		}
-		e.moveCursor(session, field.X+field.W/2, field.Y+field.H/2, t.win.ID)
 		// Chrome on Windows, behind other windows, took the address but kept the focus in the
 		// page, which then got the Return (2026-12-12).
 		if err := focusElement(t, field); err != nil {
@@ -240,8 +242,13 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 		err = enter()
 	}
 	if err != nil {
-		e.cursorFail(session)
+		if !e.userExtensionPage {
+			e.cursorFail(session)
+		}
 		return errorResult("%v", err)
+	}
+	if e.userExtensionPage {
+		return e.confirmExtensionPage(t, a.URL)
 	}
 	did := "Navigated the current tab of %s to %s."
 	if a.NewTab {
@@ -261,6 +268,26 @@ func (e *Engine) navigate(session string, a urlArgs, t target) Result {
 	}
 	time.Sleep(700 * time.Millisecond)
 	return e.state(t, fmt.Sprintf(did, t.app.Name, a.URL)+beside, opt)
+}
+
+func (e *Engine) confirmExtensionPage(t target, want string) Result {
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(150 * time.Millisecond) {
+		if err := e.ended(); err != nil {
+			return errorResult("%v", err)
+		}
+		if extensionPageShown(want, pageAddresses(t)) {
+			return Result{}
+		}
+		if time.Now().After(deadline) {
+			return errorResult("the browser did not confirm that it opened the extensions page")
+		}
+	}
+}
+
+func extensionPageShown(want string, addresses []string) bool {
+	return slices.ContainsFunc(addresses, func(at string) bool {
+		return sameAddress(at, want) || want == "edge://extensions/" && sameAddress(at, "chrome://extensions/")
+	})
 }
 
 // pageAddresses are the addresses of the pages a browser window shows: its tab's, and a side

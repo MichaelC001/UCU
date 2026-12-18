@@ -98,6 +98,16 @@
 "Quit" = "退出";
 "Chrome Extensions" = "Chrome 扩展程序";
 "Browser Extensions" = "浏览器扩展程序";
+"Browser Extension" = "浏览器扩展程序";
+"Extension Connected" = "已连接";
+"Not Connected" = "未连接";
+"Needs Refresh" = "需要刷新";
+"Setting Up…" = "正在设置…";
+"Setup Incomplete" = "设置未完成";
+"Install" = "安装";
+"Refresh" = "刷新";
+"Open Browser" = "打开浏览器";
+"Open Extensions" = "打开扩展页";
 "Enable Developer mode" = "开启开发者模式";
 "Switch UCU on and reload it" = "打开 UCU 的开关并重新加载";
 "Old copy beside UCU.app: .UCU-update.app" = "旧版在 UCU 旁的 .UCU-update.app";

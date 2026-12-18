@@ -75,6 +75,8 @@ type Engine struct {
 	// lasting is set when the session ends with the agent's connection. The command line's
 	// does not: all its calls share one, from any terminal.
 	lasting bool
+	// userExtensionPage is set only for a direct click on Open Extensions in UCU.
+	userExtensionPage bool
 	// using is the app the call has been let into, or a program's last call.
 	using   atomic.Pointer[appUse]
 	inFront atomic.Bool
@@ -115,6 +117,7 @@ var QuietApps = []string{"com.tencent.xinWeChat",
 func New(ctl *control.Controller) *Engine {
 	e := &Engine{core: &core{fg: make(chan struct{}, 1), cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}, ctx: context.Background(), lasting: true}
 	e.Browser.Name = func(pid int) string { app, _ := platform.AppByPID(pid); return app.Name }
+	e.Browser.DataDir = platform.BrowserDataDir
 	if ctl != nil {
 		ctl.OnPause(e.menus.closeAll)
 	}
@@ -145,6 +148,9 @@ func (e *Engine) ended() error {
 // stillLet is whether the user still lets the call go on: agents are not paused, and may use
 // the app it is in.
 func (e *Engine) stillLet() error {
+	if e.userExtensionPage {
+		return control.DesktopReady()
+	}
 	if e.ctl == nil {
 		return nil
 	}

@@ -28,7 +28,7 @@ var hostKeys = []string{
 
 // register tells Chrome and Edge which program is the extension's native messaging host:
 // the manifest goes in UCU's folder, and each browser's key in the registry points at it.
-func register(home, host string) error {
+func register(home, host string, _ bool) error {
 	dir := filepath.Join(home, "native-host")
 	if err := WriteHostManifest(dir, host); err != nil {
 		return err
@@ -97,3 +97,15 @@ func BundledExtension(exe string) string {
 }
 
 const browserWithoutExtension = ". You can also continue without installing the extension by using UCU desktop tools to operate the browser window directly."
+
+func InstallTargets() []InstallTarget {
+	chrome, edge := "", ""
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		chrome = filepath.Join(base, "Google", "Chrome", "User Data")
+		edge = filepath.Join(base, "Microsoft", "Edge", "User Data")
+	}
+	return []InstallTarget{
+		{App: "chrome.exe", Page: "chrome://extensions/", Profiles: chrome},
+		{App: "msedge.exe", Page: "edge://extensions/", Profiles: edge},
+	}
+}

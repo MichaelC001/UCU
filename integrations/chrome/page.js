@@ -739,3 +739,21 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
   }
   return { done: true, dragAndDrop: false };
 }
+
+/**
+ * Gives element `number` the keyboard, for keys from outside the page (browser_key): the browser
+ * scrolls the region the focus is in on Page Down and the arrows, and a page takes its shortcuts
+ * where the focus is. An element that takes no focus takes it for as long as it keeps it.
+ */
+export function focusElement(expectOrigin, number) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const el = globalThis.__ucu?.byId.get(number);
+  if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+  el.focus({ preventScroll: true });
+  if (document.activeElement !== el && !el.hasAttribute("tabindex")) {
+    el.setAttribute("tabindex", "-1");
+    el.addEventListener("blur", () => el.removeAttribute("tabindex"), { once: true });
+    el.focus({ preventScroll: true });
+  }
+  return { focused: document.activeElement === el };
+}

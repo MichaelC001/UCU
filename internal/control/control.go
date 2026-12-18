@@ -73,6 +73,7 @@ type Controller struct {
 
 	activity          map[string]activity // session -> what it last did
 	extensionOutdated bool
+	extensionView     platform.ExtensionView
 	manualUpdate      string
 	update            string // a newer version, downloaded and checked
 	onPause           []func()
@@ -83,10 +84,11 @@ type Controller struct {
 type Hooks struct {
 	// RealInput clicks the points of a dialog that takes nothing else, typing the password
 	// after the first: the engine's, which owns the real keyboard and mouse.
-	RealInput func(d platform.SysDialog, points [][2]float64, password string) error
-	Quit      func() // the user quit UCU
-	Opened    func() // the user opened UCU.app
-	UpdateNow func() // the user asked for the downloaded update now
+	RealInput      func(d platform.SysDialog, points [][2]float64, password string) error
+	Quit           func()       // the user quit UCU
+	Opened         func()       // the user opened UCU.app
+	ExtensionSetup func(string) // an action from the extension status row
+	UpdateNow      func()       // the user asked for the downloaded update now
 }
 
 // New loads the settings. Nothing shows until Start.
@@ -138,6 +140,11 @@ func (c *Controller) Ready() error {
 	if c.Paused() {
 		return ErrPaused
 	}
+	return DesktopReady()
+}
+
+// DesktopReady reports whether local input is available independent of the agent pause switch.
+func DesktopReady() error {
 	if platform.ScreenLocked() {
 		return errors.New(platform.LockedOut())
 	}

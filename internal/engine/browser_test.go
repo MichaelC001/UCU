@@ -26,3 +26,16 @@ func TestPageShown(t *testing.T) {
 		}
 	}
 }
+
+// Launching Chrome with its extensions URL opened a new tab without navigating to the page.
+func TestExtensionPageRequiresExpectedAddress(t *testing.T) {
+	const want = "chrome://extensions/"
+	for _, wrong := range []string{"", "chrome://newtab/", "chrome://intro/", "chrome://extensions-shortcuts/"} {
+		if extensionPageShown(want, []string{wrong}) {
+			t.Errorf("reported the extensions page after seeing %q", wrong)
+		}
+	}
+	if !extensionPageShown(want, []string{"chrome://extensions"}) {
+		t.Error("did not recognize the extensions page")
+	}
+}

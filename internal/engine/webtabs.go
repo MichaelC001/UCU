@@ -245,8 +245,19 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 	if _, err := e.approveSite(session, a.URL); err != nil {
 		return errorResult("%v", err)
 	}
+	tabs := e.tabsByUse(session)
+	// A page opens where the user is likely signed in to its site: the browser profile named, or
+	// the one with a tab on that site, or the one they used last.
+	where := ""
+	if len(among) == 0 && len(e.Browser.Browsers()) > 1 {
+		if who := profileWithSite(tabs, a.URL); who != "" {
+			among, where = []string{who}, ", where the user has this site open"
+		} else {
+			where = ", the one the user used last"
+		}
+	}
 	already := ""
-	if tab := e.openAlready(session, a.URL, among); tab != nil {
+	if tab := openAlready(tabs, a.URL, among); tab != nil {
 		in := ""
 		if tab.Browser != "" {
 			in = " in " + tab.Browser
@@ -288,7 +299,10 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 	if name := e.Browser.BrowserOf(opened.ID); name != "" {
 		in = " of " + name
 	}
-	note := "Opened in a background tab" + in + keepTab(session, opened) + "." + already
+	if in == "" {
+		where = ""
+	}
+	note := "Opened in a background tab" + in + where + keepTab(session, opened) + "." + already
 	if e.prog != nil {
 		e.prog.web.did(webDone{})
 		e.prog.web.opened = opened.ID
@@ -308,14 +322,34 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 	return Result{Text: pageText(at.TabID, page, note)}
 }
 
-// openAlready is the tab that shows an address in one of the browsers among, or any for none:
-// the last used of several.
-func (e *Engine) openAlready(session, address string, among []string) *browser.ListedTab {
+// tabsByUse are the tabs of every browser, the last used first; none when they cannot be listed.
+func (e *Engine) tabsByUse(session string) []browser.ListedTab {
 	tabs, _, err := e.web(session).Tabs(session)
 	if err != nil {
 		return nil
 	}
 	sortByUse(tabs)
+	return tabs
+}
+
+// profileWithSite is the browser profile with a tab on the site of address, the last used of
+// several; "" for none.
+func profileWithSite(tabs []browser.ListedTab, address string) string {
+	s, ok := siteOf(address)
+	if !ok {
+		return ""
+	}
+	for _, tab := range tabs {
+		if t, ok := siteOf(tab.URL); ok && t.origin == s.origin {
+			return tab.Who
+		}
+	}
+	return ""
+}
+
+// openAlready is the tab that shows an address in one of the browsers among, or any for none:
+// the last used of several (tabsByUse).
+func openAlready(tabs []browser.ListedTab, address string, among []string) *browser.ListedTab {
 	for i, tab := range tabs {
 		if sameURL(tab.URL, address) && (len(among) == 0 || slices.Contains(among, tab.Who)) {
 			return &tabs[i]

@@ -120,6 +120,10 @@ With `run_script`, an agent can write a short program to fill a form or work thr
 
 The extension lets agents read and operate web pages in your own Chrome, tab by tab, and only on sites you have approved. It is optional: without it, UCU works with your other apps just the same. For now it is installed in Chrome's Developer mode.
 
+In the UCU window, open **Controls** and click **Install** beside **Browser Extension**. A connected agent installs it, and UCU still asks before the agent uses the browser. **Refresh** checks whether an installed extension can reconnect. If no supported agent can run, **Open Extensions** opens the extensions page and, for a new install, the extension folder.
+
+To install by hand:
+
 1. Prepare the extension's files. This copies them into UCU's data folder, prints the folder's path and shows it in Finder:
 
    ```bash
@@ -137,11 +141,9 @@ The extension lets agents read and operate web pages in your own Chrome, tab by 
 
 ### On Windows
 
-On Windows, the same extension works with Chrome and Microsoft Edge.
+On Windows, the same extension works with Chrome and Microsoft Edge. The window uses the default browser when both are installed and neither already has the extension.
 
-**Have your agent install it.** With UCU connected, ask the agent: "Use UCU to install the UCU browser extension in my Chrome." Click **Allow** when UCU asks whether it may use Chrome. If the agent asks about Developer mode, let it turn it on. Codex first has to prefer UCU to its own computer use, see [Codex](docs/reference.md#connecting-agents).
-
-**Or install it yourself:**
+To install by hand:
 
 1. Run the command below. It prepares the extension's files, prints the path of their folder, and opens File Explorer with the folder `chrome-extension` selected:
 

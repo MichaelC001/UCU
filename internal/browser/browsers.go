@@ -72,8 +72,8 @@ func (h *Hub) numbered(who string, pid int) (app string, nth int) {
 	return app, nth + 1
 }
 
-// label is what agents are told a browser is called: its number comes along while another
-// profile of one called the same is linked.
+// label is what agents are told a browser is called: while another profile of the same browser
+// is linked, with the name the user gave the profile, or its number.
 func (h *Hub) label(l *link) string {
 	if _, ok := l.known(); !ok {
 		if h.Name != nil {
@@ -83,12 +83,23 @@ func (h *Hub) label(l *link) string {
 		}
 		return "browser"
 	}
+	// Called by the name the user gave it, while another profile of that browser is linked and
+	// no other is called the same.
+	named := l.user != ""
+	several := false
 	for _, other := range h.all() {
 		if _, ok := other.known(); ok && other != l && other.app == l.app {
-			return fmt.Sprintf("%s (profile %d)", l.app, l.nth)
+			several = true
+			named = named && other.user != l.user
 		}
 	}
-	return l.app
+	switch {
+	case !several:
+		return l.app
+	case named:
+		return fmt.Sprintf("%s (%s)", l.app, l.user)
+	}
+	return fmt.Sprintf("%s (profile %d)", l.app, l.nth)
 }
 
 // Browsers are the linked ones that have said who they are, in the order they linked.

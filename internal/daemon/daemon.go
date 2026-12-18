@@ -121,9 +121,10 @@ type daemon struct {
 	// lock is held while this is the directory's daemon; kept here, the file stays open.
 	lock *os.File
 	// updater downloads and installs new releases; nil in a build from source.
-	updater  *update.Updater
-	updateMu sync.Mutex // coordinates starting an update with starting a recording
-	updating atomic.Bool
+	updater      *update.Updater
+	updateMu     sync.Mutex // coordinates starting an update with starting a recording
+	updating     atomic.Bool
+	browserSetup browserSetup
 	// calls counts tool calls running now; lastCall is when the last one ended (Unix
 	// nanoseconds): agents are idle from then, whatever else asks the daemon (doctor, a
 	// subscriber's answers).
@@ -174,15 +175,17 @@ func Serve(app bool) error {
 	d.ctl = control.New()
 	d.eng = engine.New(d.ctl)
 	d.ctl.Start(control.Hooks{
-		RealInput: d.eng.RealInputToDialog,
-		Opened:    func() { d.resident.Store(true) },
-		UpdateNow: func() { d.update() },
+		RealInput:      d.eng.RealInputToDialog,
+		Opened:         func() { d.resident.Store(true) },
+		ExtensionSetup: d.browserSetupAction,
+		UpdateNow:      func() { d.update() },
 		Quit: func() {
 			_ = os.WriteFile(quitPath(), nil, 0o600) // the user's choice: a subscriber does not start it again
 			d.stop()
 		},
 	})
 	d.eng.Browser.WatchExtension(control.Home(), version.Build, d.ctl.SetExtensionOutdated)
+	d.ctl.OnPause(d.cancelBrowserSetup)
 	// Before any call is answered: nothing else writes these files.
 	if err := journal.RemoveOldKeys(journal.LogFiles(LogPath()), recordings(), filepath.Join(Dir(), "keys-removed")); err != nil {
 		log.Printf("typed keys are still in older logs or recordings, and the next start tries again: %v", err)
@@ -205,6 +208,7 @@ func Serve(app bool) error {
 		log.Printf("browser extension: %v", err)
 	}
 	go d.accept()
+	go d.watchExtensionView()
 	go func() { // the first text recognition of a new build takes about a minute
 		start := time.Now()
 		platform.WarmOCR()
@@ -282,6 +286,7 @@ func (d *daemon) accept() {
 // believing it is the key window.
 func (d *daemon) stop() {
 	d.stopping.Do(func() {
+		d.cancelBrowserSetup()
 		_ = d.ln.Close()
 		platform.KeyReleaseAll()
 		platform.StopApp()

@@ -96,9 +96,11 @@ type link struct {
 	who   string        // the browser profile at the other end, set once named is closed
 	app   string        // what its browser is called, and which of the profiles of one it is, set
 	nth   int           // with who (Hub.label)
+	user  string        // the name the user gave the profile, "" when not known
 	named chan struct{} // closed when who is known
 
-	front *string // what Front told it last
+	ready, needsReload bool    // set before named is closed
+	front              *string // what Front told it last
 }
 
 // send writes one command, giving up at deadline. A link that did not take the whole
@@ -129,6 +131,7 @@ type Hub struct {
 	outdated  func(bool)
 	stalePath string
 	Name      func(pid int) string // browser name for a process
+	DataDir   func(pid int) string // the folder of a browser process's profiles
 	Folder    string               // where Chrome loads the extension from, set before the hub is used
 
 	mu       sync.Mutex
@@ -307,14 +310,19 @@ func (l *link) name(h *Hub) {
 	}
 	c := Calls{hub: h, ctx: context.Background()}
 	err := c.send(l, "hello", At{}, map[string]string{"build": h.build}, &r)
-	if h.build != "" && (err == nil || Code(err) == "unknown_command") {
-		h.extensionStatus(r.Instance, err != nil || r.Build != h.build)
+	l.ready = err == nil && (h.build == "" || r.Build == h.build)
+	l.needsReload = h.build != "" && (Code(err) == "unknown_command" || err == nil && !l.ready)
+	if h.build != "" && (l.needsReload || l.ready) {
+		h.extensionStatus(r.Instance, l.needsReload)
 	}
 	l.who = fmt.Sprintf("%s/%d", r.Instance, l.pid)
 	if r.Instance == "" {
 		l.who = l.token
 	}
 	l.app, l.nth = h.numbered(l.who, l.pid)
+	if h.DataDir != nil {
+		l.user = profileName(h.DataDir(l.pid), r.Instance)
+	}
 	close(l.named)
 }
 
@@ -555,7 +563,7 @@ func joined(a, b any) (json.RawMessage, error) {
 }
 
 // actCommands do something in the browser.
-var actCommands = map[string]bool{"open": true, "click": true, "type": true, "press": true, "scroll": true, "navigate": true, "close": true, "show": true}
+var actCommands = map[string]bool{"open": true, "click": true, "type": true, "press": true, "scroll": true, "navigate": true, "close": true, "show": true, "stage": true}
 
 // stallLook is how often a command without an answer is looked into.
 const stallLook = 300 * time.Millisecond

@@ -35,6 +35,7 @@ type uiState struct {
 	Version           string
 	Update            string
 	ExtensionOutdated bool
+	Extension         ExtensionView
 }
 
 type uiActivity struct {
