@@ -323,7 +323,8 @@ func extensionRow(st uiState) {
 	}
 	formRow(func() { rowSymbol("puzzlepiece.extension") }, tr("Browser Extension"), tr(extension.State), func() {
 		if extension.Button != "" {
-			ui.Button(tr(extension.Button)).OnClick(func() { uiSend("extension_setup", extension.Action) })
+			label := tr(extension.Button)
+			ui.Button(label).Label(label).OnClick(func() { uiSend("extension_setup", extension.Action) })
 		}
 	})
 }

@@ -140,6 +140,11 @@ func (c *Controller) Ready() error {
 	if c.Paused() {
 		return ErrPaused
 	}
+	return DesktopReady()
+}
+
+// DesktopReady reports whether local input is available independent of the agent pause switch.
+func DesktopReady() error {
 	if platform.ScreenLocked() {
 		return errors.New(platform.LockedOut())
 	}

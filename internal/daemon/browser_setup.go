@@ -58,7 +58,7 @@ func extensionBrowser(links []browser.SetupLink) extensionTarget {
 			}
 		}
 		score := 1
-		if info.Path == def.Path {
+		if def.Path != "" && platform.Identity(info.BundleID, info.Path) == platform.Identity(def.BundleID, def.Path) {
 			score += 1
 		}
 		if t.installed {
@@ -77,12 +77,13 @@ func extensionBrowser(links []browser.SetupLink) extensionTarget {
 	return chosen
 }
 
-func (d *daemon) extensionView() (view platform.ExtensionView) {
+func (d *daemon) extensionView() (platform.ExtensionView, extensionTarget) {
+	var view platform.ExtensionView
 	d.browserSetup.mu.Lock()
 	busy, failed := d.browserSetup.cancel != nil, d.browserSetup.failed
 	d.browserSetup.mu.Unlock()
 	if busy {
-		return platform.ExtensionView{State: "Setting Up…", Button: "Cancel", Action: "cancel"}
+		return platform.ExtensionView{State: "Setting Up…", Button: "Cancel", Action: "cancel"}, extensionTarget{}
 	}
 	links := d.eng.Browser.SetupLinks()
 	var ready, outdated bool
@@ -91,21 +92,21 @@ func (d *daemon) extensionView() (view platform.ExtensionView) {
 		outdated = outdated || link.NeedsReload
 	}
 	if ready && !outdated {
-		return platform.ExtensionView{State: "Extension Connected"}
+		return platform.ExtensionView{State: "Extension Connected"}, extensionTarget{}
 	}
 	target := extensionBrowser(links)
 	switch {
 	case outdated, target.installed && target.running:
 		view = platform.ExtensionView{State: "Needs Refresh", Button: "Refresh", Action: "refresh"}
 	case target.installed:
-		return platform.ExtensionView{State: "Not Connected", Button: "Open Browser", Action: "launch"}
+		return platform.ExtensionView{State: "Not Connected", Button: "Open Browser", Action: "launch"}, target
 	case ready:
-		return platform.ExtensionView{State: "Extension Connected"}
+		return platform.ExtensionView{State: "Extension Connected"}, target
 	default:
 		view = platform.ExtensionView{State: "Not Installed", Button: "Install", Action: "install"}
 	}
 	if target.App == "" {
-		return platform.ExtensionView{State: view.State}
+		return platform.ExtensionView{State: view.State}, target
 	}
 	if failed || view.Action == "install" && (d.ctl.Paused() || len(agents.BrowserInstallers()) == 0) {
 		view.Button, view.Action = "Open Extensions", "manual"
@@ -113,13 +114,14 @@ func (d *daemon) extensionView() (view platform.ExtensionView) {
 			view.State = "Setup Incomplete"
 		}
 	}
-	return view
+	return view, target
 }
 
 func (d *daemon) updateExtensionView() {
 	d.browserSetup.viewMu.Lock()
 	defer d.browserSetup.viewMu.Unlock()
-	d.ctl.SetExtensionView(d.extensionView())
+	view, _ := d.extensionView()
+	d.ctl.SetExtensionView(view)
 }
 
 func (d *daemon) watchExtensionView() {
@@ -147,7 +149,7 @@ func (d *daemon) browserSetupAction(action string) {
 	default:
 		return
 	}
-	view := d.extensionView()
+	view, target := d.extensionView()
 	if action != view.Action {
 		return
 	}
@@ -163,7 +165,6 @@ func (d *daemon) browserSetupAction(action string) {
 	d.browserSetup.mu.Unlock()
 	d.updateExtensionView()
 	var err error
-	target := extensionBrowser(d.eng.Browser.SetupLinks())
 	switch {
 	case target.App == "":
 		err = fmt.Errorf("no supported browser")
@@ -173,7 +174,7 @@ func (d *daemon) browserSetupAction(action string) {
 		var folder string
 		folder, err = prepareBrowserExtension()
 		if err == nil {
-			err = openExtensionSettings(target, folder, !target.installed)
+			err = d.openExtensionSettings(ctx, target, folder, !target.installed)
 		}
 	default:
 		err = d.runBrowserSetup(ctx, target, action)
@@ -189,15 +190,13 @@ func (d *daemon) browserSetupAction(action string) {
 	d.updateExtensionView()
 }
 
-func openExtensionSettings(target extensionTarget, folder string, showFolder bool) error {
-	if _, err := platform.OpenURL(target.Page, target.info.Path); err != nil {
-		return err
+func (d *daemon) openExtensionSettings(ctx context.Context, target extensionTarget, folder string, showFolder bool) error {
+	pageErr := d.eng.OpenExtensionPage(ctx, target.info, target.Page)
+	if !showFolder || ctx.Err() != nil {
+		return pageErr
 	}
-	if showFolder {
-		_, _, err := platform.LaunchApp(folder)
-		return err
-	}
-	return nil
+	_, _, folderErr := platform.LaunchApp(folder)
+	return errors.Join(pageErr, folderErr)
 }
 
 func prepareBrowserExtension() (string, error) {
@@ -242,7 +241,7 @@ func (d *daemon) runBrowserSetup(ctx context.Context, target extensionTarget, ac
 	}
 	candidates := agents.BrowserInstallers()
 	if d.ctl.Paused() || len(candidates) == 0 {
-		return openExtensionSettings(target, folder, !target.installed)
+		return d.openExtensionSettings(ctx, target, folder, !target.installed)
 	}
 	if err := d.ctl.Ready(); err != nil {
 		return err
@@ -328,9 +327,11 @@ func browserSetupPrompt(target extensionTarget, folder string, refresh bool) str
 	}
 	return strings.TrimSpace(fmt.Sprintf(`
 The user asked UCU to set up its browser extension in %s. Use only UCU's desktop tools.
-Open %s in this browser with open_url and new_tab=true. %s
+Use %q as the app when opening or operating this browser. Open %s with open_url and new_tab=true. If the browser has just started and shows a different page, you can open that address again once its window is ready.
+If an optional welcome or browser sign-in screen gets in the way, you can skip or dismiss it and continue in the same browser. Installing the extension needs no account or sync.
+%s
 If a folder chooser opens, it belongs to the browser. Read the browser window to find it and select this exact folder: %q.
-In Edge, Developer mode may be under the left sidebar menu. Leave Developer mode enabled. Work only on the extension page in the new tab and its folder chooser.
+In Edge, Developer mode may be under the left sidebar menu. Leave Developer mode enabled. Keep the setup in the extension page and its folder chooser once the browser is ready.
 Respect all permission prompts and stop if denied. Do not interact with other extensions, tabs, or apps. Stop once UCU is loaded and enabled.
-`, target.info.Name, target.Page, steps, filepath.Clean(folder)))
+`, target.info.Name, target.info.Path, target.Page, steps, filepath.Clean(folder)))
 }
