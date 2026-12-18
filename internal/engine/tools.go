@@ -253,20 +253,25 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name: "drag",
-		Description: "Press at an element or screenshot pixel point, move to another in the same window and release: sliders, selecting text, moving things, drawing. " +
-			"A system drag and drop mostly takes nothing from the background (files in " + platform.FileManager + ", selected text): " +
-			"when the Result shows no change, retry with foreground=true. For web pages use browser_drag.",
+		Description: "Press at an element or screenshot pixel point, move to another and release: sliders, selecting text, moving things, drawing, or dragging into another app's window or onto the desktop (pass to_app and/or to_window). " +
+			"Cross-window drags always use the real pointer (waiting for the user to pause, briefly pausing at the drop point before releasing, then restoring pointer and foreground) and report changes on both sides. " +
+			"For moving or copying files in " + platform.FileManager + ", your own shell or file tools are faster and stay out of the way. " +
+			"A same-window system drag and drop mostly takes nothing from the background: when the Result shows no change, retry with foreground=true. For web pages use browser_drag.",
 		InputSchema: schema([]string{"app"}, with(acting, map[string]any{
-			"from_element": pElement, "from_x": pX, "from_y": pY,
-			"to_element": pElement, "to_x": pX, "to_y": pY,
+			"from_element": pElement, "from_target": prop("string", "Source element's text, instead of from_element or from_x,from_y."), "from_x": pX, "from_y": pY,
+			"to_app":     prop("string", "Destination app (name, "+platform.AppID+" or pid), or \"desktop\", when dragging to another window or the desktop."),
+			"to_window":  prop("string", "Destination window id or title; defaults to the destination app's front one (or another window of app if to_app is omitted)."),
+			"to_display": prop("integer", "Display index when to_app is \"desktop\"; default 0 (primary)."),
+			"to_element": pElement, "to_target": prop("string", "Destination element's text, instead of to_element or to_x,to_y."), "to_x": pX, "to_y": pY,
 			"hold":       prop("number", "Seconds the button stays down before moving, default 0.06. Reordering in some lists needs 0.5 to 1."),
 			"path":       map[string]any{"type": "string", "enum": []string{"straight", "human"}, "description": "human: a curve at a hand's pace, for apps that check how the pointer moves. Default straight."},
 			"jitter":     prop("boolean", "A hand's slight tremor along the way and while holding. Default off."),
 			"modifiers":  prop("string", "Keys held, e.g. \""+platform.AltKey+"\" or \""+sk+"+shift\"."),
 			"foreground": pFore,
 		})),
-		run:    bind((*Engine).drag),
-		record: true,
+		run:     bind((*Engine).drag),
+		admitBy: bySelf,
+		record:  true,
 	},
 	{
 		Name:        "set_value",

@@ -14,9 +14,10 @@ import (
 
 // pathOpts are what a call asks of a press.
 type pathOpts struct {
-	hold   float64 // seconds the button stays down before moving; <0: the path's own
-	human  bool    // a curve at a hand's speed, instead of a straight line
-	jitter bool    // a hand's slight tremor along the way and while holding
+	hold      float64 // seconds the button stays down before moving; <0: the path's own
+	dropPause float64 // seconds to rest at the end before releasing (cross-window drop targets)
+	human     bool    // a curve at a hand's speed, instead of a straight line
+	jitter    bool    // a hand's slight tremor along the way and while holding
 }
 
 const (
@@ -109,10 +110,21 @@ func makePress(x1, y1, x2, y2 float64, o pathOpts, b bounds, r *rand.Rand) press
 			}
 			pts = append(pts, platform.PathPoint{X: x, Y: y, At: hold + float64(i)*straightStep})
 		}
-		return finish(pts, hold+straightSteps*straightStep, b)
+		end := hold + float64(straightSteps-1)*straightStep
+		up := hold + straightSteps*straightStep
+		if o.dropPause > 0 {
+			pts = append(pts, platform.PathPoint{X: x2, Y: y2, At: end + o.dropPause/2})
+			up = end + o.dropPause
+		}
+		return finish(pts, up, b)
 	}
 	end := humanPath(&pts, x1, y1, x2, y2, hold, tremor, r)
-	return finish(pts, end+0.02+0.04*r.Float64(), b)
+	up := end + 0.02 + 0.04*r.Float64()
+	if o.dropPause > 0 {
+		pts = append(pts, platform.PathPoint{X: x2, Y: y2, At: end + o.dropPause/2})
+		up = end + o.dropPause
+	}
+	return finish(pts, up, b)
 }
 
 func finish(pts []platform.PathPoint, up float64, b bounds) press {

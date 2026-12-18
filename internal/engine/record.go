@@ -137,9 +137,11 @@ func (e *Engine) StopRecording() (string, error) {
 // window is located without asking the app for one, which the action itself does.
 func markFor(raw json.RawMessage) *Mark {
 	var a struct {
-		App    string `json:"app"`
-		Window string `json:"window"`
-		URL    string `json:"url"`
+		App      string `json:"app"`
+		Window   string `json:"window"`
+		ToApp    string `json:"to_app"`
+		ToWindow string `json:"to_window"`
+		URL      string `json:"url"`
 		pointArgs
 		From flexInt `json:"from_element"`
 		To   flexInt `json:"to_element"`
@@ -157,27 +159,39 @@ func markFor(raw json.RawMessage) *Mark {
 		m.PageDigest = pageDigest(t)
 	}
 	if a.From != 0 || a.To != 0 {
-		var rows map[int]*rowText
-		endpoint := func(id flexInt) *Mark {
+		endpoint := func(in target, id flexInt) *Mark {
 			if id == 0 {
 				return nil
 			}
-			n, err := elementFor(t, id, "", "")
+			n, err := elementFor(in, id, "", "")
 			if err != nil || n == nil {
 				return nil
 			}
 			label := shownName(*n)
 			if label == "" && (n.Role == "AXRow" || n.Role == itemRole) {
-				if rows == nil {
-					if snap, err := seeNodes(t); err == nil {
-						rows = rowsOf(snap.Nodes)
-					}
+				if snap, err := seeNodes(in); err == nil {
+					label = rowLabel(rowsOf(snap.Nodes)[n.ID])
 				}
-				label = rowLabel(rows[n.ID])
 			}
-			return &Mark{Role: n.Role, Label: label, RX: n.X + n.W/2 - t.win.X, RY: n.Y + n.H/2 - t.win.Y}
+			return &Mark{Role: n.Role, Label: label, RX: n.X + n.W/2 - in.win.X, RY: n.Y + n.H/2 - in.win.Y}
 		}
-		m.From, m.To = endpoint(a.From), endpoint(a.To)
+		m.From = endpoint(t, a.From)
+		dst := t
+		if strings.TrimSpace(a.ToApp) != "" || strings.TrimSpace(a.ToWindow) != "" {
+			if isDesktop(a.ToApp) {
+				return m
+			}
+			toApp := a.ToApp
+			if strings.TrimSpace(toApp) == "" {
+				toApp = a.App
+			}
+			if dt, err := targetNoReopen(toApp, a.ToWindow); err == nil {
+				dst = dt
+			} else {
+				return m
+			}
+		}
+		m.To = endpoint(dst, a.To)
 		return m
 	}
 	var n *platform.Node

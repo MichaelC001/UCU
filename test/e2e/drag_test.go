@@ -206,6 +206,198 @@ func TestDragForeground(t *testing.T) {
 	}
 }
 
+func launchDrop(t *testing.T, x, y float64) (string, int, platform.Window) {
+	app := fixtureApp("EvalDrop", "drop.swift")
+	statePath := filepath.Join(work, fmt.Sprintf("drop-%d.json", time.Now().UnixNano()))
+	pid, win := launch(t, app, app+"/Contents/MacOS/EvalDrop "+statePath, statePath,
+		ftoa(x), ftoa(y), "380", "320")
+	return statePath, pid, win
+}
+
+// Putting a file on the clipboard via osascript and pasting with Cmd+V in the background
+// delivers the file URL to a background app without taking focus.
+func TestClipboardFilePasteBackground(t *testing.T) {
+	// Save the user's clipboard before changing it, and put it back on cleanup.
+	backupDir := t.TempDir()
+	backupSwift := filepath.Join(backupDir, "clip.swift")
+	backupBin := filepath.Join(backupDir, "clip")
+	backupFile := filepath.Join(backupDir, "clip.plist")
+	src := `import AppKit
+let args = CommandLine.arguments
+let pb = NSPasteboard.general
+if args[1] == "save" {
+    var items: [[String: Data]] = []
+    for item in pb.pasteboardItems ?? [] {
+        var d: [String: Data] = [:]
+        for ty in item.types { if let data = item.data(forType: ty) { d[ty.rawValue] = data } }
+        items.append(d)
+    }
+    let data = try PropertyListSerialization.data(fromPropertyList: items, format: .binary, options: 0)
+    try data.write(to: URL(fileURLWithPath: args[2]))
+} else {
+    let data = try Data(contentsOf: URL(fileURLWithPath: args[2]))
+    let items = try PropertyListSerialization.propertyList(from: data, format: nil) as! [[String: Data]]
+    pb.clearContents()
+    if !items.isEmpty {
+        let objs: [NSPasteboardItem] = items.map { d in
+            let it = NSPasteboardItem()
+            for (k, v) in d { it.setData(v, forType: NSPasteboard.PasteboardType(k)) }
+            return it
+        }
+        pb.writeObjects(objs)
+    }
+}
+`
+	if err := os.WriteFile(backupSwift, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("swiftc", "-O", backupSwift, "-o", backupBin).CombinedOutput(); err != nil {
+		t.Fatalf("compile clip helper: %v\n%s", err, out)
+	}
+	if out, err := exec.Command(backupBin, "save", backupFile).CombinedOutput(); err != nil {
+		t.Fatalf("save clipboard: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command(backupBin, "restore", backupFile).Run() })
+
+	sample := filepath.Join(t.TempDir(), "ucu-paste-sample.txt")
+	if err := os.WriteFile(sample, []byte("hello from clipboard\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	statePath, pid, _ := launchDrop(t, originX+500, originY)
+	since := time.Now()
+	app := strconv.Itoa(pid)
+
+	script := fmt.Sprintf(`set the clipboard to (POSIX file %q)`, sample)
+	if out, err := exec.Command("osascript", "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("osascript set clipboard: %v\n%s", err, out)
+	}
+	out := call(t, "press_key", map[string]any{"app": app, "key": "cmd+v", "screenshot": false})
+	eventually(t, "file URL pasted in background", func() bool {
+		files, _ := readJSON(statePath)["pastedFiles"].([]any)
+		for _, f := range files {
+			if s, ok := f.(string); ok && strings.HasSuffix(s, "ucu-paste-sample.txt") {
+				return true
+			}
+		}
+		return false
+	})
+	t.Logf("press_key cmd+v output:\n%s", out)
+	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
+// Cross-window drag with the real pointer: between two test apps, from Finder into a test
+// app, and refusal when the destination point is covered. Runs only when nobody uses the Mac.
+func TestCrossWindowDrag(t *testing.T) {
+	needsFocus(t)
+	userPID, _ := frontApp()
+	mx, my := platform.MouseLocation()
+
+	// 1. Cross-app drag between EvalDrag and EvalDrop placed side by side.
+	_, dragPID, _ := launchDrag(t)
+	dropState, dropPID, _ := launchDrop(t, originX+680, originY)
+	dragApp, dropApp := strconv.Itoa(dragPID), strconv.Itoa(dropPID)
+	call(t, "manage_window", map[string]any{"app": dragApp, "action": "move", "x": originX + 120, "y": originY})
+	time.Sleep(200 * time.Millisecond)
+	stDrag := getState(t, dragApp)
+	stDrop := getState(t, dropApp)
+	item := stDrag.find(t, "group", "Item")
+	zone := stDrop.find(t, "group", "Drop zone")
+
+	out := callWhenIdle(t, "drag", map[string]any{
+		"app": dragApp, "from_element": item.ID,
+		"to_app": dropApp, "to_element": zone.ID,
+		"screenshot": false,
+	})
+	eventually(t, "EvalDrop received dragged string", func() bool {
+		return readJSON(dropState)["droppedText"] == "ucu fixture item"
+	})
+	if !strings.Contains(out, "Destination (") || !strings.Contains(out, "Source (") {
+		t.Errorf("result should report both source and destination:\n%s", out)
+	}
+	if !strings.Contains(out, "Result: confirmed") {
+		t.Errorf("expected confirmed drop when Drop status label changed:\n%s", out)
+	}
+
+	// 2. Covered destination: move EvalDrag directly over EvalDrop and verify refusal.
+	call(t, "manage_window", map[string]any{"app": dragApp, "action": "move", "x": originX + 640, "y": originY})
+	if out, ok := callMaybe(t, "drag", map[string]any{
+		"app": dragApp, "from_element": item.ID,
+		"to_app": dropApp, "to_element": zone.ID,
+		"screenshot": false,
+	}); ok || !strings.Contains(out, "covered") {
+		t.Errorf("expected covered refusal, ok=%v out=%s", ok, out)
+	}
+	call(t, "manage_window", map[string]any{"app": dragApp, "action": "move", "x": originX + 120, "y": originY})
+
+	// 3. Real Finder -> EvalDrop file drag from a temporary folder.
+	folder := t.TempDir()
+	sampleName := "ucu-drop-sample.txt"
+	samplePath := filepath.Join(folder, sampleName)
+	if err := os.WriteFile(samplePath, []byte("dragged from Finder\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("open", "-g", folder).Run(); err != nil {
+		t.Fatalf("open temp folder in Finder: %v", err)
+	}
+	folderTitle := filepath.Base(folder)
+	var finderWin string
+	eventually(t, "Finder opened temp folder", func() bool {
+		lw := call(t, "list_windows", map[string]any{"app": "Finder"})
+		for _, line := range strings.Split(lw, "\n") {
+			if strings.Contains(line, folderTitle) {
+				if fields := strings.Fields(line); len(fields) > 0 {
+					finderWin = fields[0]
+					return true
+				}
+			}
+		}
+		return false
+	})
+	t.Cleanup(func() {
+		_, _ = callMaybe(t, "manage_window", map[string]any{"app": "Finder", "window": finderWin, "action": "close"})
+	})
+	call(t, "manage_window", map[string]any{"app": "Finder", "window": finderWin, "action": "move", "x": originX + 40, "y": originY})
+	call(t, "manage_window", map[string]any{"app": "Finder", "window": finderWin, "action": "resize", "width": 620, "height": 420})
+	time.Sleep(300 * time.Millisecond)
+
+	finderOut := call(t, "get_app_state", map[string]any{"app": "Finder", "window": finderWin, "screenshot": false})
+	reFile := regexp.MustCompile(`\[(\d+)\][^"\n]*` + regexp.QuoteMeta(sampleName))
+	m := reFile.FindStringSubmatch(finderOut)
+	if m == nil {
+		t.Fatalf("could not find %s in Finder state:\n%s", sampleName, finderOut)
+	}
+	fileID, _ := strconv.Atoi(m[1])
+	stDrop = getState(t, dropApp)
+	zone = stDrop.find(t, "group", "Drop zone")
+
+	out = callWhenIdle(t, "drag", map[string]any{
+		"app": "Finder", "window": finderWin, "from_element": fileID,
+		"to_app": dropApp, "to_element": zone.ID,
+		"screenshot": false,
+	})
+	eventually(t, "EvalDrop received Finder file", func() bool {
+		files, _ := readJSON(dropState)["droppedFiles"].([]any)
+		for _, f := range files {
+			if s, ok := f.(string); ok && strings.HasSuffix(s, sampleName) {
+				return true
+			}
+		}
+		return false
+	})
+	t.Logf("Finder -> EvalDrop result:\n%s", out)
+
+	if now, _ := frontApp(); now != userPID {
+		t.Errorf("front app not restored: was %d, now %d", userPID, now)
+	}
+	if held := platform.ModifiersHeld(); held != 0 {
+		t.Errorf("modifiers left held: %#x", held)
+	}
+	if x, y := platform.MouseLocation(); x != mx || y != my {
+		t.Errorf("pointer not put back: was %.0f,%.0f, now %.0f,%.0f", mx, my, x, y)
+	}
+}
+
 // A page's control that takes only real input (a range) moves with mode=window, from the
 // background, and with mode=foreground; the agent's tab is shown for the press and the
 // user's tab put back. Chrome with a window brings itself forward as it starts.

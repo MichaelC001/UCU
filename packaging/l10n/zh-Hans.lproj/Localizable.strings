@@ -145,6 +145,7 @@
 "About to choose “%[2]s” in %[1]s" = "即将在%[1]s中选择菜单「%[2]s」";
 "About to drag “%[2]s” in %[1]s" = "即将在%[1]s中拖动「%[2]s」";
 "About to drag to “%[2]s” in %[1]s" = "即将在%[1]s中拖动到「%[2]s」";
+"About to drop onto “%[2]s” in %[1]s" = "即将在%[1]s中放到「%[2]s」上";
 "%s started this and is waiting for you." = "%s 发起，等你决定。";
 "%s started this. It goes ahead unless you cancel." = "%s 发起，不取消就会执行。";
 "Cancel" = "取消";

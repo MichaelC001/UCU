@@ -454,6 +454,17 @@ func ReleaseModifiers() {
 // WindowAt is the window a click at a point lands on, or 0.
 func WindowAt(x, y float64) uint32 { return uint32(windowAtPoint(point{int32(x), int32(y)}).root()) }
 
+// PointOnDesktop reports whether a real drop at a global point lands on the bare desktop
+// rather than an application window covering it.
+func PointOnDesktop(x, y float64) bool {
+	h := windowAtPoint(point{int32(x), int32(y)}).root()
+	if h == 0 {
+		return true
+	}
+	c := h.class()
+	return c == "Progman" || c == "WorkerW"
+}
+
 // WindowOwnerAt returns the app owning the window a click at a point lands on, or 0.
 func WindowOwnerAt(x, y float64) int {
 	h := windowAtPoint(point{int32(x), int32(y)}).root()
