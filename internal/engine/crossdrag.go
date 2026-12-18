@@ -755,6 +755,7 @@ func (e *Engine) runCrossDrag(
 		return errDragTakeover
 	}
 
+	track := newDragPathTracker(p.pts, x1, y1)
 	userTookOver := func(i int, checkKB bool) bool {
 		if interrupted() || !frontAllowed() {
 			return true
@@ -763,7 +764,7 @@ func (e *Engine) runCrossDrag(
 			return true
 		}
 		px, py := crossMouseLoc()
-		return pointerOffDragPath(px, py, p.pts, i, x1, y1)
+		return track.offPath(px, py, i)
 	}
 
 	cancelProgrammatic := func(cause error, i int) error {
@@ -850,12 +851,37 @@ func (e *Engine) runCrossDrag(
 	return err
 }
 
-// distToSegment is the Euclidean distance from (px, py) to segment (ax, ay)-(bx, by).
-func distToSegment(px, py, ax, ay, bx, by float64) float64 {
+// dragReadoutLag bounds how far back in time WindowServer's reported pointer location may
+// lag behind posted synthetic drag events during active motion. Measured on macOS 27.2
+// (2026-12-18) when Finder starts a file drag preview: readout lagged 20 ms (2 steps at
+// 10 ms/step = ~49 pt on a 600 pt straight drag) while staying exactly on the posted path.
+// 60 ms covers realistic compositor lag while still stopping promptly if the user holds
+// the mouse still, and monotonic arc-length tracking still catches any backward pull
+// inside the lag window on the very step it happens.
+const dragReadoutLag = 0.06
+
+type dragPathTracker struct {
+	pts     []platform.PathPoint
+	cumLen  []float64
+	x1, y1  float64
+	maxProg float64
+}
+
+func newDragPathTracker(pts []platform.PathPoint, x1, y1 float64) *dragPathTracker {
+	cum := make([]float64, len(pts))
+	for k := 1; k < len(pts); k++ {
+		cum[k] = cum[k-1] + math.Hypot(pts[k].X-pts[k-1].X, pts[k].Y-pts[k-1].Y)
+	}
+	return &dragPathTracker{pts: pts, cumLen: cum, x1: x1, y1: y1}
+}
+
+// projectOnSegment returns the Euclidean distance from (px, py) to segment (ax, ay)-(bx, by)
+// and the distance along the segment from (ax, ay) to the closest point.
+func projectOnSegment(px, py, ax, ay, bx, by float64) (dist, along float64) {
 	dx, dy := bx-ax, by-ay
 	l2 := dx*dx + dy*dy
 	if l2 == 0 {
-		return math.Hypot(px-ax, py-ay)
+		return math.Hypot(px-ax, py-ay), 0
 	}
 	t := ((px-ax)*dx + (py-ay)*dy) / l2
 	if t < 0 {
@@ -863,32 +889,50 @@ func distToSegment(px, py, ax, ay, bx, by float64) float64 {
 	} else if t > 1 {
 		t = 1
 	}
-	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
+	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy)), t * math.Sqrt(l2)
 }
 
-// pointerOffDragPath reports whether the real pointer (px, py) has left UCU's recent drag
-// trajectory by 8 pt or more. Stationary checkpoints — before press (i == 0), right after
-// mouse-down (i == 1), during destination dwell (repeated endpoint after resting >= 50 ms),
-// and right before release (i >= len(pts)) — compare directly to the stationary point so
-// pulling the mouse back along the incoming path during dwell stops immediately. During active
-// motion (2 <= i < len(pts)), it measures distance to the single most recently posted segment
-// [pts[i-2], pts[i-1]] so a 1-step WindowServer readout lag does not false-trigger while
-// holding the pointer back or pulling off-path stops cleanly.
-func pointerOffDragPath(px, py float64, pts []platform.PathPoint, i int, x1, y1 float64) bool {
+// offPath reports whether the real pointer (px, py) has left UCU's recent drag trajectory
+// by 8 pt or more, or reversed along the path by 8 pt or more. Stationary checkpoints —
+// before press (i == 0), right after mouse-down (i == 1), during destination dwell
+// (repeated endpoint after resting >= 50 ms), and right before release (i >= len(pts)) —
+// compare directly to the stationary point so any movement during dwell stops immediately.
+// During active motion (2 <= i < len(pts)), it searches posted segments whose leave time
+// pts[k].At is within dragReadoutLag of pts[i].At (always including the latest posted
+// segment [pts[i-2], pts[i-1]]) and requires monotonic forward progress along the path.
+func (t *dragPathTracker) offPath(px, py float64, i int) bool {
 	switch {
-	case i == 0 || len(pts) == 0:
-		return math.Hypot(px-x1, py-y1) >= 8
+	case i == 0 || len(t.pts) == 0:
+		return math.Hypot(px-t.x1, py-t.y1) >= 8
 	case i == 1:
-		return math.Hypot(px-pts[0].X, py-pts[0].Y) >= 8
-	case i >= len(pts):
-		last := pts[len(pts)-1]
+		return math.Hypot(px-t.pts[0].X, py-t.pts[0].Y) >= 8
+	case i >= len(t.pts):
+		last := t.pts[len(t.pts)-1]
 		return math.Hypot(px-last.X, py-last.Y) >= 8
 	}
-	prev, cur := pts[i-1], pts[i]
+	prev, cur := t.pts[i-1], t.pts[i]
 	if math.Hypot(cur.X-prev.X, cur.Y-prev.Y) < 0.5 && cur.At-prev.At >= 0.05 {
 		return math.Hypot(px-prev.X, py-prev.Y) >= 8
 	}
-	return distToSegment(px, py, pts[i-2].X, pts[i-2].Y, prev.X, prev.Y) >= 8
+	minDist := math.Inf(1)
+	bestProg := 0.0
+	for k := i - 1; k >= 1; k-- {
+		if k < i-1 && cur.At-t.pts[k].At > dragReadoutLag+1e-9 {
+			break
+		}
+		d, along := projectOnSegment(px, py, t.pts[k-1].X, t.pts[k-1].Y, t.pts[k].X, t.pts[k].Y)
+		if d < minDist {
+			minDist = d
+			bestProg = t.cumLen[k-1] + along
+		}
+	}
+	if minDist >= 8 || bestProg < t.maxProg-8 {
+		return true
+	}
+	if bestProg > t.maxProg {
+		t.maxProg = bestProg
+	}
+	return false
 }
 
 func (e *Engine) crossDragReport(

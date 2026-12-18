@@ -1746,4 +1746,128 @@ func TestCrossDragPointerLagAndLateralTakeover(t *testing.T) {
 				retreated, escapes.Load(), warps.Load(), restores.Load())
 		}
 	})
+
+	t.Run("20ms two-step WindowServer lag on 10ms straight drag completes", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		completed := false
+		maxLag := 0.0
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			dwellIdx := len(pts) - 1
+			for i := range pts {
+				// Mirrors real macOS Finder drag measurement: straightStep is 10 ms (~24.7 pt/step)
+				// and WindowServer pointer readout lagged 20 ms (2 steps, exactly at pts[i-3]).
+				if i == dwellIdx {
+					*mx, *my = pts[i-1].X, pts[i-1].Y
+				} else if i >= 3 {
+					*mx, *my = pts[i-3].X, pts[i-3].Y
+					if d := math.Hypot(pts[i-1].X-pts[i-3].X, pts[i-1].Y-pts[i-3].Y); d > maxLag {
+						maxLag = d
+					}
+				} else if i >= 1 {
+					*mx, *my = pts[0].X, pts[0].Y
+				}
+				if err := before(i); err != nil {
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			*mx, *my = pts[len(pts)-1].X, pts[len(pts)-1].Y
+			if err := before(len(pts)); err != nil {
+				return platform.UnwrapRetreat(err)
+			}
+			completed = true
+			return nil
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		if err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress); err != nil {
+			t.Fatalf("20ms two-step lag on straight drag (max lag %.1f pt) falsely aborted: %v", maxLag, err)
+		}
+		if !completed || maxLag < 40 {
+			t.Fatalf("completed=%v maxLag=%.1f, want completed=true with lag > 40 pt", completed, maxLag)
+		}
+		if escapes.Load() != 0 || warps.Load() != 1 || restores.Load() != 1 {
+			t.Fatalf("escapes=%d warps=%d restores=%d, want 0/1/1", escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
+
+	t.Run("user pulls pointer backward along path within lag window stops immediately", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		var retreated bool
+		stoppedAt := -1
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			mid := len(pts) / 2
+			for i := range pts {
+				if i == mid {
+					// At i=mid-1 the real pointer was already observed at pts[mid-2]; now the user
+					// pulls it 16 pt backward along the exact drag line (dist=0, still inside the
+					// 60 ms lag window). Monotonic arc-length tracking must stop on this very step.
+					*mx, *my = pts[mid-2].X-16, pts[mid-2].Y
+				} else if i >= 1 {
+					*mx, *my = pts[i-1].X, pts[i-1].Y
+				}
+				if err := before(i); err != nil {
+					stoppedAt = i
+					retreated = platform.IsRetreat(err)
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			return before(len(pts))
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("backward pull along path: err=%v, want errDragTakeover", err)
+		}
+		if stoppedAt != len(outPress.pts)/2 {
+			t.Fatalf("stoppedAt=%d, want immediate stop at mid=%d", stoppedAt, len(outPress.pts)/2)
+		}
+		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
+			t.Fatalf("after backward pull takeover: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
+				retreated, escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
+
+	t.Run("user holds pointer stationary mid-drag stops once outside lag window", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		var retreated bool
+		stoppedAt := -1
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			holdAt := 6
+			var holdX, holdY float64
+			for i := range pts {
+				if i < holdAt {
+					if i >= 2 {
+						*mx, *my = pts[i-2].X, pts[i-2].Y
+					}
+					holdX, holdY = *mx, *my
+				} else {
+					// User holds the pointer still while the drag keeps posting steps.
+					*mx, *my = holdX, holdY
+				}
+				if err := before(i); err != nil {
+					stoppedAt = i
+					retreated = platform.IsRetreat(err)
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			return before(len(pts))
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("held-still pointer: err=%v, want errDragTakeover", err)
+		}
+		if stoppedAt < 6 || stoppedAt >= len(outPress.pts)-1 {
+			t.Fatalf("stoppedAt=%d (len=%d), want stop promptly mid-drag before reaching destination", stoppedAt, len(outPress.pts))
+		}
+		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
+			t.Fatalf("after held-still takeover: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
+				retreated, escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
 }
