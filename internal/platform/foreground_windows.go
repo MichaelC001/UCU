@@ -113,7 +113,7 @@ func forceForeground(h hwnd) bool {
 		procShowWindow.Call(uintptr(h), 9) // SW_RESTORE
 	}
 	if UserIdleSeconds()*1000 > float64(foregroundLockTimeout()) {
-		if ok, _, _ := procSetForegroundWindow.Call(uintptr(h)); ok != 0 && cameForward(h) {
+		if ok, _, _ := procSetForegroundWindow.Call(uintptr(h)); ok != 0 && cameForward(h, 60*time.Millisecond) {
 			return true
 		}
 	}
@@ -129,7 +129,11 @@ func forceForeground(h hwnd) bool {
 		if fgTID != 0 && fgTID != self {
 			procAttachThreadInput.Call(uintptr(self), uintptr(fgTID), 0)
 		}
-		if ok != 0 && cameForward(h) || foregroundWindow().root() == h.root() {
+		wait := 20 * time.Millisecond
+		if try == 2 {
+			wait = 60 * time.Millisecond
+		}
+		if ok != 0 && cameForward(h, wait) || foregroundWindow().root() == h.root() {
 			return true
 		}
 		switch try {
@@ -144,9 +148,9 @@ func forceForeground(h hwnd) bool {
 	return false
 }
 
-// cameForward waits up to 60 ms for h to be the foreground window.
-func cameForward(h hwnd) bool {
-	for deadline := time.Now().Add(60 * time.Millisecond); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+// cameForward waits up to wait for h to be the foreground window.
+func cameForward(h hwnd, wait time.Duration) bool {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 		if foregroundWindow().root() == h.root() {
 			return true
 		}

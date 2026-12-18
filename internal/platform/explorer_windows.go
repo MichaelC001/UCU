@@ -26,6 +26,28 @@ func activeExplorerTab(h hwnd) hwnd {
 	return hwnd(tab)
 }
 
+// explorerMissingSubwindows returns the active tab HWND and any visible WinUI island
+// directly under a CabinetWClass window whose elements were not emitted during the
+// top-level BuildUpdatedCache walk.
+func explorerMissingSubwindows(h, activeTab hwnd, emitted map[hwnd]bool) []hwnd {
+	var out []hwnd
+	if activeTab != 0 && !emitted[activeTab] {
+		out = append(out, activeTab)
+	}
+	for _, ch := range enumChildren(h) {
+		if ch.parent() != h || !ch.visible() || emitted[ch] {
+			continue
+		}
+		if ch.class() != "Microsoft.UI.Content.DesktopChildSiteBridge" {
+			continue
+		}
+		if fr := ch.frame(); fr.Right > fr.Left && fr.Bottom > fr.Top {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
 // Explorer's breadcrumbs use localized display names. The shell supplies the
 // actual file URL of each tab, even when the address field has collapsed.
 func explorerFolder(h hwnd) (path string) {

@@ -156,6 +156,8 @@ type walk struct {
 	inWeb              bool
 	dx, dy             float64       // moves a minimized window's elements to where it comes back
 	windows            map[hwnd]bool // the windows its elements are in
+	emittedWin         map[hwnd]bool // child HWNDs that emitted at least one node
+	activeTab          hwnd          // active ShellTabWindowClass for CabinetWClass
 	in                 hwnd          // the top-level window of the element visited now
 	tabSets            map[int]int   // by the id of what lists tabs: the most tabs one of them says there are
 	tabCount           map[int]int   // and how many were listed
@@ -267,8 +269,14 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 		return
 	}
 	p := readProps(el)
-	if p.class == explorerTabClass && p.window != activeExplorerTab(hwnd(w.wid)) {
-		return
+	if p.class == explorerTabClass {
+		active := w.activeTab
+		if active == 0 {
+			active = activeExplorerTab(hwnd(w.wid))
+		}
+		if p.window != active {
+			return
+		}
 	}
 	p.x, p.y = p.x+w.dx, p.y+w.dy
 	if w.windows != nil && p.window != 0 {
@@ -276,6 +284,15 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 		was := w.in
 		w.in = p.window.root()
 		defer func() { w.in = was }()
+	}
+	beforeNodes := len(w.nodes)
+	if w.emittedWin != nil && p.window != 0 {
+		win := p.window
+		defer func() {
+			if len(w.nodes) > beforeNodes {
+				w.emittedWin[win] = true
+			}
+		}()
 	}
 	if p.controlType == ctTitleBar {
 		return // minimize, maximize and close: manage_window does these
@@ -292,7 +309,10 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 		return
 	}
 	childClip := clip
-	if hasFrame && (role == "AXScrollArea" || role == "AXWebArea") {
+	// Scrollable lists/tables/trees clip wide rows visually to their viewport: in File
+	// Explorer with the Details pane open, a Details-view row extends horizontally under the
+	// Details pane, pushing its unclipped midpoint onto the pane (2026-12-18).
+	if hasFrame && (role == "AXScrollArea" || role == "AXWebArea" || p.scroll && (role == "AXList" || role == "AXTable" || role == "AXOutline")) {
 		childClip = clip.intersect(f)
 	}
 	label := p.name
@@ -350,7 +370,13 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 		}
 		id := w.reg.idFor(p.key, el, w.keep)
 		keep = true
-		n := w.buildNode(id, el, p, role, label, value, actions, emitDepth, textInput)
+		np := p
+		if hasFrame && clip != infinite && !isTab && !w.inMenu && role != "AXSlider" {
+			if vis := f.intersect(clip); vis.w > 0 && vis.h > 0 {
+				np.x, np.y, np.w, np.h = vis.x, vis.y, vis.w, vis.h
+			}
+		}
+		n := w.buildNode(id, el, np, role, label, value, actions, emitDepth, textInput)
 		if w.inWeb {
 			w.reg.web[id] = true
 		}
@@ -504,8 +530,13 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 	fr := h.frame()
 	snap := &Snapshot{Title: h.title(), X: float64(fr.Left), Y: float64(fr.Top),
 		W: float64(fr.Right - fr.Left), H: float64(fr.Bottom - fr.Top)}
+	var activeTab hwnd
+	if h.class() == "CabinetWClass" {
+		activeTab = activeExplorerTab(h)
+	}
 	w := &walk{reg: reg, wid: wid, maxNodes: maxNodes, maxDepth: maxDepth,
-		parents: map[int]int{}, keep: map[int]*comObject{}, windows: map[hwnd]bool{}, in: h}
+		parents: map[int]int{}, keep: map[int]*comObject{}, windows: map[hwnd]bool{},
+		emittedWin: map[hwnd]bool{}, activeTab: activeTab, in: h}
 	w.dx, w.dy = h.iconicShift()
 	last := int(reg.next.Load())
 	if scope > 0 {
@@ -582,6 +613,21 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 		root.release()
 		if err != nil && win == h {
 			return nil, err
+		}
+		// After Ctrl+L opens Windows 11 File Explorer's WinUI address bar, BuildUpdatedCache
+		// on CabinetWClass can omit ShellTabWindowClass and DesktopChildSiteBridge subtrees
+		// without returning an error (Windows 11 23H2, 2026-12-18). Read any missing subwindow
+		// directly from its own HWND.
+		if win == h && h.class() == "CabinetWClass" {
+			for _, sub := range explorerMissingSubwindows(h, activeTab, w.emittedWin) {
+				if subRoot, subErr := c.fromWindow(sub); subErr == nil {
+					if cached, cacheErr := c.cache(subRoot, c.subtree); cacheErr == nil {
+						w.in = h
+						w.visit(cached, 0, 0, infinite, "", 0)
+					}
+					subRoot.release()
+				}
+			}
 		}
 	}
 	w.renumber(renumbered(reg.nodes, w.nodes, last))

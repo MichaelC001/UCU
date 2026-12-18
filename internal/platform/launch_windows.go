@@ -445,6 +445,9 @@ func (w *launchWatch) belongsToApp(h hwnd) bool {
 
 func (w *launchWatch) finishWindow(h hwnd) (int, uint32, error) {
 	if w.run.minimized && h.iconic() {
+		if w.front != 0 {
+			procAllowSetForegroundWindow.Call(uintptr(w.front.pid()))
+		}
 		procShowWindow.Call(uintptr(h), swShowNoActivate)
 		if user := w.front.rootOwner(); user != 0 && user.exStyle()&wsExTopmost == 0 { // behind what the user works in
 			procSetWindowPos.Call(uintptr(h), uintptr(user), 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
@@ -524,13 +527,27 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 	w := newLaunchWatch(info, run)
 	store := strings.HasPrefix(run.file, appsFolder)
 	var behind *launchFront
+	keepAfter := false
 	if store && w.front != 0 {
 		var end func()
 		behind, end = keepStoreAppBehind(w.front, w.belongsToApp)
 		defer end()
 	} else {
+		// Hand any foreground-activation permission held by UCU back to the user's app so
+		// ShellExecuteExW does not pass it on to the launched program (e.g. File Explorer).
+		if w.front != 0 {
+			procAllowSetForegroundWindow.Call(uintptr(w.front.pid()))
+		}
 		behind = keepBehind(w.front, w.belongsToApp)
-		defer behind.end()
+		defer func() {
+			if keepAfter {
+				// Keep the 5 ms launch watch briefly after restoring a minimized folder window
+				// so File Explorer's delayed activation does not slip through before guardFocus.
+				time.AfterFunc(400*time.Millisecond, behind.end)
+				return
+			}
+			behind.end()
+		}()
 	}
 	unasked := everyWindow()
 	if pid, err = shellOpen(run); err != nil {
@@ -563,6 +580,7 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 			}
 		}
 		if gotPID, gotWin, ok := w.scanWindows(behind, start, &unnamed, &came); ok {
+			keepAfter = run.minimized && !store
 			return gotPID, gotWin, nil
 		}
 		if unnamed != 0 && time.Since(came) > 4*time.Second {
