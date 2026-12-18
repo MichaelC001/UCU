@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -483,8 +484,13 @@ func TestDisabledExtensionUpdate(t *testing.T) {
 		defer host.Close()
 		defer ext.Close()
 		ext.SetDeadline(time.Now().Add(3 * time.Second))
+		// Drain through the trailing newline so the synchronous net.Pipe write in link.send completes.
+		line, err := bufio.NewReader(ext).ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
 		var req request
-		if err := json.NewDecoder(ext).Decode(&req); err != nil {
+		if err := json.Unmarshal(line, &req); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := fmt.Fprintf(ext, `{"id":%q,"ok":true,"result":{"instance":"test","build":%q,"away":0}}`+"\n", req.ID, build); err != nil {
