@@ -98,7 +98,8 @@ type link struct {
 	nth   int           // with who (Hub.label)
 	named chan struct{} // closed when who is known
 
-	front *string // what Front told it last
+	ready, needsReload bool    // set before named is closed
+	front              *string // what Front told it last
 }
 
 // send writes one command, giving up at deadline. A link that did not take the whole
@@ -307,8 +308,10 @@ func (l *link) name(h *Hub) {
 	}
 	c := Calls{hub: h, ctx: context.Background()}
 	err := c.send(l, "hello", At{}, map[string]string{"build": h.build}, &r)
-	if h.build != "" && (err == nil || Code(err) == "unknown_command") {
-		h.extensionStatus(r.Instance, err != nil || r.Build != h.build)
+	l.ready = err == nil && (h.build == "" || r.Build == h.build)
+	l.needsReload = h.build != "" && (Code(err) == "unknown_command" || err == nil && !l.ready)
+	if h.build != "" && (l.needsReload || l.ready) {
+		h.extensionStatus(r.Instance, l.needsReload)
 	}
 	l.who = fmt.Sprintf("%s/%d", r.Instance, l.pid)
 	if r.Instance == "" {

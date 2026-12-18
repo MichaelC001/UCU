@@ -118,7 +118,7 @@ func windowView() {
 			ap.section()
 			redrawOn(func() any { return gui.state.Get().Rules }, rulesSection)
 			redrawOn(func() any { return gui.state.Get().Integrations }, integrationsSection)
-			redrawOn(func() any { st := gui.state.Get(); return []any{st.Version, st.Update, st.ExtensionOutdated} }, footer)
+			redrawOn(func() any { st := gui.state.Get(); return []any{st.Version, st.Update} }, footer)
 		})
 	})
 }
@@ -220,7 +220,7 @@ func controlsSection() {
 		return out
 	}
 	section(tr("Controls"), "", func() {
-		group(3, func(i int) {
+		group(4, func(i int) {
 			switch i {
 			case 0:
 				formRow(func() { rowSymbol("pause.circle") }, tr("Pause Shortcut"), "", func() {
@@ -235,6 +235,8 @@ func controlsSection() {
 				formRow(func() { rowSymbol("list.bullet") }, tr("Activity Log"), tr("Every step agents take, live in Terminal"), func() {
 					ui.Button(tr("Show…")).OnClick(openLog)
 				})
+			case 3:
+				redrawOn(func() any { return gui.state.Get().Extension }, extensionRow)
 			}
 		})
 	})
@@ -314,12 +316,19 @@ func integrationsSection(st uiState) {
 	})
 }
 
-func footer(st uiState) {
-	if st.ExtensionOutdated {
-		ui.Text(l10n.T("Browser Extensions")).Style(sectionTitle)
-		ui.Text(tr("Enable Developer mode")).Style(sectionNote)
-		ui.Text(tr("Switch UCU on and reload it")).Style(sectionNote)
+func extensionRow(st uiState) {
+	extension := st.Extension
+	if extension.State == "" {
+		return
 	}
+	formRow(func() { rowSymbol("puzzlepiece.extension") }, tr("Browser Extension"), tr(extension.State), func() {
+		if extension.Button != "" {
+			ui.Button(tr(extension.Button)).OnClick(func() { uiSend("extension_setup", extension.Action) })
+		}
+	})
+}
+
+func footer(st uiState) {
 	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.Width(s.Fill))).Children(func() {
 		ui.Text(tr("Version %@", st.Version)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75))
 		if st.Update != "" {

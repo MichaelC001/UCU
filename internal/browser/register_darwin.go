@@ -16,16 +16,18 @@ const (
 
 // register tells Chrome which program is the extension's native messaging host: a manifest
 // in Chrome's own folder. Other Chromium browsers keep the same layout under theirs.
-func register(home, host string) error {
+func register(home, host string, requested bool) error {
 	support, err := os.UserConfigDir() // ~/Library/Application Support
 	if err != nil {
 		return err
 	}
 	chrome := filepath.Join(support, "Google", "Chrome")
-	if _, err := os.Stat(chrome); errors.Is(err, fs.ErrNotExist) {
-		return nil // Chrome has not run on this Mac
-	} else if err != nil {
-		return err
+	if !requested {
+		if _, err := os.Stat(chrome); errors.Is(err, fs.ErrNotExist) {
+			return nil // Chrome has not run on this Mac
+		} else if err != nil {
+			return err
+		}
 	}
 	return WriteHostManifest(filepath.Join(chrome, "NativeMessagingHosts"), host)
 }
@@ -39,3 +41,15 @@ func BundledExtension(exe string) string {
 }
 
 const browserWithoutExtension = ""
+
+func InstallTargets() []InstallTarget {
+	if home, app := os.Getenv("UCU_HOME"), os.Getenv("UCU_E2E_CHROME"); home != "" && filepath.IsAbs(app) {
+		return []InstallTarget{{App: app, Page: "chrome://extensions/", Profiles: filepath.Join(home, "browser")}}
+	}
+	support, _ := os.UserConfigDir()
+	profiles := ""
+	if support != "" {
+		profiles = filepath.Join(support, "Google", "Chrome")
+	}
+	return []InstallTarget{{App: "Google Chrome", Page: "chrome://extensions/", Profiles: profiles}}
+}
