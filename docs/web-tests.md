@@ -39,6 +39,8 @@
 
 真实的智能体不容易稳定碰到的情况，用 `test/pages/check.js`：在测试浏览器里打开假网页的首页，把测试用的数据目录里的 `config.json` 写成 `{"allow":["*"]}`，然后运行 `ucu script check.js`（Windows 在 `bin/windows-test/` 里）。它试后台标签页的确认框和输入框、正在显示的标签页的提示框、确认框（取消和确定）、输入框、“是否离开”（留下和离开），以及用窗口方式在嵌入页面里选择再到外层保存。每项用自己的标签页，做完就打印“通过”或“没通过”，一项没过不影响后面的。
 
+运行前要注意两点（Windows 2026-12-18 实测）：没有写 `config.json` 时，要先在横幅上允许测试网页的网站和浏览器本身，否则第一句就报“open the index page of test/pages first”；前台要放在浏览器以外的应用上，前台是这个浏览器窗口时，UCU 不替用户换正在看的标签页，从“提示框”起的各项都会没通过。脚本最后打印两条“The page opened a dialog that Chrome did not show”，是后台标签页那两项应有的提示。
+
 两个浏览器同时连着的情况（同名页面、按编号操作、指定浏览器打开、其中一个退出）由 `make e2e RUN=TestTwoBrowsers` 检查，不占屏幕。Windows 上同时开着 Chrome 和 Edge，各打开一页同名的假网页，让智能体“接着填我正在看的那张表”，看做的是不是最近用的那一页。
 
 Mac 上这些和“拒绝的网站不读、不操作、跳转后停下”另有端到端测试：`make e2e RUN='TestPages|TestBrowserExtension'`，其中在屏幕上的部分要加 `UCU_E2E_FOCUS=1`。
