@@ -140,7 +140,7 @@ func (u *userFront) keepModifiedPagePress() {
 		unlockFront()
 	}
 	target := u.target.rootOwner()
-	for deadline := time.Now().Add(120 * time.Millisecond); ; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(120 * time.Millisecond); ; time.Sleep(2 * time.Millisecond) {
 		if u.switched() || !u.front.valid() {
 			return
 		}

@@ -144,9 +144,9 @@ func forceForeground(h hwnd) bool {
 	return false
 }
 
-// cameForward waits up to 120 ms for h to be the foreground window.
+// cameForward waits up to 60 ms for h to be the foreground window.
 func cameForward(h hwnd) bool {
-	for deadline := time.Now().Add(120 * time.Millisecond); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(60 * time.Millisecond); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 		if foregroundWindow().root() == h.root() {
 			return true
 		}
@@ -219,7 +219,7 @@ func KeyboardPID() int { return ownerPID(settledForeground()) }
 
 // FrontPoll is how often to look whether an app came forward. WeChat's picture window held
 // the user's keyboard for 44 and 56 ms with a look every 100 ms (2026-12-12).
-const FrontPoll = 10 * time.Millisecond
+const FrontPoll = 5 * time.Millisecond
 
 // KeyboardWindow is the window receiving keyboard input right now, to go back to.
 func KeyboardWindow() uint32 { return uint32(settledForeground()) }

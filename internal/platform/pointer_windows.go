@@ -371,11 +371,16 @@ func Press(t Target, pts []PathPoint, up float64, button int, flags uint64, key 
 		return UnwrapRetreat(err)
 	}
 	postMessage(h, upMsg, mods, clientLParam(h, last.X, last.Y))
-	flush(h, 1)
-	if pageModifiers {
+	if pageModifiers && up == 0 && len(pts) == 1 {
+		flush(h, 0)
 		user.keepModifiedPagePress()
 	} else {
-		user.keep()
+		flush(h, 1)
+		if pageModifiers {
+			user.keepModifiedPagePress()
+		} else {
+			user.keep()
+		}
 	}
 	return nil
 }

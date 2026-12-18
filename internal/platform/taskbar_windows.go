@@ -102,13 +102,14 @@ func newsAtStart() {
 			}
 		}
 	}
+	frontRoot := foregroundWindow().rootOwner()
 	var all, theirs []hwnd
 	for _, h := range enumWindows() {
 		if !appWindow(h) || ours[h.rootOwner()] {
 			continue
 		}
 		all = append(all, h)
-		if slices.ContainsFunc(lit, func(l string) bool { return buttonOf(l, h) }) || !seen && news[h.rootOwner()] {
+		if slices.ContainsFunc(lit, func(l string) bool { return buttonOf(l, h) }) || news[h.rootOwner()] && h.rootOwner() != frontRoot {
 			theirs = append(theirs, h)
 		}
 	}

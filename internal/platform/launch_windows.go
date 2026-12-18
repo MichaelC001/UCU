@@ -510,7 +510,7 @@ func (w *launchWatch) scanWindows(behind *launchFront, start time.Time, unnamed 
 				pid, win, _ := w.finishWindow(h)
 				return pid, win, true
 			}
-		case isNew && w.belongsToApp(h) && *unnamed == 0:
+		case !w.before[h] && w.belongsToApp(h) && *unnamed == 0:
 			*unnamed, *came = h, time.Now()
 		}
 	}
