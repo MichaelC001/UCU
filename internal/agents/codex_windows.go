@@ -15,15 +15,6 @@ func codexConfig(home string) string {
 	return filepath.Join(home, ".codex", "config.toml")
 }
 
-func codexConnected(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	doc, err := readCodexDocument(data)
-	return err == nil && doc.connected()
-}
-
 func connectLocalCodex(path string) error {
 	codexSettingsMu.Lock()
 	defer codexSettingsMu.Unlock()

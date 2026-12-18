@@ -44,7 +44,7 @@ static NSString *const UCUActionUpdateNow = @"update_now";      // install the d
 // An agent UCU can connect to.
 @interface UCUIntegration : NSObject
 @property(nonatomic, readonly) NSString *ident, *name;
-@property(nonatomic, readonly) BOOL connected, available;
+@property(nonatomic, readonly) BOOL connected, disabled, available;
 @end
 
 // A choice of pause shortcut.

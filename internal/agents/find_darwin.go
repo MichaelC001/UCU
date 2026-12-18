@@ -1,10 +1,12 @@
 package agents
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"ucu/internal/fileutil"
 	"ucu/internal/identity"
@@ -46,9 +48,10 @@ func findCodex() bool {
 	return path != "" && exists(filepath.Dir(path))
 }
 
-func runClaude(claude string, args ...string) *exec.Cmd {
-	cmd := exec.Command(claude, args...)
+func runClaude(ctx context.Context, claude string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, claude, args...)
 	cmd.Env = append(os.Environ(), "PATH="+searchPath())
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 

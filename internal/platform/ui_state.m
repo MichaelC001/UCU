@@ -31,7 +31,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
 @end
 @interface UCUIntegration ()
 @property(nonatomic, readwrite) NSString *ident, *name;
-@property(nonatomic, readwrite) BOOL connected, available;
+@property(nonatomic, readwrite) BOOL connected, disabled, available;
 @end
 @interface UCUShortcut ()
 @property(nonatomic, readwrite) NSString *value, *title;
@@ -111,6 +111,7 @@ static NSArray *ucu_items(id list, id (^make)(NSDictionary *d)) {
         o.ident = ucu_str(d, @"id");
         o.name = ucu_str(d, @"name");
         o.connected = ucu_bool(d, @"connected");
+        o.disabled = ucu_bool(d, @"disabled");
         o.available = ucu_bool(d, @"available");
         return o;
     });

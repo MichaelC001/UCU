@@ -271,8 +271,12 @@ static UCUMainWindow *ucu_main(void) {
     NSMutableArray *rows = [NSMutableArray array];
     for (UCUIntegration *i in ucu_status_state().integrations) {
         NSView *trailing;
+        NSString *detail = nil;
         if (i.connected) {
             trailing = ucu_state(NSLocalizedString(@"Connected", nil));
+        } else if (i.disabled) {
+            trailing = ucu_text(NSLocalizedString(@"Disabled", nil), 13, NSFontWeightRegular, NSColor.secondaryLabelColor);
+            detail = NSLocalizedString(@"Enable UCU in its settings", nil);
         } else if (i.available) {
             UCUButton *b = [UCUButton buttonWithTitle:NSLocalizedString(@"Connect", nil) target:self action:@selector(connect:)];
             b.identifier = i.ident;
@@ -284,7 +288,7 @@ static UCUMainWindow *ucu_main(void) {
         mark.contentTintColor = NSColor.secondaryLabelColor;
         [mark.widthAnchor constraintEqualToConstant:22].active = YES;
         [mark.heightAnchor constraintEqualToConstant:22].active = YES;
-        [rows addObject:ucu_row(mark, i.name, nil, trailing)];
+        [rows addObject:ucu_row(mark, i.name, detail, trailing)];
     }
     if (rows.count == 0) return nil;
     return [self section:NSLocalizedString(@"Agents", nil) rows:rows note:NSLocalizedString(@"Other apps that support MCP connect by running ucu mcp.", nil)];

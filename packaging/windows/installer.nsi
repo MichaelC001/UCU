@@ -35,18 +35,41 @@ LoadLanguageFile "${NSISDIR}\Contrib/Language files/SimpChinese.nlf"
 
 LangString CodexRestoreFailed ${LANG_ENGLISH} "Could not restore Codex settings. UCU will be uninstalled but your data will be kept. Reinstall UCU to retry.$\r$\n$\r$\n$1"
 LangString CodexRestoreFailed ${LANG_SIMPCHINESE} "无法恢复 Codex 设置。卸载后会保留数据，重新安装 UCU 后可重试。$\r$\n$\r$\n$1"
+LangString FileInUse ${LANG_ENGLISH} "UCU is still in use and cannot be replaced. Close any agents using UCU and run the installer again."
+LangString FileInUse ${LANG_SIMPCHINESE} "UCU 仍在使用中，无法替换。请关闭正在使用 UCU 的智能体后重新运行安装程序。"
 
 !define ENTRY "Software\Microsoft\Windows\CurrentVersion\Uninstall\UCU"
 
-; A program in use cannot be replaced or deleted, but it can be renamed: agents keep their
-; MCP server running, and Chrome the host of the extension. The renamed file goes to the
-; user's temporary folder, on the same disk, and is deleted once nothing runs it: here, or
-; when the daemon next starts (cmd/ucu/system_windows.go).
-!macro MoveAway FILE
+; A program in use cannot be replaced or deleted, but it can be renamed on the same volume:
+; agents keep their MCP server running, and Chrome the host of the extension. During install
+; the renamed file stays in $INSTDIR (guaranteed same drive) and is deleted once nothing runs
+; it: here, or when the daemon next starts (cmd/ucu/system_windows.go).
+!macro MoveAwayInstall FILE
   ${If} ${FileExists} "${FILE}"
+    ClearErrors
+    GetTempFileName $0 "$INSTDIR"
+    Delete $0
+    Rename "${FILE}" "$0.ucu-old"
+    ${If} ${Errors}
+      IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(FileInUse)"
+      Abort
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro MoveAwayUninstall FILE
+  ${If} ${FileExists} "${FILE}"
+    ClearErrors
     GetTempFileName $0
     Delete $0
     Rename "${FILE}" "$0.ucu-old"
+    ${If} ${Errors}
+      ClearErrors
+      GetTempFileName $0 "$INSTDIR"
+      Delete $0
+      Rename "${FILE}" "$0.ucu-old"
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -59,8 +82,9 @@ LangString CodexRestoreFailed ${LANG_SIMPCHINESE} "无法恢复 Codex 设置。�
 
 Section
   !insertmacro StopDaemon
-  !insertmacro MoveAway "$INSTDIR\bin\ucu.exe"
-  !insertmacro MoveAway "$INSTDIR\UCU.exe"
+  !insertmacro MoveAwayInstall "$INSTDIR\bin\ucu.exe"
+  !insertmacro MoveAwayInstall "$INSTDIR\UCU.exe"
+  Delete "$INSTDIR\*.ucu-old"
   Delete "$TEMP\*.ucu-old"
   RMDir /r "$INSTDIR\chrome-extension"
   RMDir /r "$INSTDIR\l10n"
@@ -105,15 +129,16 @@ Section "Uninstall"
     IfSilent +2
       MessageBox MB_OK|MB_ICONEXCLAMATION "$(CodexRestoreFailed)"
   ${EndIf}
-  !insertmacro MoveAway "$INSTDIR\bin\ucu.exe"
-  !insertmacro MoveAway "$INSTDIR\UCU.exe"
+  !insertmacro MoveAwayUninstall "$INSTDIR\bin\ucu.exe"
+  !insertmacro MoveAwayUninstall "$INSTDIR\UCU.exe"
+  Delete "$INSTDIR\*.ucu-old"
   Delete "$TEMP\*.ucu-old"
   DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\${HOST}"
   DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\${HOST}"
   Delete "$SMPROGRAMS\UCU.lnk"
   DeleteRegKey HKCU "${ENTRY}"
   ; Chrome's extension host is in the folder until it notices, within about 4 s, that its
-  ; program is gone (RunHost in internal/browser/host.go).
+  ; program is gone (RunHost in internal/browser/host.go). Retry until both folders are gone.
   StrCpy $1 0
   ${Do}
     ${If} $2 == 1
@@ -121,7 +146,12 @@ Section "Uninstall"
     ${EndIf}
     RMDir /r "$INSTDIR"
     ${IfNot} ${FileExists} "$INSTDIR"
-      ${ExitDo}
+      ${If} $2 != 1
+        ${ExitDo}
+      ${EndIf}
+      ${IfNot} ${FileExists} "$PROFILE\.ucu"
+        ${ExitDo}
+      ${EndIf}
     ${EndIf}
     Sleep 200
     IntOp $1 $1 + 1

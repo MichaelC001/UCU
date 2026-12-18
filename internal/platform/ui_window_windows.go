@@ -299,6 +299,8 @@ func integrationsSection(st uiState) {
 					})
 				case in.Connected:
 					stateMark(tr("Connected"))
+				case in.Disabled:
+					ui.Text(tr("Disabled")).Style(muted13)
 				case in.Available:
 					ui.Button(tr("Connect")).OnClick(func() { uiSend("connect", in.ID) })
 				default:

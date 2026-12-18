@@ -4,7 +4,9 @@ package agents
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -24,6 +26,7 @@ type Agent struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
+	Disabled  bool   `json:"disabled,omitempty"`
 	Available bool   `json:"available"`
 	// Connecting: the user clicked, and it is not done yet.
 	Connecting    bool `json:"connecting"`
@@ -31,6 +34,8 @@ type Agent struct {
 	// Places are where it is installed, on a computer that has Linux systems too.
 	Places []Place `json:"places,omitempty"`
 }
+
+var claudeConnectTimeout = 30 * time.Second
 
 var (
 	integrationsMu   sync.Mutex
@@ -196,11 +201,13 @@ func List() []Agent {
 // listHere reports the agents installed on the computer itself.
 func listHere() []Agent {
 	home, _ := os.UserHomeDir()
+	codexSt := codexFileStatus(codexConfig(home))
 	return []Agent{
 		{ID: "claude", Name: "Claude Code",
 			Connected: connected("claude", filepath.Join(home, ".claude.json")), Available: findClaude() != ""},
 		{ID: "codex", Name: "Codex",
-			Connected: codexConnected(codexConfig(home)),
+			Connected: codexSt == codexConnectedState,
+			Disabled:  codexSt == codexDisabled,
 			Available: findCodex()},
 		{ID: "antigravity", Name: "Antigravity", // its folder: Gemini CLI uses .gemini too
 			Connected: connected("antigravity", antigravityConfig(home)),
@@ -220,8 +227,13 @@ func connectHere(id string) error {
 		if claude == "" {
 			return fmt.Errorf("claude not found")
 		}
-		cmd := runClaude(claude, "mcp", "add", "-s", "user", identity.Command, "--", ucuCommand(), "mcp")
+		ctx, cancel := context.WithTimeout(context.Background(), claudeConnectTimeout)
+		defer cancel()
+		cmd := runClaude(ctx, claude, "mcp", "add", "-s", "user", identity.Command, "--", ucuCommand(), "mcp")
 		if out, err := cmd.CombinedOutput(); err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("claude mcp add timed out after %s", claudeConnectTimeout)
+			}
 			return fmt.Errorf("claude mcp add: %v %s", err, out)
 		}
 	case "codex":

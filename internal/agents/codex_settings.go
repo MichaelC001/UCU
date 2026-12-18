@@ -37,9 +37,63 @@ func (d codexDocument) table(path []string) codexDocument {
 	return d
 }
 
-func (d codexDocument) connected() bool {
+type codexConnection int
+
+const (
+	codexMissing codexConnection = iota
+	codexConnectedState
+	codexDisabled
+)
+
+func (d codexDocument) status(requireShared bool) codexConnection {
 	server := d.table(serverKey)
-	return server != nil && server["enabled"] != false
+	if server == nil {
+		return codexMissing
+	}
+	if server["enabled"] == false {
+		return codexDisabled
+	}
+	if requireShared && !sharedCodex(server) {
+		return codexMissing
+	}
+	return codexConnectedState
+}
+
+func (d codexDocument) connected() bool {
+	return d.status(false) == codexConnectedState
+}
+
+func codexFileStatus(path string) codexConnection {
+	if path == "" {
+		return codexMissing
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return codexMissing
+	}
+	doc, err := readCodexDocument(data)
+	if err != nil {
+		return codexMissing
+	}
+	return doc.status(false)
+}
+
+// codexEntryGone reports whether the Codex settings file at path no longer exists or no
+// longer defines the UCU MCP server table.
+func codexEntryGone(path string) bool {
+	target, err := settingsTarget(path)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	data, err := readCodexSettings(target)
+	if err != nil {
+		return false
+	}
+	if data == nil {
+		return true
+	}
+	doc, err := readCodexDocument(data)
+	return err == nil && doc.table(serverKey) == nil
 }
 
 func replaceBytes(data []byte, start, end int, replacement string) []byte {

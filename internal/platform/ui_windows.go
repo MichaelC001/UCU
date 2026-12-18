@@ -51,9 +51,9 @@ type uiApproval struct {
 type uiRule struct{ Label, Key string }
 
 type uiIntegration struct {
-	ID, Name                                        string
-	Connected, Available, Connecting, ConnectFailed bool
-	Places                                          []struct{ Name, State string } // on a computer with WSL
+	ID, Name                                                  string
+	Connected, Disabled, Available, Connecting, ConnectFailed bool
+	Places                                                    []struct{ Name, State string } // on a computer with WSL
 }
 
 // where says in a line where an agent is connected, or where it still is not.
@@ -69,6 +69,11 @@ func (in uiIntegration) where() string {
 	var parts []string
 	if in.ConnectFailed {
 		parts = append(parts, l10n.T("Connection failed"))
+	}
+	if n := names["disabled"]; n != nil {
+		parts = append(parts, l10n.F("%s disabled", list(n)))
+	} else if in.Disabled {
+		parts = append(parts, l10n.T("Enable UCU in its settings"))
 	}
 	if n := names["missing"]; n != nil {
 		parts = append(parts, l10n.F("%s not connected", list(n)))

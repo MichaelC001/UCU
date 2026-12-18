@@ -74,6 +74,9 @@
 
 "Agents" = "接入智能体";
 "Connected" = "已接入";
+"Disabled" = "已停用";
+"Enable UCU in its settings" = "请在其设置中重新启用 UCU";
+"%s disabled" = "%s 已停用";
 "Connect" = "接入";
 "Connecting" = "正在接入";
 "Connection failed" = "接入失败";

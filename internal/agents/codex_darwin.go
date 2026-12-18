@@ -20,15 +20,6 @@ func codexConfig(home string) string {
 	return filepath.Join(home, ".codex", "config.toml")
 }
 
-func codexConnected(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	doc, err := readCodexDocument(data)
-	return err == nil && doc.connected()
-}
-
 func connectLocalCodex(path string) error { return syncCodexApproval(path, true) }
 
 // ReconcileCodexApproval migrates a UCU connection and withdraws its default when disabled.
@@ -53,7 +44,14 @@ func syncCodexApproval(path string, connect bool) error {
 		return err
 	}
 	if state.Path != "" && state.Path != path {
-		return fmt.Errorf("Codex settings are managed in another profile")
+		if codexEntryGone(state.Path) {
+			state = codexState{}
+			if err := state.save(statePath); err != nil {
+				return err
+			}
+		} else {
+			return fmt.Errorf("Codex settings are managed in another profile")
+		}
 	}
 
 	profile := path
@@ -82,6 +80,12 @@ func syncCodexApproval(path string, connect bool) error {
 	}
 
 	if !doc.connected() || !isLocalCodexEntry(doc.table(serverKey), command) {
+		if doc.table(serverKey) == nil {
+			if state.Path != "" || state.Approval != nil || state.Connection != "" || len(state.Plugins) > 0 {
+				return (codexState{}).save(statePath)
+			}
+			return nil
+		}
 		next, err = state.restoreApproval(next)
 		if err != nil || state.Approval == previous.Approval {
 			return err

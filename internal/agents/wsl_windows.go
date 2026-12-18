@@ -214,7 +214,7 @@ func connectIn(id, name, agent string) error {
 	}
 	seats := s.seats(codex)
 	noteWSL(id, seats)
-	if at := seats[agent]; !at.Installed || at.Connected {
+	if at := seats[agent]; !at.Installed || at.Connected || at.Disabled {
 		return nil
 	}
 	if agent == "codex" && s.sharesCodex(codex) {
