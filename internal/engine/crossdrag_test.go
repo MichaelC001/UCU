@@ -647,10 +647,6 @@ func TestCrossDragDesktopControlCoveredByThirdPartyRefused(t *testing.T) {
 // source before pressing and destination before dropping, and check full nested payment page
 // chains on both browser endpoints (including multi-WebArea fallback when no node was hit).
 func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
-	ctl := withRules(t, `{"allow": ["com.example.src", "com.example.dst", "desktop"], "confirm_risky": true}`)
-	e := New(ctl)
-	e.cursor = false
-
 	src := target{
 		app: platform.App{PID: 101, Name: "Source", BundleID: "com.example.src", Path: "/Applications/Source.app"},
 		win: platform.Window{ID: 11, Title: "SrcWin", X: 0, Y: 0, W: 400, H: 400, Onscreen: true},
@@ -659,6 +655,10 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 		app: platform.App{PID: 202, Name: "Dest", BundleID: "com.example.dst", Path: "/Applications/Dest.app"},
 		win: platform.Window{ID: 22, Title: "DstWin", X: 500, Y: 0, W: 400, H: 400, Onscreen: true},
 	}
+	srcKey, dstKey := appKey(src.app), appKey(dst.app)
+	ctl := withRules(t, rulesJSON(t, []string{srcKey, dstKey, "desktop"}, nil, true))
+	e := New(ctl)
+	e.cursor = false
 
 	// Part 1: nested checkout ancestor along AXWebURLs chain must be caught even when the
 	// hit node's innermost iframe URL is neutral.
@@ -676,7 +676,7 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 	dropNode := &platform.Node{ID: 9, Role: "AXGroup", Label: "Upload area", Web: true}
 	done := make(chan error, 1)
 	go func() {
-		done <- e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, nil, dropNode, nil, nil, 100, 100, 600, 100)
+		done <- e.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, nil, dropNode, nil, nil, 100, 100, 600, 100)
 	}()
 	select {
 	case ev := <-sub.C:
@@ -718,7 +718,7 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 	}
 	done2 := make(chan error, 1)
 	go func() {
-		done2 <- e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, nil, nil, nil, nil, 100, 100, 600, 100)
+		done2 <- e.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, nil, nil, nil, nil, 100, 100, 600, 100)
 	}()
 	select {
 	case ev := <-sub.C:
@@ -727,7 +727,12 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 		}
 		// Denying the SOURCE app while the DESTINATION payment card is open must withdraw it!
 		ctl.SetPaused(false)
-		_ = os.WriteFile(filepath.Join(os.Getenv("UCU_HOME"), "config.json"), []byte(`{"allow":["com.example.dst"],"deny":["com.example.src"],"confirm_risky":true}`), 0o600)
+		cfgFile := filepath.Join(os.Getenv("UCU_HOME"), "config.json")
+		_ = os.WriteFile(cfgFile, []byte(rulesJSON(t, []string{dstKey}, []string{srcKey}, true)), 0o600)
+		// Bump mtime past coarse filesystem timestamp granularity so reload() always sees the edit
+		// even when the new file has the exact same byte length as the old one.
+		bump1 := time.Now().Add(2 * time.Second)
+		_ = os.Chtimes(cfgFile, bump1, bump1)
 		if err := ctl.Respond(control.Answer{ID: ev.Request.ID, Action: "allow"}); err != control.ErrExpired {
 			t.Fatalf("approving dst payment card after denying src returned %v, want ErrExpired", err)
 		}
@@ -742,7 +747,10 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 	}
 
 	// Restore allow rule for both endpoints.
-	_ = os.WriteFile(filepath.Join(os.Getenv("UCU_HOME"), "config.json"), []byte(`{"allow":["com.example.src","com.example.dst","desktop"],"confirm_risky":true}`), 0o600)
+	cfgFile := filepath.Join(os.Getenv("UCU_HOME"), "config.json")
+	_ = os.WriteFile(cfgFile, []byte(rulesJSON(t, []string{srcKey, dstKey, "desktop"}, nil, true)), 0o600)
+	bump2 := time.Now().Add(4 * time.Second)
+	_ = os.Chtimes(cfgFile, bump2, bump2)
 	crossChromium = func(int) bool { return false }
 
 	// Part 3: cross-drag risky confirmations must bind BOTH endpoints' subjects and places.
@@ -756,14 +764,14 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 
 	fromRisky := &platform.Node{ID: 5, Role: "AXRow", Label: "Send Draft"}
 	toRisky := &platform.Node{ID: 8, Role: "AXButton", Label: "Trash"}
-	if err := e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, fromRisky, toRisky, nil, nil, 100, 100, 600, 100); err != nil {
+	if err := e.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, fromRisky, toRisky, nil, nil, 100, 100, 600, 100); err != nil {
 		t.Fatalf("confirmCrossDragEndpoints: %v", err)
 	}
 	if len(scopes) != 2 {
 		t.Fatalf("captured %d scopes, want 2", len(scopes))
 	}
 	for i, sc := range scopes {
-		if !slices.Contains(sc.Subjects, "com.example.src") || !slices.Contains(sc.Subjects, "com.example.dst") {
+		if !slices.Contains(sc.Subjects, srcKey) || !slices.Contains(sc.Subjects, dstKey) {
 			t.Errorf("scope[%d] missing both endpoint subjects: %+v", i, sc.Subjects)
 		}
 		if !slices.Contains(sc.Places, windowPlace(src)) || !slices.Contains(sc.Places, windowPlace(dst)) ||
@@ -1007,7 +1015,10 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	t.Cleanup(func() {
 		webURLsOf, webURLOf, treeOf, crossChromium = origURLs, origURL, origTree, origChrom
 	})
-	ctl := withRules(t, `{"allow": ["com.apple.finder", "com.google.Chrome"], "confirm_risky": true}`)
+	src := target{app: platform.App{PID: 101, Name: "Finder", BundleID: "com.apple.finder", Path: "/System/Library/CoreServices/Finder.app"}, win: platform.Window{ID: 11, Title: "Files"}}
+	dst := target{app: platform.App{PID: 202, Name: "Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}, win: platform.Window{ID: 22, Title: "Checkout"}}
+	srcKey, dstKey := appKey(src.app), appKey(dst.app)
+	ctl := withRules(t, rulesJSON(t, []string{srcKey, dstKey}, nil, true))
 	e := New(ctl)
 	e.cursor = false
 
@@ -1019,8 +1030,6 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 		t.Fatal("missing snapshot")
 	}
 
-	src := target{app: platform.App{PID: 101, Name: "Finder", BundleID: "com.apple.finder", Path: "/System/Library/CoreServices/Finder.app"}, win: platform.Window{ID: 11, Title: "Files"}}
-	dst := target{app: platform.App{PID: 202, Name: "Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}, win: platform.Window{ID: 22, Title: "Checkout"}}
 	fileA := &platform.Node{ID: 1, Role: "AXRow", Label: "invoice-a.pdf"}
 	fileB := &platform.Node{ID: 2, Role: "AXRow", Label: "invoice-b.pdf"}
 	upload := &platform.Node{ID: 7, Role: "AXGroup", Label: "Upload zone", Web: true}
@@ -1052,7 +1061,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	// 2a. Mutating source window while payment card is waiting must withdraw the card immediately.
 	doneA := make(chan error, 1)
 	go func() {
-		doneA <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100)
+		doneA <- e.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, fileA, upload, nil, nil, 100, 100, 600, 100)
 	}()
 	openedA := nextOf("request.opened")
 	if openedA.Request.Kind != "payment" {
@@ -1070,7 +1079,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	// 2b. Mutating destination browser via web channel while payment card waits must withdraw it too.
 	doneB := make(chan error, 1)
 	go func() {
-		doneB <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100)
+		doneB <- e.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, fileA, upload, nil, nil, 100, 100, 600, 100)
 	}()
 	openedB := nextOf("request.opened")
 	ctl.InvalidateRisky(tabPlace(9), webOf(dst.app))
@@ -1085,7 +1094,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	// 2c. Approve fileA -> checkout, then test fileB and source-window mutation.
 	doneC := make(chan error, 1)
 	go func() {
-		doneC <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100)
+		doneC <- e.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, fileA, upload, nil, nil, 100, 100, 600, 100)
 	}()
 	openedC := nextOf("request.opened")
 	if err := ctl.Respond(control.Answer{ID: openedC.Request.ID, Action: "allow"}); err != nil {
@@ -1101,7 +1110,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	eShort := New(ctl)
 	eShort.cursor = false
 	eShort.ctx = ctxShort
-	if err := eShort.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileB, upload, nil, nil, 100, 100, 600, 100); err == nil {
+	if err := eShort.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, fileB, upload, nil, nil, 100, 100, 600, 100); err == nil {
 		t.Fatal("dragging different fileB to same checkout page reused fileA's payment approval")
 	}
 	// Drain any withdrawn/opened event from the timed-out fileB attempt.
@@ -1115,7 +1124,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	eShort2 := New(ctl)
 	eShort2.cursor = false
 	eShort2.ctx = ctxShort2
-	if err := eShort2.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100); err == nil {
+	if err := eShort2.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, fileA, upload, nil, nil, 100, 100, 600, 100); err == nil {
 		t.Fatal("retrying fileA after source window mutated reused old payment approval")
 	}
 }
@@ -1358,12 +1367,13 @@ func TestCrossDragPaymentBindingIncludesRowWordsAndRole(t *testing.T) {
 		webURLsOf, webURLOf, treeOf, crossChromium, askPaymentScoped = origURLs, origURL, origTree, origChrom, origAsk
 	})
 
-	ctl := withRules(t, `{"allow": ["com.apple.finder", "com.google.Chrome"], "confirm_risky": true}`)
+	src := target{app: platform.App{PID: 101, Name: "Finder", BundleID: "com.apple.finder", Path: "/System/Library/CoreServices/Finder.app"}, win: platform.Window{ID: 11, Title: "Files"}}
+	dst := target{app: platform.App{PID: 202, Name: "Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}, win: platform.Window{ID: 22, Title: "Checkout"}}
+	srcKey, dstKey := appKey(src.app), appKey(dst.app)
+	ctl := withRules(t, rulesJSON(t, []string{srcKey, dstKey}, nil, true))
 	e := New(ctl)
 	e.cursor = false
 
-	src := target{app: platform.App{PID: 101, Name: "Finder", BundleID: "com.apple.finder", Path: "/System/Library/CoreServices/Finder.app"}, win: platform.Window{ID: 11, Title: "Files"}}
-	dst := target{app: platform.App{PID: 202, Name: "Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}, win: platform.Window{ID: 22, Title: "Checkout"}}
 	fileNode := &platform.Node{ID: 1, Role: "AXRow", Label: "receipt.pdf"}
 	uploadBtn := &platform.Node{ID: 7, Role: "AXButton", Label: "Upload", Web: true}
 	uploadGroup := &platform.Node{ID: 7, Role: "AXGroup", Label: "Upload", Web: true}
@@ -1392,7 +1402,7 @@ func TestCrossDragPaymentBindingIncludesRowWordsAndRole(t *testing.T) {
 	call := func(dstNode *platform.Node, sWords, dWords []string) control.RiskyScope {
 		t.Helper()
 		before := len(captured)
-		if err := e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileNode, dstNode, sWords, dWords, 100, 100, 600, 100); err != nil {
+		if err := e.confirmCrossDragEndpoints("s1", src, dst, srcKey, dstKey, false, fileNode, dstNode, sWords, dWords, 100, 100, 600, 100); err != nil {
 			t.Fatalf("confirmCrossDragEndpoints: %v", err)
 		}
 		if len(captured) != before+1 {

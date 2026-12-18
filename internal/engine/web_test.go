@@ -105,7 +105,24 @@ func withRules(t *testing.T, rules string) *control.Controller {
 	if err := ctl.Ready(); err != nil {
 		t.Skip(err)
 	}
+	t.Cleanup(ctl.SilentBanners())
 	return ctl
+}
+
+func rulesJSON(t *testing.T, allow, deny []string, confirmRisky bool) string {
+	t.Helper()
+	doc := map[string]any{"confirm_risky": confirmRisky}
+	if allow != nil {
+		doc["allow"] = allow
+	}
+	if deny != nil {
+		doc["deny"] = deny
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func setRules(t *testing.T, rules string) {
@@ -588,8 +605,8 @@ func TestWebSubmitBindsTextAndPressInvalidatesRisky(t *testing.T) {
 // Alternating web and desktop operations on the same browser must invalidate each other's
 // pending risky approvals in both directions while keeping independent windows/tabs separate.
 func TestWebAndDesktopMutationsInvalidateEachOther(t *testing.T) {
-	ctl := withRules(t, `{"allow": ["com.google.Chrome", "site:https://mail.example"], "confirm_risky": true}`)
 	chrome := platform.App{PID: 500, Name: "Google Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}
+	ctl := withRules(t, rulesJSON(t, []string{appKey(chrome), "site:https://mail.example"}, nil, true))
 	oldBrowserApp := browserAppOf
 	browserAppOf = func(*Engine, int) platform.App { return chrome }
 	t.Cleanup(func() { browserAppOf = oldBrowserApp })

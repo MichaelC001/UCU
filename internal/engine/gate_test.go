@@ -203,10 +203,11 @@ func TestDesktopRiskyConfirmScopesEachTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	wantSubject := appKey(app)
 	seen := map[string]bool{}
 	for i, s := range scopes {
-		if len(s.Subjects) != 1 || s.Subjects[0] != "com.apple.mail" {
-			t.Errorf("call %d subjects = %v", i, s.Subjects)
+		if len(s.Subjects) != 1 || s.Subjects[0] != wantSubject {
+			t.Errorf("call %d subjects = %v, want [%s]", i, s.Subjects, wantSubject)
 		}
 		if len(s.Places) == 0 || s.Key == "" {
 			t.Errorf("call %d empty scope: %+v", i, s)

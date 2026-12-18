@@ -22,6 +22,52 @@ var (
 type bannerQueue struct {
 	mu             sync.Mutex
 	shown, waiting []*banner
+	showFn         func(platform.PromptSpec, float64) int
+	hideFn         func(string)
+	roomFn         func() float64
+}
+
+// SilentBanners replaces OS prompt banners on this controller with an in-memory stand-in
+// that keeps each prompt open until dismissed or the returned cleanup runs. Intended for
+// headless tests outside package control where no UI main loop runs.
+func (c *Controller) SilentBanners() func() {
+	var mu sync.Mutex
+	open := map[string]chan struct{}{}
+	hidden := map[string]bool{}
+	stopped := false
+	c.banners.mu.Lock()
+	c.banners.roomFn = func() float64 { return 1e6 }
+	c.banners.showFn = func(spec platform.PromptSpec, _ float64) int {
+		mu.Lock()
+		if stopped || hidden[spec.Token] {
+			mu.Unlock()
+			return -1
+		}
+		ch := make(chan struct{})
+		open[spec.Token] = ch
+		mu.Unlock()
+		<-ch
+		return -1
+	}
+	c.banners.hideFn = func(token string) {
+		mu.Lock()
+		defer mu.Unlock()
+		hidden[token] = true
+		if ch := open[token]; ch != nil {
+			close(ch)
+			delete(open, token)
+		}
+	}
+	c.banners.mu.Unlock()
+	return func() {
+		mu.Lock()
+		stopped = true
+		for token, ch := range open {
+			close(ch)
+			delete(open, token)
+		}
+		mu.Unlock()
+	}
 }
 
 type banner struct {
@@ -54,7 +100,13 @@ func (q *bannerQueue) show(b *banner, timeout float64, showing func()) int {
 		return -1
 	}
 	showing()
-	choice := showPrompt(b.spec, timeout)
+	q.mu.Lock()
+	show := q.showFn
+	q.mu.Unlock()
+	if show == nil {
+		show = showPrompt
+	}
+	choice := show(b.spec, timeout)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.shown = slices.DeleteFunc(q.shown, func(s *banner) bool { return s == b })
@@ -78,9 +130,13 @@ func (q *bannerQueue) dismissAll(which func(*banner) bool) {
 		}
 		return false
 	})
+	hide := q.hideFn
+	if hide == nil {
+		hide = hidePrompt
+	}
 	for _, b := range q.shown {
 		if which(b) {
-			hidePrompt(b.spec.Token)
+			hide(b.spec.Token)
 		}
 	}
 	q.fill() // one that waited may have held up a lower one behind it
@@ -93,9 +149,13 @@ func (q *bannerQueue) fill() {
 	for _, b := range q.shown {
 		used += b.height + gap
 	}
+	room := q.roomFn
+	if room == nil {
+		room = bannerRoom
+	}
 	for len(q.waiting) > 0 {
 		b := q.waiting[0]
-		limit := bannerRoom()
+		limit := room()
 		if b.spec.Countdown == 0 {
 			limit -= reserve
 		}
