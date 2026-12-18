@@ -46,7 +46,7 @@ Windows 版在 Mac 上交叉编译：`make windows` 生成 `bin/windows`，`make
 
 端到端测试使用自己的守护进程和设置（`UCU_HOME`），不影响你的授权列表；授权、倒计时确认、交给用户、暂停的测试通过辅助功能点击 ucu 的面板完成。
 
-默认只运行不转移焦点的测试，可以边用电脑边跑。`UCU_E2E_BIN` 可以指定要测试的程序，比如已安装的 `/Applications/UCU.app/Contents/MacOS/ucu`。会转移焦点的测试（前台兜底、打开菜单、新标签页、启动会自己切到前台的 Chrome）需要 `UCU_E2E_FOCUS=1`，请在不使用电脑时运行。`UCU_E2E_RECORD=1` 会额外录制光标运动，生成 `bin/cursor-motion.png`。
+默认只运行不转移焦点的测试，可以边用电脑边跑。`UCU_E2E_BIN` 可以指定要测试的程序，比如已安装的 `/Applications/UCU.app/Contents/MacOS/ucu`。会转移焦点的测试（前台兜底、打开菜单、新标签页、启动会自己切到前台的 Chrome）需要 `UCU_E2E_FOCUS=1`，请在不使用电脑时运行。`UCU_E2E_RECORD=1` 会额外录制光标运动，生成 `bin/cursor-motion.png`。有第二块显示器时测试窗口放在那块上；在那里读不出网页时（2026-12-17 在 MacBook 内置屏幕接着主显示器时遇到过），用 `UCU_E2E_ORIGIN="x,y"` 指向主显示器上的一点，比如 `10,40`。
 
 ## 约定
 

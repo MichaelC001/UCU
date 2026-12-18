@@ -46,7 +46,7 @@ Only the state the test apps record themselves and the events the pages report c
 
 The end-to-end tests use a daemon and settings of their own (`UCU_HOME`), so your approvals are untouched; the tests of approval, countdowns, handing steps to the user and pausing press the buttons on ucu's panels through accessibility.
 
-By default only the tests that do not move the focus run, so you can keep using the Mac. `UCU_E2E_BIN` picks the program to test, the installed `/Applications/UCU.app/Contents/MacOS/ucu` for example. Tests that move the focus (the foreground fallback, opening menus, new tabs, launching Chrome, which brings itself forward) need `UCU_E2E_FOCUS=1`; run them when you are not using the Mac. `UCU_E2E_RECORD=1` also records the cursor's motion into `bin/cursor-motion.png`.
+By default only the tests that do not move the focus run, so you can keep using the Mac. `UCU_E2E_BIN` picks the program to test, the installed `/Applications/UCU.app/Contents/MacOS/ucu` for example. Tests that move the focus (the foreground fallback, opening menus, new tabs, launching Chrome, which brings itself forward) need `UCU_E2E_FOCUS=1`; run them when you are not using the Mac. `UCU_E2E_RECORD=1` also records the cursor's motion into `bin/cursor-motion.png`. The test windows go to a second display when there is one; where web pages read empty there (seen on a MacBook's built-in screen next to a main display, 2026-12-17), set `UCU_E2E_ORIGIN="x,y"` to a point on the main display, such as `10,40`.
 
 ## Conventions
 
