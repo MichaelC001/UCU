@@ -460,12 +460,14 @@ func (e *Engine) goAhead(session string, t target, start time.Time, answer error
 // confirmPayment asks before acting inside a web page (or any ancestor page in its frame
 // chain) that looks like checkout or payment.
 func (e *Engine) confirmPayment(session string, t target, n *platform.Node) error {
-	return e.confirmPaymentWith(session, t, n, nil, false)
+	return e.confirmPaymentWith(session, t, n, nil, nil, "", false)
 }
 
 // confirmPaymentWith checks every web page URL in n's ancestor chain (and, when allPages is
-// true, every AXWebArea in t's window), binding the confirmation to t and extraSubjects.
-func (e *Engine) confirmPaymentWith(session string, t target, n *platform.Node, extraSubjects []string, allPages bool) error {
+// true, every AXWebArea in t's window), binding the confirmation to t and extraSubjects. When
+// places or scopeKey is provided (cross-window drag), uses ConfirmPaymentScoped so mutating
+// either endpoint withdraws open cards and invalidates stored approvals.
+func (e *Engine) confirmPaymentWith(session string, t target, n *platform.Node, extraSubjects, places []string, scopeKey string, allPages bool) error {
 	if e.ctl == nil {
 		return nil
 	}
@@ -489,6 +491,7 @@ func (e *Engine) confirmPaymentWith(session string, t target, n *platform.Node, 
 		return nil
 	}
 	subjects := nonEmpty(append([]string{appKey(t.app)}, extraSubjects...)...)
+	scopedPlaces := nonEmpty(places...)
 	seen := map[string]bool{}
 	for _, addr := range urls {
 		if !control.PaymentPage(addr) {
@@ -502,7 +505,14 @@ func (e *Engine) confirmPaymentWith(session string, t target, n *platform.Node, 
 			continue
 		}
 		seen[page] = true
-		if err := e.goAhead(session, t, time.Now(), e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, subjects, e.aside(session, t))); err != nil {
+		var err error
+		if len(scopedPlaces) > 0 || scopeKey != "" {
+			err = e.ctl.ConfirmPaymentScoped(e.ctx, session, e.clientOf(session), page, t.app.Path,
+				control.RiskyScope{Subjects: subjects, Key: scopeKey, Places: scopedPlaces}, e.aside(session, t))
+		} else {
+			err = e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, subjects, e.aside(session, t))
+		}
+		if err := e.goAhead(session, t, time.Now(), err); err != nil {
 			return err
 		}
 	}

@@ -155,6 +155,7 @@
 /* 支付页面 */
 "%s is on a payment page" = "%s 在支付页面";
 "If you allow it, it can keep clicking and typing on this page for 10 minutes." = "允许后的 10 分钟内，它可以继续在这个页面点击和输入。";
+"Allowing lets this drag onto the payment page go ahead once while neither side changes." = "允许后，在两端内容未变化时仅执行这一次拖放。";
 "Block" = "阻止";
 "Allow" = "允许";
 

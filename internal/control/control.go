@@ -521,8 +521,11 @@ func (c *Controller) InvalidateRisky(places ...string) {
 	maps.DeleteFunc(c.once, func(_ string, g grant) bool {
 		return placesOverlap(g.places, places)
 	})
+	maps.DeleteFunc(c.payments, func(_ string, g grant) bool {
+		return len(g.places) > 0 && placesOverlap(g.places, places)
+	})
 	for _, r := range c.waiting {
-		if r.req.Kind == "dangerous_action" && placesOverlap(r.places, places) {
+		if (r.req.Kind == "dangerous_action" || (r.req.Kind == "payment" && len(r.places) > 0)) && placesOverlap(r.places, places) {
 			r.mutated = true
 			if c.end(r, -1, "withdrawn") {
 				c.banners.dismiss(r.token)
@@ -682,10 +685,27 @@ func (c *Controller) countdown(spec platform.PromptSpec) int {
 // by itself; an allowed page stays allowed for this session in the same app/site scope for
 // 10 minutes unless its app or site is denied or revoked.
 func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, appPath string, subjects []string, aside Aside) error {
+	return c.confirmPayment(ctx, session, client, page, appPath, subjects, "", nil, aside)
+}
+
+// ConfirmPaymentScoped is ConfirmPayment bound to a specific operation scope and mutation
+// places (used by cross-window and cross-app drag): mutating either endpoint withdraws an
+// open card and invalidates any stored approval, and approvals do not carry across different
+// source/destination items or share the 10-minute plain-payment cache.
+func (c *Controller) ConfirmPaymentScoped(ctx context.Context, session, client, page, appPath string, scope RiskyScope, aside Aside) error {
+	return c.confirmPayment(ctx, session, client, page, appPath, scope.Subjects, scope.Key, scope.Places, aside)
+}
+
+func (c *Controller) confirmPayment(ctx context.Context, session, client, page, appPath string, subjects []string, scopeKey string, scopePlaces []string, aside Aside) error {
 	subs := slices.Clone(subjects)
 	sorted := slices.Clone(subs)
 	slices.Sort(sorted)
+	places := slices.Clone(scopePlaces)
+	scoped := scopeKey != "" || len(places) > 0
 	key := client + "|" + session + "|" + appPath + "|" + strings.Join(sorted, ",") + "|" + page
+	if scoped {
+		key = "scoped|" + key + "|" + scopeKey
+	}
 	c.mu.Lock()
 	c.reload()
 	if len(subs) > 0 && !c.subjectsAllowed(session, subs) {
@@ -698,16 +718,21 @@ func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, 
 		c.mu.Unlock()
 		return nil
 	}
+	startSeq := c.placeSnapshot(places)
+	msg := page + "\n" + l10n.T("If you allow it, it can keep clicking and typing on this page for 10 minutes.")
+	if scoped {
+		msg = page + "\n" + l10n.T("Allowing lets this drag onto the payment page go ahead once while neither side changes.")
+	}
 	r, rejoined := c.ask(key, func() *pending {
 		return c.open(prompt{
-			kind: "payment", session: session, subjects: subs, icon: "creditcard.fill", tint: "yellow", badge: appPath,
+			kind: "payment", session: session, subjects: subs, places: places, icon: "creditcard.fill", tint: "yellow", badge: appPath,
 			def: 1, timeout: 2 * time.Minute, outlives: true,
 			title:   l10n.F("%s is on a payment page", Display(client)),
-			message: page + "\n" + l10n.T("If you allow it, it can keep clicking and typing on this page for 10 minutes."),
+			message: msg,
 			buttons: []button{{id: "block", label: l10n.T("Block")}, {id: "allow", label: l10n.T("Allow"), style: "primary"}},
 			apply: func(choice int) (int, error) {
-				if choice == 1 && (len(subs) == 0 || c.subjectsAllowed(session, subs)) {
-					c.payments[key] = grant{at: time.Now(), session: session, subjects: subs}
+				if choice == 1 && (len(subs) == 0 || c.subjectsAllowed(session, subs)) && (!scoped || !c.placeChanged(startSeq)) {
+					c.payments[key] = grant{at: time.Now(), session: session, subjects: subs, places: places}
 				}
 				return choice, nil
 			},
@@ -728,10 +753,15 @@ func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, 
 			c.mu.Unlock()
 			return err
 		}
-		c.mu.Unlock()
-		if !unchanged { // the page stays allowed: the retry goes ahead
+		mutated := scoped && (r.mutated || c.placeChanged(startSeq))
+		if mutated || !unchanged {
+			if scoped {
+				delete(c.payments, key)
+			}
+			c.mu.Unlock()
 			return errChanged(what)
 		}
+		c.mu.Unlock()
 		return nil
 	}
 	c.mu.Lock()
@@ -741,9 +771,13 @@ func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, 
 		c.mu.Unlock()
 		return err
 	}
+	mutated := r.mutated
 	c.mu.Unlock()
 	if c.Paused() {
 		return ErrPaused
+	}
+	if mutated {
+		return errChanged(what)
 	}
 	if r.choice < 0 {
 		return fmt.Errorf("the user did not answer the request to act on the payment page %s; ask them in the conversation, then call again", page)

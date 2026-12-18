@@ -780,10 +780,10 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 	seeNode = func(target, int) (*platform.Node, error) { return replacedNode, nil }
 	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return replacedNode, nil }
 	s := &spot{n: origNode, x: 100, y: 100}
-	if err := recheckDragNode(src, s, origNode, 100, 100); !errors.Is(err, errMoved) {
+	if err := recheckDragNode(src, s, origNode, nil, 100, 100); !errors.Is(err, errMoved) {
 		t.Fatalf("recheckDragNode(spot) = %v, want errMoved when item changed", err)
 	}
-	if err := recheckDragNode(src, nil, origNode, 100, 100); !errors.Is(err, errMoved) {
+	if err := recheckDragNode(src, nil, origNode, nil, 100, 100); !errors.Is(err, errMoved) {
 		t.Fatalf("recheckDragNode(coord) = %v, want errMoved when item under coord changed", err)
 	}
 
@@ -854,5 +854,474 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 		},
 	}, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress); !errors.Is(err, errMoved) || !dstRetreated {
 		t.Fatalf("changed destination before release: err=%v retreated=%v, want errMoved with Retreat", err, dstRetreated)
+	}
+}
+
+// TestCrossDragNumericTargetNamesAndIntraWindowOverlay verifies:
+// 1. Targets whose names differ only by digits (e.g. "Client 1" vs "Client 2") are never treated
+//    as identical when re-checking desktop items, bare window coordinates, or element-id spots.
+// 2. For an element-id spot whose original node still reports bounds covering (x, y), a later
+//    overlay/popover inside the same window at (x, y) is caught via hit testing and refused.
+func TestCrossDragNumericTargetNamesAndIntraWindowOverlay(t *testing.T) {
+	origSee, origElemAt, origRowWords, origWithin := seeNode, elementAt, rowWords, isWithin
+	t.Cleanup(func() {
+		seeNode, elementAt, rowWords, isWithin = origSee, origElemAt, origRowWords, origWithin
+	})
+	src := target{app: platform.App{PID: 101, Name: "Finder", BundleID: "com.apple.finder"}, win: platform.Window{ID: 11, X: 0, Y: 0, W: 400, H: 400}}
+
+	// 1a. Ordinary window coordinate target: "Client 1" replaced by "Client 2".
+	folder1 := &platform.Node{ID: 5, Role: "AXGroup", Label: "Client 1", X: 80, Y: 80, W: 120, H: 40}
+	folder2 := &platform.Node{ID: 6, Role: "AXGroup", Label: "Client 2", X: 80, Y: 80, W: 120, H: 40}
+	rowWords = func(int, uint32, int) []string { return nil }
+	isWithin = func(int, uint32, int, int) bool { return false }
+	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return folder2, nil }
+	if err := recheckDragNode(src, nil, folder1, nil, 100, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("coord target Client 1 -> Client 2: got %v, want errMoved", err)
+	}
+
+	// 1b. Element-id target renamed from "Client 1" to "Client 2" (only digit differs).
+	seeNode = func(target, int) (*platform.Node, error) { return folder2, nil }
+	s := &spot{n: folder1, x: 100, y: 100}
+	if err := recheckDragNode(src, s, folder1, nil, 100, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("element-id target Client 1 -> Client 2: got %v, want errMoved", err)
+	}
+
+	// 1c. Element-id target still readable at original bounds, but an in-window popover/overlay now sits at (100, 100).
+	popover := &platform.Node{ID: 99, Role: "AXButton", Label: "Confirm Overwrite", X: 50, Y: 50, W: 200, H: 120}
+	seeNode = func(target, int) (*platform.Node, error) { return folder1, nil }
+	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return popover, nil }
+	isWithin = func(int, uint32, int, int) bool { return false }
+	if err := recheckDragNode(src, s, folder1, nil, 100, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("element-id target covered by intra-window popover: got %v, want errMoved", err)
+	}
+
+	// 1d-extra. Row item with child hit stays allowed when row words match, and refuses when a row column digit changes.
+	childText := &platform.Node{ID: 55, Role: "AXStaticText", Label: "Client 1", X: 85, Y: 85, W: 90, H: 20}
+	sRow := &spot{n: folder1, x: 100, y: 100, words: []string{"Folder", "Client 1"}}
+	seeNode = func(target, int) (*platform.Node, error) { return folder1, nil }
+	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return childText, nil }
+	isWithin = func(_ int, _ uint32, inner, outer int) bool { return inner == childText.ID && outer == folder1.ID }
+	rowWords = func(int, uint32, int) []string { return []string{"Folder", "Client 1"} }
+	if err := recheckDragNode(src, sRow, folder1, nil, 100, 100); err != nil {
+		t.Fatalf("unchanged row target with child hit failed: %v", err)
+	}
+	rowWords = func(int, uint32, int) []string { return []string{"Folder", "Client 2"} }
+	if err := recheckDragNode(src, sRow, folder1, nil, 100, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("row target whose column changed from Client 1 to Client 2: got %v, want errMoved", err)
+	}
+
+	// 1d. Desktop coordinate target: folder "客户1" sorted away and replaced by "客户2".
+	origAct, origPt, origDesk, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossPointOnDesktop, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay
+	origHit, origShell, origOwner := crossDesktopHit, crossIsDesktopShell, crossWindowOwnerAt
+	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
+	t.Cleanup(func() {
+		crossActivate, crossPointIn, crossPointOnDesktop, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origDesk, origPress, origCombo, origLoc, origWarp, origRel, origScr
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay
+		crossDesktopHit, crossIsDesktopShell, crossWindowOwnerAt = origHit, origShell, origOwner
+		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
+	})
+	var mx, my float64 = 100, 100
+	crossSettleDelay = 0
+	crossActivate = func(int, uint32) error { return nil }
+	crossPointIn = func(int, uint32, float64, float64) bool { return true }
+	crossPointOnDesktop = func(float64, float64) bool { return true }
+	crossHIDCombo = func(int, uint64) {}
+	crossMouseLoc = func() (float64, float64) { return mx, my }
+	crossWarpMouse = func(float64, float64) {}
+	crossReleaseMods = func() {}
+	crossScreens = func() ([]platform.Screen, error) { return []platform.Screen{{X: 0, Y: 0, W: 1600, H: 1000, Scale: 1}}, nil }
+	crossKeysOnlyTo = func(int) func() { return func() {} }
+	crossAdminHolds = func() error { return nil }
+	crossFrontmostPID = func() int { return src.app.PID }
+	crossSameApp = func(a, b int) bool { return a == b }
+	crossKeyboardIn = func(pid int, _ uint32) bool { return pid == src.app.PID }
+	crossUserFront = func(int) front { return front{pid: 999} }
+	crossRestore = func(front) {}
+	crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
+	crossIsDesktopShell = func(pid int) bool { return pid == 55 }
+	crossWindowOwnerAt = func(float64, float64) int { return 55 }
+	placePointer = func(x, y float64) { mx, my = x, y }
+	keyboardStays = func(int, uint32) bool { return true }
+	windowThere = func(float64, float64) uint32 { return src.win.ID }
+	windowApart = func(t target, other uint32) bool { return other != t.win.ID }
+	interrupted = func() bool { return false }
+
+	deskFolder1 := &platform.Node{Role: "AXGroup", Label: "客户1", X: 580, Y: 80, W: 40, H: 40}
+	deskFolder2 := &platform.Node{Role: "AXGroup", Label: "客户2", X: 580, Y: 80, W: 40, H: 40}
+	var currentHit atomic.Pointer[platform.Node]
+	currentHit.Store(deskFolder1)
+	crossDesktopHit = func(float64, float64) *platform.Node { return currentHit.Load() }
+
+	dropped := false
+	crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+		if err := before(0); err != nil {
+			return platform.UnwrapRetreat(err)
+		}
+		mx, my = pts[len(pts)-1].X, pts[len(pts)-1].Y
+		currentHit.Store(deskFolder2)
+		if err := before(len(pts)); err != nil {
+			return platform.UnwrapRetreat(err)
+		}
+		dropped = true
+		return nil
+	}
+	e := New(nil)
+	e.cursor = false
+	var outPress press
+	err := e.runCrossDrag("s1", src, target{}, crossDragGuards{
+		toDesktop: true,
+		toNode:    deskFolder1,
+	}, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+	if err == nil || dropped {
+		t.Fatalf("desktop folder 客户1 -> 客户2 was allowed to drop (err=%v dropped=%v)", err, dropped)
+	}
+}
+
+// TestCrossDragPaymentInvalidatedOnEitherEndpointMutation verifies that cross-window payment
+// confirmations are withdrawn when either source or destination mutates while waiting, and that
+// a previously approved payment drag cannot be reused after either endpoint mutates or when
+// dragging a different source item to the same payment page.
+func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
+	origURLs, origURL, origTree, origChrom := webURLsOf, webURLOf, treeOf, crossChromium
+	t.Cleanup(func() {
+		webURLsOf, webURLOf, treeOf, crossChromium = origURLs, origURL, origTree, origChrom
+	})
+	ctl := withRules(t, `{"allow": ["com.apple.finder", "com.google.Chrome"], "confirm_risky": true}`)
+	e := New(ctl)
+	e.cursor = false
+
+	sub := ctl.Subscribe(nil)
+	defer ctl.Unsubscribe(sub)
+	select {
+	case <-sub.C: // snapshot
+	case <-time.After(time.Second):
+		t.Fatal("missing snapshot")
+	}
+
+	src := target{app: platform.App{PID: 101, Name: "Finder", BundleID: "com.apple.finder", Path: "/System/Library/CoreServices/Finder.app"}, win: platform.Window{ID: 11, Title: "Files"}}
+	dst := target{app: platform.App{PID: 202, Name: "Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}, win: platform.Window{ID: 22, Title: "Checkout"}}
+	fileA := &platform.Node{ID: 1, Role: "AXRow", Label: "invoice-a.pdf"}
+	fileB := &platform.Node{ID: 2, Role: "AXRow", Label: "invoice-b.pdf"}
+	upload := &platform.Node{ID: 7, Role: "AXGroup", Label: "Upload zone", Web: true}
+	crossChromium = func(pid int) bool { return pid == dst.app.PID }
+	webURLsOf = func(pid int, wid uint32, id int) []string {
+		if pid == dst.app.PID {
+			return []string{"https://shop.example/checkout"}
+		}
+		return nil
+	}
+	webURLOf = func(int, uint32, int) string { return "" }
+	treeOf = func(int, uint32, int, int, int) (*platform.Snapshot, error) { return &platform.Snapshot{}, nil }
+
+	nextOf := func(typ string) control.Event {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case ev := <-sub.C:
+				if ev.Type == typ {
+					return ev
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s", typ)
+			}
+		}
+	}
+
+	// 2a. Mutating source window while payment card is waiting must withdraw the card immediately.
+	doneA := make(chan error, 1)
+	go func() {
+		doneA <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100)
+	}()
+	openedA := nextOf("request.opened")
+	if openedA.Request.Kind != "payment" {
+		t.Fatalf("kind = %q, want payment", openedA.Request.Kind)
+	}
+	ctl.InvalidateRisky(windowPlace(src), appPlace(src.app), desktopOf(src.app))
+	closedA := nextOf("request.closed")
+	if closedA.ID != openedA.Request.ID || closedA.Reason != "withdrawn" {
+		t.Fatalf("expected payment card withdrawn on source mutation, got %+v", closedA)
+	}
+	if err := <-doneA; err == nil {
+		t.Fatal("confirmCrossDragEndpoints succeeded despite source window mutating while payment card waited")
+	}
+
+	// 2b. Mutating destination browser via web channel while payment card waits must withdraw it too.
+	doneB := make(chan error, 1)
+	go func() {
+		doneB <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100)
+	}()
+	openedB := nextOf("request.opened")
+	ctl.InvalidateRisky(tabPlace(9), webOf(dst.app))
+	closedB := nextOf("request.closed")
+	if closedB.ID != openedB.Request.ID || closedB.Reason != "withdrawn" {
+		t.Fatalf("expected payment card withdrawn on destination web mutation, got %+v", closedB)
+	}
+	if err := <-doneB; err == nil {
+		t.Fatal("confirmCrossDragEndpoints succeeded despite destination web mutation while payment card waited")
+	}
+
+	// 2c. Approve fileA -> checkout, then test fileB and source-window mutation.
+	doneC := make(chan error, 1)
+	go func() {
+		doneC <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100)
+	}()
+	openedC := nextOf("request.opened")
+	if err := ctl.Respond(control.Answer{ID: openedC.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond allow: %v", err)
+	}
+	nextOf("request.closed")
+	if err := <-doneC; err != nil {
+		t.Fatalf("initial approved payment drag failed: %v", err)
+	}
+	// Switching to fileB (without even mutating) must NOT reuse fileA's payment approval.
+	ctxShort, cancelShort := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancelShort()
+	eShort := New(ctl)
+	eShort.cursor = false
+	eShort.ctx = ctxShort
+	if err := eShort.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileB, upload, 100, 100, 600, 100); err == nil {
+		t.Fatal("dragging different fileB to same checkout page reused fileA's payment approval")
+	}
+	// Drain any withdrawn/opened event from the timed-out fileB attempt.
+	for len(sub.C) > 0 {
+		<-sub.C
+	}
+	// Mutate source window, then retry the same fileA -> checkout: must re-prompt.
+	ctl.InvalidateRisky(windowPlace(src), appPlace(src.app), desktopOf(src.app))
+	ctxShort2, cancelShort2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancelShort2()
+	eShort2 := New(ctl)
+	eShort2.cursor = false
+	eShort2.ctx = ctxShort2
+	if err := eShort2.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100); err == nil {
+		t.Fatal("retrying fileA after source window mutated reused old payment approval")
+	}
+}
+
+// TestCrossDragTakeoverDuringCursorAnimationAndWaitSwitch verifies:
+// 1. User moving the mouse during the demo cursor glide (crossMoveCursor) stops cleanly before
+//    placePointer or crossHIDPress ever touches the real mouse or foreground.
+// 2. User switching to a third app via keyboard while ready() is still waiting (pointer unmoved,
+//    interrupted() false as on Windows) stops immediately as errDragTakeover without restoring
+//    the previous foreground window.
+func TestCrossDragTakeoverDuringCursorAnimationAndWaitSwitch(t *testing.T) {
+	src := target{app: platform.App{PID: 101, Name: "Source"}, win: platform.Window{ID: 11, X: 0, Y: 0, W: 400, H: 400}}
+	dst := target{app: platform.App{PID: 202, Name: "Dest"}, win: platform.Window{ID: 22, X: 500, Y: 0, W: 400, H: 400}}
+
+	origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor
+	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
+	t.Cleanup(func() {
+		crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove
+		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
+	})
+
+	t.Run("mouse moved during cursor animation before placePointer", func(t *testing.T) {
+		var mu sync.Mutex
+		mx, my := 100.0, 100.0
+		var placed, pressed, restored, warped atomic.Int32
+
+		crossSettleDelay = 0
+		crossActivate = func(int, uint32) error { return nil }
+		crossPointIn = func(int, uint32, float64, float64) bool { return true }
+		crossHIDCombo = func(int, uint64) {}
+		crossMouseLoc = func() (float64, float64) { mu.Lock(); defer mu.Unlock(); return mx, my }
+		crossWarpMouse = func(float64, float64) { warped.Add(1) }
+		crossReleaseMods = func() {}
+		crossScreens = func() ([]platform.Screen, error) { return []platform.Screen{{X: 0, Y: 0, W: 1600, H: 1000, Scale: 1}}, nil }
+		crossKeysOnlyTo = func(int) func() { return func() {} }
+		crossAdminHolds = func() error { return nil }
+		crossFrontmostPID = func() int { return src.app.PID }
+		crossSameApp = func(a, b int) bool { return a == b }
+		crossKeyboardIn = func(pid int, _ uint32) bool { return pid == src.app.PID }
+		crossUserFront = func(int) front { return front{pid: 999} }
+		crossRestore = func(front) { restored.Add(1) }
+		crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
+		windowThere = func(x, _ float64) uint32 {
+			if x < 450 {
+				return src.win.ID
+			}
+			return dst.win.ID
+		}
+		windowApart = func(t target, other uint32) bool { return other != t.win.ID }
+		keyboardStays = func(int, uint32) bool { return true }
+		interrupted = func() bool { return false }
+		crossMoveCursor = func(*Engine, string, float64, float64, uint32) {
+			// Simulate user moving the real mouse away while the overlay cursor glides.
+			mu.Lock()
+			mx, my = 420, 420
+			mu.Unlock()
+		}
+		placePointer = func(x, y float64) {
+			placed.Add(1)
+			mu.Lock()
+			mx, my = x, y
+			mu.Unlock()
+		}
+		crossHIDPress = func([]platform.PathPoint, float64, int, uint64, func(int) error) error {
+			pressed.Add(1)
+			return nil
+		}
+
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("err = %v, want errDragTakeover", err)
+		}
+		if placed.Load() != 0 || pressed.Load() != 0 || restored.Load() != 0 || warped.Load() != 0 {
+			t.Fatalf("after takeover during cursor glide: placed=%d pressed=%d restored=%d warped=%d (all must be 0)",
+				placed.Load(), pressed.Load(), restored.Load(), warped.Load())
+		}
+	})
+
+	t.Run("keyboard switch to third app during ready wait without mouse move", func(t *testing.T) {
+		var restored, warped, pressed atomic.Int32
+		var frontPID atomic.Int32
+		frontPID.Store(999) // user's previous app initially
+
+		crossSettleDelay = 0
+		crossActivate = func(int, uint32) error { return nil }
+		crossPointIn = func(int, uint32, float64, float64) bool { return true }
+		crossHIDCombo = func(int, uint64) {}
+		crossMouseLoc = func() (float64, float64) { return 100, 100 } // pointer never moves
+		crossWarpMouse = func(float64, float64) { warped.Add(1) }
+		crossReleaseMods = func() {}
+		crossScreens = func() ([]platform.Screen, error) { return []platform.Screen{{X: 0, Y: 0, W: 1600, H: 1000, Scale: 1}}, nil }
+		crossKeysOnlyTo = func(int) func() { return func() {} }
+		crossAdminHolds = func() error { return nil }
+		crossFrontmostPID = func() int { return int(frontPID.Load()) }
+		crossSameApp = func(a, b int) bool { return a == b }
+		var polls atomic.Int32
+		crossKeyboardIn = func(int, uint32) bool {
+			// On second ready() poll, user Cmd+Tab/Alt+Tab'd to an unrelated third app (777).
+			if polls.Add(1) >= 2 {
+				frontPID.Store(777)
+			}
+			return false
+		}
+		crossUserFront = func(int) front { return front{pid: 999} }
+		crossRestore = func(front) { restored.Add(1) }
+		crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
+		crossMoveCursor = func(*Engine, string, float64, float64, uint32) {}
+		windowThere = func(x, _ float64) uint32 {
+			if x < 450 {
+				return src.win.ID
+			}
+			return dst.win.ID
+		}
+		windowApart = func(t target, other uint32) bool { return other != t.win.ID }
+		keyboardStays = func(int, uint32) bool { return false }
+		interrupted = func() bool { return false } // simulate Windows where InputInterrupted is always false
+		placePointer = func(float64, float64) {}
+		crossHIDPress = func([]platform.PathPoint, float64, int, uint64, func(int) error) error {
+			pressed.Add(1)
+			return nil
+		}
+
+		start := time.Now()
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("err = %v, want errDragTakeover when user switched to third app during ready wait", err)
+		}
+		if time.Since(start) > 1500*time.Millisecond {
+			t.Fatalf("took %v; should stop immediately instead of waiting for 2.5s timeout", time.Since(start))
+		}
+		if restored.Load() != 0 || warped.Load() != 0 || pressed.Load() != 0 {
+			t.Fatalf("restored=%d warped=%d pressed=%d (all must be 0)", restored.Load(), warped.Load(), pressed.Load())
+		}
+	})
+}
+
+// TestCrossDragClearsStaleMacInterruptFlag models macOS foreground.m where gInterrupted stays 1
+// after a prior operation ends its tap and is only cleared when KeysOnlyTo starts a new tap.
+// A subsequent cross-window drag after the user has stopped interacting must start its tap first
+// so the stale interrupt flag does not permanently block it.
+func TestCrossDragClearsStaleMacInterruptFlag(t *testing.T) {
+	src := target{app: platform.App{PID: 101, Name: "Source"}, win: platform.Window{ID: 11, X: 0, Y: 0, W: 400, H: 400}}
+	dst := target{app: platform.App{PID: 202, Name: "Dest"}, win: platform.Window{ID: 22, X: 500, Y: 0, W: 400, H: 400}}
+
+	origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor
+	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
+	t.Cleanup(func() {
+		crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove
+		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
+	})
+
+	// Simulate stale gInterrupted = 1 left over from a previous interrupted foreground call.
+	var gInterrupted atomic.Bool
+	gInterrupted.Store(true)
+	var tapStarts, tapEnds atomic.Int32
+	var mx, my float64 = 100, 100
+
+	crossSettleDelay = 0
+	crossKeysOnlyTo = func(int) func() {
+		tapStarts.Add(1)
+		gInterrupted.Store(false) // mirrors ucu_keys_only_to resetting gInterrupted = 0
+		return func() {
+			tapEnds.Add(1)
+			// mirrors ucu_keys_to_any NOT clearing gInterrupted
+		}
+	}
+	interrupted = func() bool { return gInterrupted.Load() }
+	crossActivate = func(int, uint32) error { return nil }
+	crossPointIn = func(int, uint32, float64, float64) bool { return true }
+	crossHIDCombo = func(int, uint64) {}
+	crossMouseLoc = func() (float64, float64) { return mx, my }
+	crossWarpMouse = func(x, y float64) { mx, my = x, y }
+	crossReleaseMods = func() {}
+	crossScreens = func() ([]platform.Screen, error) { return []platform.Screen{{X: 0, Y: 0, W: 1600, H: 1000, Scale: 1}}, nil }
+	crossAdminHolds = func() error { return nil }
+	crossFrontmostPID = func() int { return src.app.PID }
+	crossSameApp = func(a, b int) bool { return a == b }
+	crossKeyboardIn = func(pid int, _ uint32) bool { return pid == src.app.PID }
+	crossUserFront = func(int) front { return front{pid: 999} }
+	crossRestore = func(front) {}
+	crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
+	crossMoveCursor = func(*Engine, string, float64, float64, uint32) {}
+	placePointer = func(x, y float64) { mx, my = x, y }
+	keyboardStays = func(int, uint32) bool { return true }
+	windowThere = func(x, _ float64) uint32 {
+		if x < 450 {
+			return src.win.ID
+		}
+		return dst.win.ID
+	}
+	windowApart = func(t target, other uint32) bool { return other != t.win.ID }
+	completed := false
+	crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+		for i := range pts {
+			if err := before(i); err != nil {
+				return platform.UnwrapRetreat(err)
+			}
+			mx, my = pts[i].X, pts[i].Y
+		}
+		if err := before(len(pts)); err != nil {
+			return platform.UnwrapRetreat(err)
+		}
+		completed = true
+		return nil
+	}
+
+	e := New(nil)
+	e.cursor = false
+	var outPress press
+	if err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress); err != nil {
+		t.Fatalf("stale interrupt flag blocked subsequent cross-window drag: %v", err)
+	}
+	if !completed {
+		t.Fatal("cross-window drag did not complete")
+	}
+	if tapStarts.Load() != 1 || tapEnds.Load() != 1 {
+		t.Fatalf("tap lifecycle mismatch: starts=%d ends=%d, want 1/1", tapStarts.Load(), tapEnds.Load())
 	}
 }

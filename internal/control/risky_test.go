@@ -408,3 +408,116 @@ func TestRiskyApprovalNotLeftBehindAfterAppChanged(t *testing.T) {
 		t.Fatal("subsequent call silently consumed the leftover approval after !unchanged")
 	}
 }
+
+// ConfirmPaymentScoped (used by cross-window drag) must withdraw open payment cards and
+// drop stored grants when either endpoint mutates, keep distinct drag items separate, and
+// leave plain ConfirmPayment's 10-minute per-page cache intact and isolated.
+func TestConfirmPaymentScopedMutationWithdrawAndPlainCacheKept(t *testing.T) {
+	b := fakeBanners(t)
+	c := New()
+	const srcApp = "com.apple.finder"
+	const dstApp = "com.google.Chrome"
+	c.statusAction("allow", srcApp)
+	c.statusAction("allow", dstApp)
+	sub := c.Subscribe(nil)
+	defer c.Unsubscribe(sub)
+	nextEventOf(t, sub, "snapshot")
+
+	srcPlace := "app:" + srcApp + ":11"
+	dstWinPlace := "app:" + dstApp + ":22"
+	dstWebPlace := "web:" + dstApp
+	scopeA := RiskyScope{
+		Subjects: []string{srcApp, dstApp},
+		Key:      "from:finder:11:1:fileA\x00to:chrome:22:7:upload",
+		Places:   []string{srcPlace, dstWinPlace, dstWebPlace},
+	}
+	scopeB := RiskyScope{
+		Subjects: []string{srcApp, dstApp},
+		Key:      "from:finder:11:2:fileB\x00to:chrome:22:7:upload",
+		Places:   []string{srcPlace, dstWinPlace, dstWebPlace},
+	}
+
+	// 1. Plain ConfirmPayment approved once stays cached for 10m and is NOT reused by scoped cross-drag.
+	donePlain := make(chan error, 1)
+	go func() {
+		donePlain <- c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", []string{dstApp}, nil)
+	}()
+	openedPlain := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	if err := c.Respond(Answer{ID: openedPlain.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond plain payment: %v", err)
+	}
+	nextEventOf(t, sub, "request.closed")
+	if err := returned(t, donePlain, "plain payment"); err != nil {
+		t.Fatalf("plain payment failed: %v", err)
+	}
+
+	// 2. Scoped payment must still ask, and mutating the source window withdraws the open card.
+	doneA := make(chan error, 1)
+	go func() {
+		doneA <- c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil)
+	}()
+	openedA := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	c.InvalidateRisky(srcPlace)
+	closedA := nextEventOf(t, sub, "request.closed")
+	if closedA.ID != openedA.Request.ID || closedA.Reason != "withdrawn" {
+		t.Fatalf("expected scoped payment card withdrawn on source mutation, got %+v", closedA)
+	}
+	if err := returned(t, doneA, "withdrawn scoped payment"); err == nil {
+		t.Fatal("scoped payment succeeded despite source mutation while waiting")
+	}
+	if err := c.Respond(Answer{ID: openedA.Request.ID, Action: "allow"}); err != ErrExpired {
+		t.Fatalf("late answer to withdrawn scoped payment = %v, want ErrExpired", err)
+	}
+
+	// 3. Mutating destination via web channel withdraws the waiting card too.
+	doneWeb := make(chan error, 1)
+	go func() {
+		doneWeb <- c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil)
+	}()
+	openedWeb := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	c.InvalidateRisky("tab:9", dstWebPlace)
+	closedWeb := nextEventOf(t, sub, "request.closed")
+	if closedWeb.ID != openedWeb.Request.ID || closedWeb.Reason != "withdrawn" {
+		t.Fatalf("expected scoped payment card withdrawn on web mutation, got %+v", closedWeb)
+	}
+	if err := returned(t, doneWeb, "web-withdrawn scoped payment"); err == nil {
+		t.Fatal("scoped payment succeeded despite destination web mutation while waiting")
+	}
+
+	// 4. Approve scopeA: scopeB must still ask; mutating source clears scopeA's stored grant;
+	// plain ConfirmPayment's 10m cache remains valid throughout.
+	doneAllow := make(chan error, 1)
+	go func() {
+		doneAllow <- c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil)
+	}()
+	openedAllow := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	if err := c.Respond(Answer{ID: openedAllow.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond scoped allow: %v", err)
+	}
+	nextEventOf(t, sub, "request.closed")
+	if err := returned(t, doneAllow, "approved scoped payment"); err != nil {
+		t.Fatalf("approved scoped payment failed: %v", err)
+	}
+
+	ctxB, cancelB := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancelB()
+	if err := c.ConfirmPaymentScoped(ctxB, "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeB, nil); err == nil {
+		t.Fatal("different drag item scopeB reused scopeA's scoped payment approval")
+	}
+
+	c.InvalidateRisky(srcPlace)
+	ctxA2, cancelA2 := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancelA2()
+	if err := c.ConfirmPaymentScoped(ctxA2, "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil); err == nil {
+		t.Fatal("scopeA reused its payment approval after source window mutated")
+	}
+
+	// Plain ConfirmPayment cache is still valid (not invalidated by cross-drag scoped mutations).
+	if err := c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", []string{dstApp}, nil); err != nil {
+		t.Fatalf("plain ConfirmPayment 10-minute cache was unexpectedly cleared: %v", err)
+	}
+}
