@@ -319,8 +319,9 @@ func (e *Engine) aside(session string, t target) control.Aside {
 }
 
 var (
-	webURLOf  = platform.AXWebURL  // a variable for tests
-	webURLsOf = platform.AXWebURLs // a variable for tests
+	webURLOf         = platform.AXWebURL                           // a variable for tests
+	webURLsOf        = platform.AXWebURLs                          // a variable for tests
+	askPaymentScoped = (*control.Controller).ConfirmPaymentScoped // a variable for tests
 )
 
 func appPlace(app platform.App) string {
@@ -507,7 +508,7 @@ func (e *Engine) confirmPaymentWith(session string, t target, n *platform.Node, 
 		seen[page] = true
 		var err error
 		if len(scopedPlaces) > 0 || scopeKey != "" {
-			err = e.ctl.ConfirmPaymentScoped(e.ctx, session, e.clientOf(session), page, t.app.Path,
+			err = askPaymentScoped(e.ctl, e.ctx, session, e.clientOf(session), page, t.app.Path,
 				control.RiskyScope{Subjects: subjects, Key: scopeKey, Places: scopedPlaces}, e.aside(session, t))
 		} else {
 			err = e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, subjects, e.aside(session, t))

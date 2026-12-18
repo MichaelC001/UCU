@@ -714,7 +714,14 @@ func (c *Controller) confirmPayment(ctx context.Context, session, client, page, 
 		c.mu.Unlock()
 		return err
 	}
-	if !c.cfg.confirmRisky() || time.Since(c.payments[key].at) < 10*time.Minute {
+	g, had := c.payments[key]
+	allowed := had && time.Since(g.at) < 10*time.Minute
+	if scoped {
+		// One scoped payment approval lets a single cross-window drag proceed (including a
+		// late approval arriving while no caller waited); claim it atomically under the lock.
+		delete(c.payments, key)
+	}
+	if !c.cfg.confirmRisky() || allowed {
 		c.mu.Unlock()
 		return nil
 	}
@@ -742,6 +749,13 @@ func (c *Controller) confirmPayment(ctx context.Context, session, client, page, 
 	what := "acting on the payment page " + page
 	unchanged, err := c.waitAside(ctx, r, rejoined, what, aside)
 	if err != nil {
+		if scoped && ctx.Err() != nil {
+			c.mu.Lock()
+			if r.ended && r.choice == 1 && r.waiters <= 0 {
+				delete(c.payments, key)
+			}
+			c.mu.Unlock()
+		}
 		return err
 	}
 	if r.choice == 1 {
@@ -753,8 +767,13 @@ func (c *Controller) confirmPayment(ctx context.Context, session, client, page, 
 			c.mu.Unlock()
 			return err
 		}
+		left := true
+		if scoped {
+			_, left = c.payments[key]
+			delete(c.payments, key)
+		}
 		mutated := scoped && (r.mutated || c.placeChanged(startSeq))
-		if mutated || !unchanged {
+		if mutated || !unchanged || !left {
 			if scoped {
 				delete(c.payments, key)
 			}

@@ -289,18 +289,23 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 		}
 	}
 
-	// Capture source and destination element identities before confirmations so any mutation
-	// while waiting on a confirmation card is caught before pressing or dropping.
+	// Capture source and destination element identities (and row words) before confirmations
+	// so any mutation while waiting on a confirmation card is caught before pressing or dropping,
+	// and so confirmations bind to the exact row text and control role rather than a recycled id.
 	srcSpot := spotOf(src, fromNode, pointArgs{X: a.FromX}, x1, y1)
 	var srcWords []string
-	if srcSpot == nil && fromNode != nil && fromNode.ID != 0 {
+	if srcSpot != nil {
+		srcWords = srcSpot.words
+	} else if fromNode != nil && fromNode.ID != 0 {
 		srcWords = rowWords(src.app.PID, src.win.ID, fromNode.ID)
 	}
 	var dstSpot *spot
 	var dstWords []string
 	if !toDesktop {
 		dstSpot = spotOf(dst, toNode, pointArgs{X: a.ToX}, x2, y2)
-		if dstSpot == nil && toNode != nil && toNode.ID != 0 {
+		if dstSpot != nil {
+			dstWords = dstSpot.words
+		} else if toNode != nil && toNode.ID != 0 {
 			dstWords = rowWords(dst.app.PID, dst.win.ID, toNode.ID)
 		}
 	}
@@ -311,7 +316,7 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 	}
 
 	// Risky action and full-chain payment page confirmations bound to BOTH endpoints.
-	if err := e.confirmCrossDragEndpoints(session, src, dst, srcKey, dstKey, toDesktop, fromNode, toNode, x1, y1, x2, y2); err != nil {
+	if err := e.confirmCrossDragEndpoints(session, src, dst, srcKey, dstKey, toDesktop, fromNode, toNode, srcWords, dstWords, x1, y1, x2, y2); err != nil {
 		return errorResult("%v", err)
 	}
 
@@ -449,15 +454,15 @@ func recheckDragNode(t target, s *spot, orig *platform.Node, origWords []string,
 			return errMoved
 		}
 		// Even when the original node still reports bounds containing (x, y), confirm the
-		// topmost element at (x, y) inside the same window is still that node (or inside it),
-		// not a later popover/sheet covering it.
-		if at, hitErr := elementAt(t.app.PID, t.win.ID, x, y); hitErr == nil && at != nil {
-			sameHit := (at.ID != 0 && at.ID == now.ID) ||
-				(at.ID != 0 && isWithin(t.app.PID, t.win.ID, at.ID, now.ID)) ||
-				(sameNodeIdentity(now, at) && (len(s.words) == 0 || (at.ID != 0 && sameDragRowWords(s.words, rowWords(t.app.PID, t.win.ID, at.ID)))))
-			if !sameHit {
-				return errMoved
-			}
+		// topmost element at (x, y) inside the same window is still that exact node or one of
+		// its descendants — never a separate same-role/same-name overlay, and stop when hit
+		// testing cannot identify what is at (x, y).
+		at, hitErr := elementAt(t.app.PID, t.win.ID, x, y)
+		if hitErr != nil || at == nil || at.ID == 0 {
+			return errMoved
+		}
+		if at.ID != now.ID && !isWithin(t.app.PID, t.win.ID, at.ID, now.ID) {
+			return errMoved
 		}
 		return nil
 	}
@@ -473,14 +478,27 @@ func recheckDragNode(t target, s *spot, orig *platform.Node, origWords []string,
 	return nil
 }
 
+func dragEndpointDetail(prefix string, t target, key string, node *platform.Node, words []string, x, y float64) string {
+	if node == nil {
+		return fmt.Sprintf("%s:%s:%d:%.0f,%.0f", prefix, key, t.win.ID, x, y)
+	}
+	page := ""
+	if node.Web {
+		page = strings.Join(webURLsFor(t.app.PID, t.win.ID, node.ID), "|")
+	}
+	return fmt.Sprintf("%s:%s:%d:%d:%s:%s:%s:%s:%s", prefix, key, t.win.ID, node.ID, node.Role, node.Sub, shownName(*node), strings.Join(words, "\x1f"), page)
+}
+
 // confirmCrossDragEndpoints runs risky and nested payment page confirmations for both source
-// and destination, binding each confirmation to BOTH endpoints' subjects and mutation places.
+// and destination, binding each confirmation to BOTH endpoints' subjects, mutation places,
+// control roles, and row text.
 func (e *Engine) confirmCrossDragEndpoints(
 	session string,
 	src, dst target,
 	srcKey, dstKey string,
 	toDesktop bool,
 	fromNode, toNode *platform.Node,
+	srcWords, dstWords []string,
 	x1, y1, x2, y2 float64,
 ) error {
 	srcSubjects := nonEmpty(appKey(src.app), srcKey)
@@ -495,14 +513,8 @@ func (e *Engine) confirmCrossDragEndpoints(
 	}
 	bothPlaces := nonEmpty(append(slices.Clone(srcPlaces), dstPlaces...)...)
 
-	srcDetail := fmt.Sprintf("from:%s:%d:%.0f,%.0f", srcKey, src.win.ID, x1, y1)
-	if fromNode != nil {
-		srcDetail = fmt.Sprintf("from:%s:%d:%d:%s", srcKey, src.win.ID, fromNode.ID, shownName(*fromNode))
-	}
-	dstDetail := fmt.Sprintf("to:%s:%d:%.0f,%.0f", dstKey, dst.win.ID, x2, y2)
-	if toNode != nil {
-		dstDetail = fmt.Sprintf("to:%s:%d:%d:%s", dstKey, dst.win.ID, toNode.ID, shownName(*toNode))
-	}
+	srcDetail := dragEndpointDetail("from", src, srcKey, fromNode, srcWords, x1, y1)
+	dstDetail := dragEndpointDetail("to", dst, dstKey, toNode, dstWords, x2, y2)
 	dragKey := srcDetail + "\x00" + dstDetail
 
 	if fromNode != nil {

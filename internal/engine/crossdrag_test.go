@@ -675,7 +675,7 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 	dropNode := &platform.Node{ID: 9, Role: "AXGroup", Label: "Upload area", Web: true}
 	done := make(chan error, 1)
 	go func() {
-		done <- e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, nil, dropNode, 100, 100, 600, 100)
+		done <- e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, nil, dropNode, nil, nil, 100, 100, 600, 100)
 	}()
 	select {
 	case ev := <-sub.C:
@@ -717,7 +717,7 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 	}
 	done2 := make(chan error, 1)
 	go func() {
-		done2 <- e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, nil, nil, 100, 100, 600, 100)
+		done2 <- e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, nil, nil, nil, nil, 100, 100, 600, 100)
 	}()
 	select {
 	case ev := <-sub.C:
@@ -755,7 +755,7 @@ func TestCrossDragBothEndScopesAndNestedPaymentChain(t *testing.T) {
 
 	fromRisky := &platform.Node{ID: 5, Role: "AXRow", Label: "Send Draft"}
 	toRisky := &platform.Node{ID: 8, Role: "AXButton", Label: "Trash"}
-	if err := e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, fromRisky, toRisky, 100, 100, 600, 100); err != nil {
+	if err := e.confirmCrossDragEndpoints("s1", src, dst, "com.example.src", "com.example.dst", false, fromRisky, toRisky, nil, nil, 100, 100, 600, 100); err != nil {
 		t.Fatalf("confirmCrossDragEndpoints: %v", err)
 	}
 	if len(scopes) != 2 {
@@ -895,6 +895,25 @@ func TestCrossDragNumericTargetNamesAndIntraWindowOverlay(t *testing.T) {
 		t.Fatalf("element-id target covered by intra-window popover: got %v, want errMoved", err)
 	}
 
+	// 1c-same: Another form/overlay inside the same window with the SAME role and SAME label
+	// (different node ID and not a descendant of folder1) must still be refused.
+	sameNameOverlay := &platform.Node{ID: 199, Role: "AXGroup", Label: "Client 1", X: 80, Y: 80, W: 120, H: 40}
+	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return sameNameOverlay, nil }
+	isWithin = func(int, uint32, int, int) bool { return false }
+	if err := recheckDragNode(src, s, folder1, nil, 100, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("element-id target covered by same-role same-label overlay: got %v, want errMoved", err)
+	}
+
+	// 1c-err: When hit-testing fails or returns nil, stop instead of assuming the target is uncovered.
+	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return nil, errors.New("hit unavailable") }
+	if err := recheckDragNode(src, s, folder1, nil, 100, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("element-id target with failing hit-test: got %v, want errMoved", err)
+	}
+	elementAt = func(int, uint32, float64, float64) (*platform.Node, error) { return nil, nil }
+	if err := recheckDragNode(src, s, folder1, nil, 100, 100); !errors.Is(err, errMoved) {
+		t.Fatalf("element-id target with nil hit-test: got %v, want errMoved", err)
+	}
+
 	// 1d-extra. Row item with child hit stays allowed when row words match, and refuses when a row column digit changes.
 	childText := &platform.Node{ID: 55, Role: "AXStaticText", Label: "Client 1", X: 85, Y: 85, W: 90, H: 20}
 	sRow := &spot{n: folder1, x: 100, y: 100, words: []string{"Folder", "Client 1"}}
@@ -1032,7 +1051,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	// 2a. Mutating source window while payment card is waiting must withdraw the card immediately.
 	doneA := make(chan error, 1)
 	go func() {
-		doneA <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100)
+		doneA <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100)
 	}()
 	openedA := nextOf("request.opened")
 	if openedA.Request.Kind != "payment" {
@@ -1050,7 +1069,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	// 2b. Mutating destination browser via web channel while payment card waits must withdraw it too.
 	doneB := make(chan error, 1)
 	go func() {
-		doneB <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100)
+		doneB <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100)
 	}()
 	openedB := nextOf("request.opened")
 	ctl.InvalidateRisky(tabPlace(9), webOf(dst.app))
@@ -1065,7 +1084,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	// 2c. Approve fileA -> checkout, then test fileB and source-window mutation.
 	doneC := make(chan error, 1)
 	go func() {
-		doneC <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100)
+		doneC <- e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100)
 	}()
 	openedC := nextOf("request.opened")
 	if err := ctl.Respond(control.Answer{ID: openedC.Request.ID, Action: "allow"}); err != nil {
@@ -1081,7 +1100,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	eShort := New(ctl)
 	eShort.cursor = false
 	eShort.ctx = ctxShort
-	if err := eShort.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileB, upload, 100, 100, 600, 100); err == nil {
+	if err := eShort.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileB, upload, nil, nil, 100, 100, 600, 100); err == nil {
 		t.Fatal("dragging different fileB to same checkout page reused fileA's payment approval")
 	}
 	// Drain any withdrawn/opened event from the timed-out fileB attempt.
@@ -1095,7 +1114,7 @@ func TestCrossDragPaymentInvalidatedOnEitherEndpointMutation(t *testing.T) {
 	eShort2 := New(ctl)
 	eShort2.cursor = false
 	eShort2.ctx = ctxShort2
-	if err := eShort2.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, 100, 100, 600, 100); err == nil {
+	if err := eShort2.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileA, upload, nil, nil, 100, 100, 600, 100); err == nil {
 		t.Fatal("retrying fileA after source window mutated reused old payment approval")
 	}
 }
@@ -1323,5 +1342,82 @@ func TestCrossDragClearsStaleMacInterruptFlag(t *testing.T) {
 	}
 	if tapStarts.Load() != 1 || tapEnds.Load() != 1 {
 		t.Fatalf("tap lifecycle mismatch: starts=%d ends=%d, want 1/1", tapStarts.Load(), tapEnds.Load())
+	}
+}
+
+// TestCrossDragPaymentBindingIncludesRowWordsAndRole verifies that cross-window payment
+// confirmations bind to BOTH endpoints' row text, control role, and web frame chain so that
+// a late approval for one list row ("Order 1") cannot match a retry after the page recycles
+// the same element ID and button label ("Upload") for another row ("Order 2"), nor when the
+// control's role or source row text changes.
+func TestCrossDragPaymentBindingIncludesRowWordsAndRole(t *testing.T) {
+	origURLs, origURL, origTree, origChrom, origAsk := webURLsOf, webURLOf, treeOf, crossChromium, askPaymentScoped
+	t.Cleanup(func() {
+		webURLsOf, webURLOf, treeOf, crossChromium, askPaymentScoped = origURLs, origURL, origTree, origChrom, origAsk
+	})
+
+	ctl := withRules(t, `{"allow": ["com.apple.finder", "com.google.Chrome"], "confirm_risky": true}`)
+	e := New(ctl)
+	e.cursor = false
+
+	src := target{app: platform.App{PID: 101, Name: "Finder", BundleID: "com.apple.finder", Path: "/System/Library/CoreServices/Finder.app"}, win: platform.Window{ID: 11, Title: "Files"}}
+	dst := target{app: platform.App{PID: 202, Name: "Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}, win: platform.Window{ID: 22, Title: "Checkout"}}
+	fileNode := &platform.Node{ID: 1, Role: "AXRow", Label: "receipt.pdf"}
+	uploadBtn := &platform.Node{ID: 7, Role: "AXButton", Label: "Upload", Web: true}
+	uploadGroup := &platform.Node{ID: 7, Role: "AXGroup", Label: "Upload", Web: true}
+
+	crossChromium = func(pid int) bool { return pid == dst.app.PID }
+	webURLsOf = func(pid int, _ uint32, _ int) []string {
+		if pid == dst.app.PID {
+			return []string{"https://shop.example/checkout"}
+		}
+		return nil
+	}
+	webURLOf = func(int, uint32, int) string { return "" }
+	treeOf = func(int, uint32, int, int, int) (*platform.Snapshot, error) { return &platform.Snapshot{}, nil }
+
+	var captured []control.RiskyScope
+	askPaymentScoped = func(_ *control.Controller, _ context.Context, _, _, _, _ string, scope control.RiskyScope, _ control.Aside) error {
+		captured = append(captured, scope)
+		return nil
+	}
+
+	srcRow1 := []string{"Receipt 1", "10 KB"}
+	srcRow2 := []string{"Receipt 2", "10 KB"}
+	order1 := []string{"Order 1", "$10", "Upload"}
+	order2 := []string{"Order 2", "$999", "Upload"}
+
+	call := func(dstNode *platform.Node, sWords, dWords []string) control.RiskyScope {
+		t.Helper()
+		before := len(captured)
+		if err := e.confirmCrossDragEndpoints("s1", src, dst, "com.apple.finder", "com.google.Chrome", false, fileNode, dstNode, sWords, dWords, 100, 100, 600, 100); err != nil {
+			t.Fatalf("confirmCrossDragEndpoints: %v", err)
+		}
+		if len(captured) != before+1 {
+			t.Fatalf("expected 1 scoped payment call, got %d", len(captured)-before)
+		}
+		return captured[len(captured)-1]
+	}
+
+	scOrder1 := call(uploadBtn, srcRow1, order1)
+	scOrder1Repeat := call(uploadBtn, srcRow1, order1)
+	scOrder2 := call(uploadBtn, srcRow1, order2)
+	scSrcRow2 := call(uploadBtn, srcRow2, order1)
+	scRoleChanged := call(uploadGroup, srcRow1, order1)
+
+	if scOrder1.Key != scOrder1Repeat.Key {
+		t.Fatalf("identical drag produced unstable keys: %q vs %q", scOrder1.Key, scOrder1Repeat.Key)
+	}
+	if scOrder1.Key == scOrder2.Key {
+		t.Fatalf("Order 1 and Order 2 with recycled ID/label produced identical key %q", scOrder1.Key)
+	}
+	if scOrder1.Key == scSrcRow2.Key {
+		t.Fatalf("different source row words produced identical key %q", scOrder1.Key)
+	}
+	if scOrder1.Key == scRoleChanged.Key {
+		t.Fatalf("changed node role (AXButton vs AXGroup) produced identical key %q", scOrder1.Key)
+	}
+	if !slices.Contains(scOrder1.Places, windowPlace(src)) || !slices.Contains(scOrder1.Places, windowPlace(dst)) || !slices.Contains(scOrder1.Places, webOf(dst.app)) {
+		t.Fatalf("scoped payment missing both endpoint places: %+v", scOrder1.Places)
 	}
 }

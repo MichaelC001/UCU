@@ -487,37 +487,154 @@ func TestConfirmPaymentScopedMutationWithdrawAndPlainCacheKept(t *testing.T) {
 		t.Fatal("scoped payment succeeded despite destination web mutation while waiting")
 	}
 
-	// 4. Approve scopeA: scopeB must still ask; mutating source clears scopeA's stored grant;
-	// plain ConfirmPayment's 10m cache remains valid throughout.
-	doneAllow := make(chan error, 1)
-	go func() {
-		doneAllow <- c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil)
-	}()
+	// 4. Create an unconsumed late approval for scopeA (caller returns after callWait, then
+	// user allows): scopeB must NOT consume it, mutating source must clear it so scopeA must
+	// re-prompt, while plain ConfirmPayment's 10m cache remains valid throughout.
+	oldWait := callWait
+	callWait = 50 * time.Millisecond
+	t.Cleanup(func() { callWait = oldWait })
+	if err := c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil); err == nil {
+		t.Fatal("initial scoped payment call did not wait for answer")
+	}
 	openedAllow := nextEventOf(t, sub, "request.opened")
 	b.next(t)
 	if err := c.Respond(Answer{ID: openedAllow.Request.ID, Action: "allow"}); err != nil {
 		t.Fatalf("respond scoped allow: %v", err)
 	}
 	nextEventOf(t, sub, "request.closed")
-	if err := returned(t, doneAllow, "approved scoped payment"); err != nil {
-		t.Fatalf("approved scoped payment failed: %v", err)
-	}
 
-	ctxB, cancelB := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancelB()
-	if err := c.ConfirmPaymentScoped(ctxB, "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeB, nil); err == nil {
-		t.Fatal("different drag item scopeB reused scopeA's scoped payment approval")
+	// Trying scopeB while scopeA's late approval sits unconsumed must still prompt.
+	if err := c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeB, nil); err == nil {
+		t.Fatal("different drag item scopeB reused scopeA's unconsumed scoped payment approval")
 	}
+	openedB := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	_ = c.Respond(Answer{ID: openedB.Request.ID, Action: "block"})
+	nextEventOf(t, sub, "request.closed")
 
+	// Mutating source clears scopeA's unconsumed late approval so retrying scopeA must ask again.
 	c.InvalidateRisky(srcPlace)
-	ctxA2, cancelA2 := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancelA2()
-	if err := c.ConfirmPaymentScoped(ctxA2, "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil); err == nil {
-		t.Fatal("scopeA reused its payment approval after source window mutated")
+	if err := c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scopeA, nil); err == nil {
+		t.Fatal("scopeA reused its unconsumed payment approval after source window mutated")
 	}
+	openedA2 := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	_ = c.Respond(Answer{ID: openedA2.Request.ID, Action: "block"})
+	nextEventOf(t, sub, "request.closed")
 
 	// Plain ConfirmPayment cache is still valid (not invalidated by cross-drag scoped mutations).
 	if err := c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", []string{dstApp}, nil); err != nil {
 		t.Fatalf("plain ConfirmPayment 10-minute cache was unexpectedly cleared: %v", err)
+	}
+}
+
+// ConfirmPaymentScoped grants a single use: when two identical cross-window drags wait on the
+// same payment card concurrently, one "allow" must let at most one of them proceed. A late
+// approval arriving with no waiter left must still be consumable once by the next retry (and
+// not twice), while plain ConfirmPayment's 10-minute cache remains unchanged.
+func TestConfirmPaymentScopedSingleUseAcrossConcurrentWaiters(t *testing.T) {
+	b := fakeBanners(t)
+	oldWait := callWait
+	callWait = 50 * time.Millisecond
+	t.Cleanup(func() { callWait = oldWait })
+
+	c := New()
+	const srcApp = "com.apple.finder"
+	const dstApp = "com.google.Chrome"
+	c.statusAction("allow", srcApp)
+	c.statusAction("allow", dstApp)
+	sub := c.Subscribe(nil)
+	defer c.Unsubscribe(sub)
+	nextEventOf(t, sub, "snapshot")
+
+	scope := RiskyScope{
+		Subjects: []string{srcApp, dstApp},
+		Key:      "from:finder:11:1:AXRow::invoice.pdf:Order 1\x00to:chrome:22:7:AXButton::Upload:Order 1",
+		Places:   []string{"app:" + srcApp + ":11", "app:" + dstApp + ":22", "web:" + dstApp},
+	}
+
+	// 1. Two concurrent identical calls share one payment card: one allow must admit only ONE.
+	done1 := make(chan error, 1)
+	done2 := make(chan error, 1)
+	go func() {
+		done1 <- c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scope, nil)
+	}()
+	opened := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	// Start second identical call while the first is still waiting on the open card.
+	go func() {
+		done2 <- c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scope, nil)
+	}()
+	// Wait until the second call has joined the same pending request.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		r := c.waiting[opened.Request.ID]
+		waiters := 0
+		if r != nil {
+			waiters = r.waiters
+		}
+		c.mu.Unlock()
+		if waiters >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := c.Respond(Answer{ID: opened.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond allow: %v", err)
+	}
+	nextEventOf(t, sub, "request.closed")
+	err1 := returned(t, done1, "concurrent waiter 1")
+	err2 := returned(t, done2, "concurrent waiter 2")
+	passed := 0
+	if err1 == nil {
+		passed++
+	}
+	if err2 == nil {
+		passed++
+	}
+	if passed != 1 {
+		t.Fatalf("concurrent payment waiters passed=%d (err1=%v err2=%v), want exactly 1", passed, err1, err2)
+	}
+
+	// 2. Late approval with no waiter left: next retry consumes it ONCE, second retry asks again.
+	if err := c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scope, nil); err == nil {
+		t.Fatal("first call after single-use approval did not wait for a new answer")
+	}
+	opened2 := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	if err := c.Respond(Answer{ID: opened2.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond late allow: %v", err)
+	}
+	nextEventOf(t, sub, "request.closed")
+	if err := c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scope, nil); err != nil {
+		t.Fatalf("first retry after late approval failed: %v", err)
+	}
+	if err := c.ConfirmPaymentScoped(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", scope, nil); err == nil {
+		t.Fatal("second retry reused an already-consumed late scoped payment approval")
+	}
+	opened3 := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	_ = c.Respond(Answer{ID: opened3.Request.ID, Action: "block"})
+	nextEventOf(t, sub, "request.closed")
+
+	// 3. Plain ConfirmPayment still allows repeated actions for 10 minutes after one allow.
+	doneP := make(chan error, 1)
+	go func() {
+		doneP <- c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", []string{dstApp}, nil)
+	}()
+	openedP := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	if err := c.Respond(Answer{ID: openedP.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond plain allow: %v", err)
+	}
+	nextEventOf(t, sub, "request.closed")
+	if err := returned(t, doneP, "plain payment"); err != nil {
+		t.Fatalf("plain payment failed: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/Google Chrome.app", []string{dstApp}, nil); err != nil {
+			t.Fatalf("plain payment reuse #%d failed: %v", i+1, err)
+		}
 	}
 }
