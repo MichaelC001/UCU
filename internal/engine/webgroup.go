@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -52,6 +53,18 @@ func keepTab(session string, opened browser.Opened) string {
 		return "; putting it in your tab group failed: " + opened.GroupError
 	}
 	return ""
+}
+
+// openedBy reports whether the session opened the tab (keepTab).
+func openedBy(session string, tab int) bool {
+	v, ok := webSessions.Load(session)
+	if !ok {
+		return false
+	}
+	s := v.(*sessionTabs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.opened, tab)
 }
 
 // newTabsNote tells the agent about the tabs a click or typing opened, which stay in the

@@ -40,7 +40,7 @@ var webStaged = struct {
 func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, error) {
 	pid := e.Browser.PIDOf(at.TabID)
 	before, _ := platform.Windows(pid)
-	s, err := e.web(session).Stage(at, e.tabGroup(session))
+	s, err := e.web(session).Stage(at, e.tabGroup(session), openedBy(session, at.TabID))
 	if err != nil {
 		if browser.Code(err) == "not_own" {
 			err = fmt.Errorf("tab %d is the user's, and it is not moved out of their window: it can be pictured only while its window shows it. "+

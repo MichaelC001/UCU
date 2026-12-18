@@ -119,7 +119,15 @@ func PrepareKey(pid int, text bool) (int, error) {
 		return 0, errors.New("the window no longer takes keys")
 	}
 	forInput(h)
-	focusPage(h.root())
+	root := h.root()
+	above, _, _ := procGetWindow.Call(uintptr(root), gwHwndPrev)
+	focusPage(root)
+	// A window given the focus becomes its thread's active one, which Windows raises over every
+	// other: a browser window kept behind the user's for an agent came up over their Notepad at
+	// each key (Windows 11, 2026-12-18). It goes back under the window it was under.
+	if now, _, _ := procGetWindow.Call(uintptr(root), gwHwndPrev); above != 0 && now != above {
+		procSetWindowPos.Call(uintptr(root), above, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+	}
 	if text {
 		readyForChars(h)
 	} else {

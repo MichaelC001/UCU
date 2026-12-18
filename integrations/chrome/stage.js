@@ -21,9 +21,9 @@ async function stageOf(tab) {
  * is, so that the page is laid out as there and the user's window hides it. fresh: the window
  * was just made.
  */
-export async function stage(tab, groupId) {
+export async function stage(tab, groupId, opened) {
   if (await stageOf(tab)) return { windowId: tab.windowId, fresh: false };
-  if (groupId == null || tab.groupId !== groupId) {
+  if (!opened && (groupId == null || tab.groupId !== groupId)) {
     throw new CommandError("not_own", "the tab is not one this session opened");
   }
   const from = await chrome.windows.get(tab.windowId);
