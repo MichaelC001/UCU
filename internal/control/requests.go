@@ -306,7 +306,7 @@ func (c *Controller) end(r *pending, choice int, reason string) bool {
 	if r.saveErr != nil {
 		saveErr = r.saveErr.Error()
 		if reason == "answered_on_mac" {
-			go c.notifySaveError(r.subjectName, r.saveErr)
+			go c.notifySaveError(r.subjectName, action, r.saveErr)
 		}
 	}
 	waiting := r.waiters > 0
@@ -317,13 +317,17 @@ func (c *Controller) end(r *pending, choice int, reason string) bool {
 	return true
 }
 
-func (c *Controller) notifySaveError(subject string, err error) {
+func (c *Controller) notifySaveError(subject, action string, err error) {
 	if subject == "" {
 		subject = l10n.T("this item")
 	}
+	msg := l10n.F("Your choice for %s applies to this session only (%v).", subject, err)
+	if action == "deny" {
+		msg = l10n.F("Your refusal for %s lasts 10 minutes only (%v).", subject, err)
+	}
 	spec := promptSpec(
 		l10n.T("Could not save setting"),
-		l10n.F("Your choice for %s applies to this session only (%v).", subject, err),
+		msg,
 		"exclamationmark.triangle.fill", "ucu", "yellow",
 		[]button{{id: "ok", label: l10n.T("OK"), style: "primary"}}, 0, 0,
 	)

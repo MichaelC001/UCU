@@ -569,3 +569,130 @@ func TestWebDragDestinationAndAncestorPaymentConfirm(t *testing.T) {
 		t.Fatal("emptyTab should match Edge new tab and reject Edge settings")
 	}
 }
+
+func TestWebTabsAndFramesBlockTrailingDotDeniedSite(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:*"], "deny": ["site:https://bank.example"]}`)
+	e := New(ctl)
+	e.cursor = false
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tabs":
+			return map[string]any{"tabs": []map[string]any{
+				{"tabId": 1, "title": "Secret Bank", "url": "https://bank.example./balance", "origin": "https://bank.example."},
+				{"tabId": 2, "title": "Docs", "url": "https://docs.example/page", "origin": "https://docs.example"},
+			}}
+		case "tab":
+			return map[string]any{
+				"tabId": 2, "title": "Docs", "url": "https://docs.example/page", "origin": "https://docs.example",
+				"frames": []string{"https://bank.example.", "https://widget.example"},
+			}
+		}
+		return map[string]any{"done": true}
+	})
+
+	r := e.webTabs("s1", webTabsArgs{})
+	if strings.Contains(r.Text, "Secret Bank") || strings.Contains(r.Text, "bank.example") {
+		t.Fatalf("denied trailing-dot tab leaked in browser_tabs: %s", r.Text)
+	}
+	at, _, err := e.tabAt("s1", 2)
+	if err != nil {
+		t.Fatalf("tabAt: %v", err)
+	}
+	if !slices.Contains(at.Kept, "https://bank.example.") || slices.Contains(at.Frames, "https://bank.example.") {
+		t.Fatalf("denied trailing-dot frame not kept out: kept=%v frames=%v", at.Kept, at.Frames)
+	}
+}
+
+func TestWebConfirmChecksEveryPaymentPageInChain(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:*"], "confirm_risky": true}`)
+	e := New(ctl)
+	e.cursor = false
+	// Confirm outer checkout page first so it sits in the 10-minute payment cache.
+	sub := ctl.Subscribe(nil)
+	defer ctl.Unsubscribe(sub)
+	<-sub.C // snapshot
+
+	at := browser.At{
+		TabID:        3,
+		ExpectOrigin: "https://shop.example",
+		FrameURLs:    []string{"https://shop.example/checkout", "https://cashier.other/pay"},
+	}
+	// Pre-allow outer checkout page via a real ConfirmPayment call answered "allow".
+	doneOuter := make(chan error, 1)
+	go func() {
+		doneOuter <- ctl.ConfirmPayment(context.Background(), "s1", "", "shop.example/checkout", "", nil)
+	}()
+	ev := <-sub.C
+	if ev.Type != "request.opened" {
+		t.Fatalf("outer event = %+v", ev)
+	}
+	if err := ctl.Respond(control.Answer{ID: ev.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond outer: %v", err)
+	}
+	if err := <-doneOuter; err != nil {
+		t.Fatalf("outer payment confirm failed: %v", err)
+	}
+	<-sub.C // request.closed
+
+	// Now webAskVerb across [outer, inner] must still prompt for inner cashier.other/pay.
+	doneInner := make(chan error, 1)
+	go func() {
+		_, err := e.webAskVerb("s1", at, "click", "Continue", "click Continue", at.FrameURLs...)
+		doneInner <- err
+	}()
+	select {
+	case ev = <-sub.C:
+		if ev.Type != "request.opened" || !strings.Contains(ev.Request.Body, "cashier.other/pay") {
+			t.Fatalf("expected payment prompt for inner cashier.other/pay, got %+v", ev)
+		}
+		_ = ctl.Respond(control.Answer{ID: ev.Request.ID, Action: "block"})
+		if err := <-doneInner; err == nil {
+			t.Fatal("expected inner payment prompt block to return error")
+		}
+	case err := <-doneInner:
+		t.Fatalf("inner payment page was skipped after outer was cached (err=%v)", err)
+	}
+}
+
+func TestWebDragConfirmsDropPointByOffset(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": true}`)
+	e := New(ctl)
+	e.cursor = false
+	var titles []string
+	origAsk := askRisky
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, title, _, _ string, _ control.Aside) error {
+		titles = append(titles, title)
+		return errors.New("cancelled")
+	}
+	t.Cleanup(func() { askRisky = origAsk })
+
+	pressed := false
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tab":
+			return map[string]any{"tabId": 3, "url": "https://shop.example/board", "origin": "https://shop.example"}
+		case "name":
+			return map[string]any{"name": "Note 1", "url": "https://shop.example/board", "kind": "div"}
+		case "spots":
+			return map[string]any{
+				"from":   map[string]any{"x": 100, "y": 100},
+				"to":     map[string]any{"x": 300, "y": 100},
+				"width":  800,
+				"height": 600,
+				"drop":   map[string]any{"name": "Delete zone", "url": "https://shop.example/board", "kind": "div"},
+			}
+		case "press":
+			pressed = true
+			return map[string]any{"done": true}
+		}
+		return map[string]any{"done": true}
+	})
+
+	r := e.webPressIn("s1", 3, webPress{from: 1, dx: 200, dy: 0, mode: modePage, reach: true, verb: "Dragged element 1"})
+	if !r.IsError || pressed {
+		t.Fatalf("expected offset drag onto Delete zone to be cancelled before press; isError=%v pressed=%v text=%s", r.IsError, pressed, r.Text)
+	}
+	if len(titles) != 1 || !strings.Contains(titles[0], "Delete zone") {
+		t.Fatalf("expected risky confirmation for drop point, got titles=%v", titles)
+	}
+}

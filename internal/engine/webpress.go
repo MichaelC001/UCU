@@ -96,10 +96,10 @@ func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
 		letBe, before = e.guardBrowser(tab)
 		web := e.webWatching(session, before)
 		if w.mode == modePage {
-			pressed, hidden, err = e.webPressPage(web, session, at, w)
+			pressed, hidden, err = e.webPressPage(web, session, at, tab, w, &agreed)
 			method = "events made in the page"
 		} else {
-			method, err = e.webPressWindow(web, session, at, w)
+			method, err = e.webPressWindow(web, session, at, tab, w, &agreed)
 		}
 		if !agreed.again(err, at.Expect, try) {
 			break
@@ -151,10 +151,17 @@ func onScreen(p press, s browser.Spots, v browserView) press {
 
 // webPressPage has the extension make the press in the page; hidden is whether the tab was
 // not showing.
-func (e *Engine) webPressPage(web browser.Calls, session string, at browser.At, w webPress) (pressed browser.Pressed, hidden bool, err error) {
+func (e *Engine) webPressPage(web browser.Calls, session string, at browser.At, tab browser.TabNow, w webPress, agreed *webAgreed) (pressed browser.Pressed, hidden bool, err error) {
 	spots, err := web.Spots(at, w.from, w.to, w.dx, w.dy, w.reach, false)
 	if err != nil {
 		return browser.Pressed{}, false, err
+	}
+	if w.moves() && needsDropConfirm(w, at.ExpectTo, spots.Drop) {
+		dropAgreed, err := e.webConfirmDrop(session, at, tab, spots.Drop)
+		*agreed = mergeAgreed(*agreed, dropAgreed)
+		if err != nil {
+			return browser.Pressed{}, false, err
+		}
 	}
 	p := w.path(spots)
 	// The cursor shows the press where the user can see the page.
@@ -169,18 +176,41 @@ func (e *Engine) webPressPage(web browser.Calls, session string, at browser.At, 
 		path[i] = browser.PagePoint{X: q.X, Y: q.Y, At: q.At}
 	}
 	var end *browser.DragEnd
-	if w.to != 0 {
-		end = &browser.DragEnd{To: w.to, X: spots.To.X - w.dx, Y: spots.To.Y - w.dy}
+	if w.to != 0 || (w.moves() && spots.Drop != nil) {
+		end = &browser.DragEnd{Expect: at.ExpectTo, Drop: spots.Drop}
+		if w.to != 0 {
+			end.To, end.X, end.Y = w.to, spots.To.X-w.dx, spots.To.Y-w.dy
+		}
 	}
 	pressed, err = web.Press(at, w.from, path, p.up, w.reach, end, e.tabGroup(session))
 	return pressed, !spots.Visible, err
+}
+
+func needsDropConfirm(w webPress, expectTo, drop *browser.Subject) bool {
+	if drop == nil {
+		return false
+	}
+	if w.to == 0 || w.dx != 0 || w.dy != 0 || expectTo == nil {
+		return true
+	}
+	return drop.Name != expectTo.Name || drop.URL != expectTo.URL
+}
+
+func sameDrop(a, b *browser.Subject) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Name == b.Name && a.Kind == b.Kind && a.URL == b.URL
 }
 
 // webPressWindow presses through the browser's window: the tab is shown for the press and
 // the one its window showed is put back after. What gets the press is whatever is under the
 // point then, so it is looked at again right before: that the window still shows the tab,
 // the element is what the user was asked about, where it was, and nothing lies over it.
-func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At, w webPress) (string, error) {
+func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At, tab browser.TabNow, w webPress, agreed *webAgreed) (string, error) {
 	before, err := web.Show(at)
 	if err != nil {
 		return "", err
@@ -222,6 +252,13 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 	if err != nil {
 		return "", err
 	}
+	if w.moves() && needsDropConfirm(w, at.ExpectTo, spots.Drop) {
+		dropAgreed, err := e.webConfirmDrop(session, at, tab, spots.Drop)
+		*agreed = mergeAgreed(*agreed, dropAgreed)
+		if err != nil {
+			return "", err
+		}
+	}
 	if v.win.ID != t.win.ID {
 		return "", errors.New("the tab is in another window than before, so nothing was pressed")
 	}
@@ -237,7 +274,7 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 				return err
 			}
 			off := func(a, b browser.PagePoint) bool { return math.Hypot(a.X-b.X, a.Y-b.Y) > 2 }
-			if v.win.ID != t.win.ID || v.win.X != t.win.X || v.win.Y != t.win.Y || off(now.From, spots.From) || off(now.To, spots.To) || now.Origin != spots.Origin || now.Zoom != spots.Zoom || now.Scale != spots.Scale {
+			if v.win.ID != t.win.ID || v.win.X != t.win.X || v.win.Y != t.win.Y || off(now.From, spots.From) || off(now.To, spots.To) || now.Origin != spots.Origin || now.Zoom != spots.Zoom || now.Scale != spots.Scale || !sameDrop(now.Drop, spots.Drop) {
 				return errors.New("the page or its window moved, so nothing was pressed")
 			}
 		}

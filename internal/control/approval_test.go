@@ -357,3 +357,57 @@ func TestAlwaysSaveFailureReportsEffectiveAction(t *testing.T) {
 		t.Fatalf("approval for this session failed: %v", err)
 	}
 }
+
+func TestTrailingDotSiteCannotBypassDeny(t *testing.T) {
+	t.Setenv("UCU_HOME", t.TempDir())
+	if err := os.WriteFile(configPath(), []byte(`{"allow":["site:*"],"deny":["site:https://bank.example","site:https://legacy.example.","site:*.corp.example."]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New()
+	for _, id := range []string{
+		"site:https://bank.example.",
+		"site:https://bank.example.:443",
+		"site:https://legacy.example",
+		"site:https://legacy.example.",
+		"site:https://pay.corp.example",
+		"site:https://pay.corp.example.",
+	} {
+		if !c.Denied(id) || !c.Refused("s1", id) || c.Allowed("s1", id) {
+			t.Errorf("site %q bypassed denial: denied=%v refused=%v allowed=%v", id, c.Denied(id), c.Refused("s1", id), c.Allowed("s1", id))
+		}
+	}
+}
+
+func TestAlwaysDenySaveFailureNoticeMentionsTenMinutes(t *testing.T) {
+	t.Setenv("UCU_HOME", t.TempDir())
+	if err := os.WriteFile(configPath(), []byte(`{"allow": [`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	show, hide, room := showPrompt, hidePrompt, bannerRoom
+	t.Cleanup(func() { showPrompt, hidePrompt, bannerRoom = show, hide, room })
+	bannerRoom = func() float64 { return 1e6 }
+	hidePrompt = func(string) {}
+	notices := make(chan platform.PromptSpec, 4)
+	first := true
+	showPrompt = func(spec platform.PromptSpec, _ float64) int {
+		if first {
+			first = false
+			return 0 // deny_always on Mac
+		}
+		notices <- spec
+		return 0
+	}
+
+	c := New()
+	if err := c.Approve(context.Background(), "s1", "test", Subject{ID: "com.example.app", Name: "Example"}); err == nil {
+		t.Fatal("expected refusal error")
+	}
+	select {
+	case spec := <-notices:
+		if !strings.Contains(spec.Message, "10 minutes") {
+			t.Fatalf("save failure notice for always deny = %q, want mention of 10 minutes", spec.Message)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected save failure notice banner")
+	}
+}

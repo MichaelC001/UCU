@@ -55,7 +55,7 @@ func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, 
 }
 
 // webConfirmDrag confirms both the dragged element and, when given, the drop target.
-// at.Expect stays bound to from, which the extension checks before pressing.
+// at.Expect binds from and at.ExpectTo binds to, so the extension rejects stale/renamed targets.
 func (e *Engine) webConfirmDrag(session string, at *browser.At, tab browser.TabNow, from, to int) (agreed webAgreed, err error) {
 	fromSub, err := e.web(session).Subject(*at, from)
 	if err != nil {
@@ -71,6 +71,7 @@ func (e *Engine) webConfirmDrag(session string, at *browser.At, tab browser.TabN
 		fromSub.About = nil
 	}
 	at.Expect = &fromSub
+	at.ExpectTo = nil
 	if err != nil || to == 0 {
 		return agreed, err
 	}
@@ -83,17 +84,40 @@ func (e *Engine) webConfirmDrag(session string, at *browser.At, tab browser.TabN
 		toWhat += fmt.Sprintf(" in %q", clip(*toSub.About, 120))
 	}
 	toAgreed, err := e.webAskVerb(session, *at, "drag to", toSub.Name, toWhat, toSub.URL)
-	if toAgreed.asked {
-		agreed.asked = true
-		if toAgreed.label != "" {
-			if agreed.label != "" {
-				agreed.label += " " + toAgreed.label
-			} else {
-				agreed.label = toAgreed.label
-			}
+	if !toAgreed.asked {
+		toSub.About = nil
+	}
+	at.ExpectTo = &toSub
+	agreed = mergeAgreed(agreed, toAgreed)
+	return agreed, err
+}
+
+// webConfirmDrop confirms the actual element lying under the resolved drop point (for drags
+// with dx/dy offsets, or where another element sits at the drop coordinates).
+func (e *Engine) webConfirmDrop(session string, at browser.At, tab browser.TabNow, drop *browser.Subject) (webAgreed, error) {
+	if drop == nil {
+		return webAgreed{}, nil
+	}
+	what := fmt.Sprintf("drag to %q on %s", clip(drop.Name, 40), drop.URL)
+	if drop.About != nil && *drop.About != "" {
+		what += fmt.Sprintf(" in %q", clip(*drop.About, 120))
+	}
+	return e.webAskVerb(session, at, "drag to", drop.Name, what, drop.URL)
+}
+
+func mergeAgreed(a, b webAgreed) webAgreed {
+	if !b.asked {
+		return a
+	}
+	a.asked = true
+	if b.label != "" {
+		if a.label != "" {
+			a.label += " " + b.label
+		} else {
+			a.label = b.label
 		}
 	}
-	return agreed, err
+	return a
 }
 
 // again is whether an action that failed as its element had turned into something else is
@@ -132,10 +156,14 @@ func (e *Engine) webAskVerb(session string, at browser.At, verb, name, what stri
 			return agreed, err
 		}
 	}
+	seen := map[string]bool{}
 	for _, address := range addresses {
-		if _, page := webRisk("", address); page != "" {
+		if _, page := webRisk("", address); page != "" && !seen[page] {
+			seen[page] = true
 			agreed.asked = true
-			return agreed, e.heard(time.Now(), e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, nil))
+			if err := e.heard(time.Now(), e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, nil)); err != nil {
+				return agreed, err
+			}
 		}
 	}
 	return agreed, nil

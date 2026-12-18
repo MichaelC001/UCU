@@ -72,6 +72,8 @@ type At struct {
 	// Expect is what the element to act on was when the daemon judged the action: should it be
 	// something else by then, nothing is done (Changed).
 	Expect *Subject `json:"expect,omitempty"`
+	// ExpectTo is the expected drag destination element when dragging to an element.
+	ExpectTo *Subject `json:"expectTo,omitempty"`
 	// Sites are the sites that have to be approved still when the command goes out.
 	Sites []string `json:"-"`
 	// FrameURLs are the full URLs from the tab down to DocumentID, for payment-page checks.
@@ -443,6 +445,7 @@ type PagePoint struct {
 type Spots struct {
 	From    PagePoint `json:"from"`
 	To      PagePoint `json:"to"`
+	Drop    *Subject  `json:"drop,omitempty"` // element currently under To
 	Width   float64   `json:"width"`
 	Height  float64   `json:"height"`
 	Inner   bool      `json:"inner"` // a control inside the element takes a press anywhere in it
@@ -479,11 +482,13 @@ type Pressed struct {
 	Changed     bool `json:"changed"`
 }
 
-// DragEnd is the element a path was laid to, with its middle then.
+// DragEnd is the element and/or drop target a path was laid to.
 type DragEnd struct {
-	To int     `json:"to"`
-	X  float64 `json:"x"`
-	Y  float64 `json:"y"`
+	To     int      `json:"to,omitempty"`
+	X      float64  `json:"x,omitempty"`
+	Y      float64  `json:"y,omitempty"`
+	Expect *Subject `json:"expect,omitempty"`
+	Drop   *Subject `json:"drop,omitempty"`
 }
 
 // Press presses an element along a path of page points with events made in the page, and

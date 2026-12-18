@@ -533,7 +533,7 @@ const handlers = {
       // even when force skipped ordinary cover checks.
       part = await requireReachable(args, true, true);
     }
-    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect }]);
+    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect, expectTo: args.expectTo }]);
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { ...spots, visible: false };
     const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);

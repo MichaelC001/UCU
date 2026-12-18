@@ -177,6 +177,7 @@ func (c *Controller) SetPaused(p bool) {
 // Approve asks the user before an agent first sees or operates an app, a site or the
 // whole screen. "Always" answers hold for every agent; the others for this session.
 func (c *Controller) Approve(ctx context.Context, session, client string, s Subject) error {
+	s.ID = canonicalID(s.ID)
 	key := session + "|" + s.ID
 	rejoined := false
 	for {
@@ -341,6 +342,7 @@ func (c *Controller) EndSession(session string) {
 // Allowed reports an approval the user already gave, for good or for this session,
 // without asking. It decides which browser tabs an agent gets to see at all.
 func (c *Controller) Allowed(session, id string) bool {
+	id = canonicalID(id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reload()
@@ -349,6 +351,7 @@ func (c *Controller) Allowed(session, id string) bool {
 
 // Denied reports whether the user lets no agent use an app, whatever else they allowed.
 func (c *Controller) Denied(id string) bool {
+	id = canonicalID(id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reload()
@@ -358,6 +361,7 @@ func (c *Controller) Denied(id string) bool {
 // Refused reports whether the user keeps a session out of an app: for good, or with the no
 // they just gave it.
 func (c *Controller) Refused(session, id string) bool {
+	id = canonicalID(id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reload()

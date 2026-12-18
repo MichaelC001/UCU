@@ -156,6 +156,7 @@
 "Done" = "完成";
 "Could not save setting" = "无法保存设置";
 "Your choice for %s applies to this session only (%v)." = "对 %s 的选择仅对本次会话生效（%v）。";
+"Your refusal for %s lasts 10 minutes only (%v)." = "对 %s 的拒绝仅在 10 分钟内生效（%v）。";
 "this item" = "此项";
 "OK" = "好";
 

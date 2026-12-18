@@ -451,7 +451,9 @@ export function coverOf(expectOrigin, number, index, at, iframesOnly = false) {
     if (!best || stray < best.stray) best = { stray, spot };
     if (stray === 0) break;
   }
-  if (best?.stray === 2) best.spot = edges.find((spot) => !coverAt(spot) && strays(spot) === 0) ?? spots[0];
+  if (best?.stray === 2) {
+    best.spot = edges.find((spot) => !coverAt(spot) && strays(spot) === 0) ?? (!coverAt(spots[0]) ? spots[0] : best.spot);
+  }
   if (best) {
     if (iframesOnly) return { done: true, spot: best.spot.part, ...(point ?? {}) };
     const inner = best.stray === 2 && strays(best.spot) === 2;
@@ -487,10 +489,22 @@ export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
   };
   first.el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const start = place(first.el, part);
-  const end = to ? __ucu.byId.get(to) : null;
-  if (to && !end?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+  let end = null;
+  if (to) {
+    const destCheck = ask?.expectTo ? __ucu.action(to, { call: "", expect: ask.expectTo }) : null;
+    if (destCheck?.error) return destCheck;
+    end = destCheck ? destCheck.el : __ucu.byId.get(to);
+    if (!end?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+  }
   const b = end ? place(end, { x: 0.5, y: 0.5 }) : start;
-  return { from: start, to: { x: b.x + dx, y: b.y + dy }, width: innerWidth, height: innerHeight };
+  const dest = { x: b.x + dx, y: b.y + dy };
+  let drop = null;
+  if (to || dx || dy) {
+    let hit = document.elementFromPoint(dest.x, dest.y);
+    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(dest.x, dest.y)) && inner !== hit; ) hit = inner;
+    if (hit && hit.nodeType === Node.ELEMENT_NODE) drop = __ucu.subject(hit);
+  }
+  return { from: start, to: dest, drop, width: innerWidth, height: innerHeight };
 }
 
 /**
@@ -508,10 +522,32 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
   const begun = globalThis.__ucu?.action(number, ask) ?? { error: "stale_element", message: `element ${number} is gone; read the page again` };
   if (begun.error) return begun;
   const { el, still } = begun;
-  if (end?.to) {
-    const rect = __ucu.byId.get(end.to)?.getBoundingClientRect();
-    if (!rect || Math.hypot(rect.left + rect.width / 2 - end.x, rect.top + rect.height / 2 - end.y) > 2) return { error: "changed", message: `element ${end.to}, where the drag was to end, has moved or is gone` };
-  }
+  const dropAt = (p) => {
+    let hit = document.elementFromPoint(p.x, p.y);
+    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(p.x, p.y)) && inner !== hit; ) hit = inner;
+    return hit && hit.nodeType === Node.ELEMENT_NODE ? __ucu.subject(hit) : null;
+  };
+  const checkDrop = () => {
+    if (end?.to) {
+      if (end.expect) {
+        const destCheck = __ucu.action(end.to, { call: "", expect: end.expect });
+        if (destCheck.error) return destCheck;
+      }
+      const rect = __ucu.byId.get(end.to)?.getBoundingClientRect();
+      if (!rect || Math.hypot(rect.left + rect.width / 2 - end.x, rect.top + rect.height / 2 - end.y) > 2) {
+        return { error: "changed", message: `element ${end.to}, where the drag was to end, has moved or is gone` };
+      }
+    }
+    if (end?.drop && path.length > 0) {
+      const now = dropAt(path.at(-1));
+      if (!now || now.name !== end.drop.name || now.kind !== end.drop.kind || now.url !== end.drop.url) {
+        return { error: "changed", message: "what the drag would drop onto has changed" };
+      }
+    }
+    return null;
+  };
+  const badEnd = checkDrop();
+  if (badEnd) return badEnd;
   __ucu.watch();
 
   // Chrome runs a hidden tab's timers at most once a second, so the wait yields through a
@@ -598,8 +634,15 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
   if (cancelled()) return letGo();
 
   if (dragging) {
-    if (accepted) fire(over, DragEvent, "drop", drag(last));
-    else if (over) fire(over, DragEvent, "dragleave", drag(last));
+    if (accepted) {
+      const dropErr = checkDrop();
+      if (dropErr) {
+        if (over) fire(over, DragEvent, "dragleave", drag(last));
+        fire(source, DragEvent, "dragend", drag(last));
+        return dropErr;
+      }
+      fire(over, DragEvent, "drop", drag(last));
+    } else if (over) fire(over, DragEvent, "dragleave", drag(last));
     fire(source, DragEvent, "dragend", drag(last));
     await yieldOnce(); // what the page does with it shows
     return { done: true, dragAndDrop: true, dropped: accepted, changed: __ucu.seen.last > 0 };
