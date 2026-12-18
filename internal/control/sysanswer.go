@@ -237,7 +237,9 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password string) (o
 	}
 	grey := map[string]bool{} // buttons greyed out before: they say nothing about the check
 	for _, b := range d.Buttons {
-		grey[b.Title] = !b.Enabled
+		if b.Title != press { // the submit button may start disabled only because the field is empty
+			grey[b.Title] = !b.Enabled
+		}
 	}
 	if filled, _ := carryOut(d, func() error { return fillSystemInput(d, password) }); !filled {
 		return fillUnknown, false

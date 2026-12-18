@@ -590,3 +590,53 @@ func TestRetryAlwaysClearsPriorSaveError(t *testing.T) {
 		t.Fatalf("stale saveErr remained on request after successful retry: %v", req.saveErr)
 	}
 }
+
+// A password dialog whose submit button starts disabled while the password field is empty
+// (such as Touch ID -> Use Password on macOS) enables that button once filled, so seeing
+// it disable again after pressing must count as observed verification (sawBusy).
+func TestFillDialogObservesSubmitButtonThatStartedDisabled(t *testing.T) {
+	origFind, origFill, origPress := findSystemDialog, fillSystemInput, pressSystemButton
+	origStart := fillStartTimeout
+	t.Cleanup(func() {
+		findSystemDialog, fillSystemInput, pressSystemButton = origFind, origFill, origPress
+		fillStartTimeout = origStart
+	})
+	fillSystemInput = func(platform.SysDialog, string) error { return nil }
+	pressSystemButton = func(platform.SysDialog, string) error { return nil }
+	fillStartTimeout = 80 * time.Millisecond
+
+	// Initial reading has OK disabled (empty password field) and Cancel enabled.
+	initial := platform.SysDialog{
+		Window: 62, Owner: "coreautha", Secure: true,
+		Buttons: []platform.SysButton{{Title: "Cancel", Enabled: true}, {Title: "OK", Enabled: false}},
+	}
+	c := &Controller{}
+
+	// Case 1: OK disables while checking, then re-enables -> fillRejected.
+	polls := 0
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		polls++
+		if polls == 1 {
+			return initial, true // OK disabled during verification
+		}
+		enabled := initial
+		enabled.Buttons = []platform.SysButton{{Title: "Cancel", Enabled: true}, {Title: "OK", Enabled: true}}
+		return enabled, true
+	}
+	if got, sent := c.fillDialog(initial, "OK", "wrong"); !sent || got != fillRejected {
+		t.Fatalf("initially-disabled OK rejected: got (%d, %v), want (fillRejected=%d, true)", got, sent, fillRejected)
+	}
+
+	// Case 2: OK disables while checking, then dialog disappears -> fillAccepted.
+	polls = 0
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		polls++
+		if polls == 1 {
+			return initial, true // OK disabled during verification
+		}
+		return d, false
+	}
+	if got, sent := c.fillDialog(initial, "OK", "right"); !sent || got != fillAccepted {
+		t.Fatalf("initially-disabled OK accepted: got (%d, %v), want (fillAccepted=%d, true)", got, sent, fillAccepted)
+	}
+}
