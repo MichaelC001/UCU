@@ -173,7 +173,10 @@ func (a webAgreed) again(err error, is *browser.Subject, try int) bool {
 	return browser.Code(err) == browser.Changed && !a.asked && try < 3 && (is == nil || is.Kind != "password")
 }
 
-var askRisky = (*control.Controller).ConfirmRisky // a variable for tests
+var (
+	askRisky        = (*control.Controller).ConfirmRisky    // a variable for tests
+	invalidateRisky = (*control.Controller).InvalidateRisky // a variable for tests
+)
 
 // webAsk asks for what is known: the name of what is to be clicked, "" for none, what that is
 // in the agent's words, and the addresses of the tab and of the document that is in.
@@ -255,5 +258,5 @@ func (e *Engine) invalidateTab(tab int) {
 	if e.ctl == nil {
 		return
 	}
-	e.ctl.InvalidateRisky(tabPlace(tab), webOf(browserAppOf(e, tab)))
+	invalidateRisky(e.ctl, tabPlace(tab), webOf(browserAppOf(e, tab)))
 }

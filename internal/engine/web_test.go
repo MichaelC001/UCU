@@ -1502,3 +1502,74 @@ func TestInForegroundSkipsRestoreWhenUserActsDuringSettle(t *testing.T) {
 		})
 	}
 }
+
+// Retrying an offset browser_drag after the user approved the resolved drop target while away
+// must consume that drop approval before invalidating tab grants, rather than wiping tab grants
+// ahead of webConfirmDrop and prompting repeatedly.
+func TestWebDragOffsetLateDropApprovalNotClearedOnRetry(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": true}`)
+	e := New(ctl)
+	e.cursor = false
+
+	var order []string
+	origAsk, origInv := askRisky, invalidateRisky
+	t.Cleanup(func() { askRisky, invalidateRisky = origAsk, origInv })
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, _, _ string, scope control.RiskyScope, _ control.Aside) error {
+		order = append(order, "ask:"+scope.Key)
+		return nil
+	}
+	invalidateRisky = func(c *control.Controller, places ...string) {
+		order = append(order, "invalidate:"+strings.Join(places, ","))
+		origInv(c, places...)
+	}
+
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tab":
+			return map[string]any{"tabId": 7, "url": "https://shop.example/board", "origin": "https://shop.example"}
+		case "name":
+			return map[string]any{"name": "Item 1", "url": "https://shop.example/board"}
+		case "spots":
+			return map[string]any{
+				"width": 800, "height": 600, "visible": true,
+				"from": map[string]any{"x": 100, "y": 100},
+				"to":   map[string]any{"x": 300, "y": 100},
+				"drop": map[string]any{"name": "Delete", "url": "https://shop.example/board", "dropId": 42},
+			}
+		case "press":
+			order = append(order, "press")
+			return map[string]any{"done": true, "same": true, "dropped": true}
+		case "snapshot":
+			return map[string]any{"mode": "full"}
+		}
+		return map[string]any{"done": true}
+	})
+
+	if r := e.webDrag("s1", webDragArgs{TabID: 7, Element: 1, DX: 200, DY: 0}); r.IsError {
+		t.Fatalf("webDrag failed: %s", r.Text)
+	}
+	askIdx, invBeforeAsk, invAfterAsk, pressIdx := -1, false, false, -1
+	for i, ev := range order {
+		switch {
+		case strings.HasPrefix(ev, "ask:") && askIdx < 0:
+			askIdx = i
+		case strings.HasPrefix(ev, "invalidate:"):
+			if askIdx < 0 {
+				invBeforeAsk = true
+			} else if pressIdx < 0 {
+				invAfterAsk = true
+			}
+		case ev == "press" && pressIdx < 0:
+			pressIdx = i
+		}
+	}
+	if askIdx < 0 || pressIdx < 0 {
+		t.Fatalf("missing ask or press in order: %v", order)
+	}
+	if invBeforeAsk {
+		t.Fatalf("tab risky grants were invalidated BEFORE webConfirmDrop ran (would wipe late drop approval on retry): %v", order)
+	}
+	if !invAfterAsk {
+		t.Fatalf("tab risky grants were not invalidated between webConfirmDrop and press: %v", order)
+	}
+}

@@ -95,7 +95,6 @@ func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
 		}
 		var before *browserWindows
 		letBe, before = e.guardBrowser(tab)
-		e.invalidateTab(at.TabID)
 		web := e.webWatching(session, before)
 		started := false
 		if w.mode == modePage {
@@ -165,8 +164,8 @@ func (e *Engine) webPressPage(web browser.Calls, session string, at browser.At, 
 		if err != nil {
 			return browser.Pressed{}, false, err
 		}
-		e.invalidateTab(at.TabID)
 	}
+	e.invalidateTab(at.TabID)
 	p := w.path(spots)
 	// The cursor shows the press where the user can see the page.
 	if v := browserWindow(e.Browser.PIDOf(at.TabID), spots.Window); spots.Visible && v.win.ID != 0 && e.cursor {
@@ -290,7 +289,6 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 		if err != nil {
 			return "", false, err
 		}
-		e.invalidateTab(at.TabID)
 	}
 	if v.win.ID != t.win.ID {
 		return "", false, errors.New("the tab is in another window than before, so nothing was pressed")
@@ -298,6 +296,7 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 	if t, err = browserTarget(pid, v); err != nil {
 		return "", false, err
 	}
+	e.invalidateTab(at.TabID)
 	p := w.path(spots)
 	finalPage := p.pts[len(p.pts)-1]
 	toMid := spots.ToMid
