@@ -45,3 +45,29 @@ func TestReadStepsRejectsCorruptOrOutOfOrderFile(t *testing.T) {
 		}
 	}
 }
+
+func TestFindRecordingPicksLatestSameSecondSuffix(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("UCU_HOME", home)
+	recDir := filepath.Join(home, "recordings")
+	for _, name := range []string{
+		"demo-20261218-115959-99",
+		"demo-20261218-120000",
+		"demo-20261218-120000-2",
+		"demo-20261218-120000-10",
+		"demo-20261218-120000-abc",
+		"demo2-20261218-120001",
+	} {
+		if err := os.MkdirAll(filepath.Join(recDir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := findRecording("demo")
+	if err != nil {
+		t.Fatalf("findRecording: %v", err)
+	}
+	want := filepath.Join(recDir, "demo-20261218-120000-10")
+	if got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
