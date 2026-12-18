@@ -128,23 +128,34 @@ func (e *Engine) webFrame(session string, at browser.At, element int) (browser.A
 }
 
 type webReadArgs struct {
-	TabID    flexInt `json:"tab_id"`
-	MaxChars int     `json:"max_chars"`
+	TabID      flexInt `json:"tab_id"`
+	MaxChars   int     `json:"max_chars"`
+	Screenshot bool    `json:"screenshot"`
 }
 
 func (e *Engine) webRead(session string, a webReadArgs) Result {
 	if e.prog != nil {
 		e.webSettled(session)
 	}
-	at, _, err := e.webTab(session, a.TabID)
+	at, tab, err := e.webTab(session, a.TabID)
 	if err != nil {
 		return e.webFailed(err)
+	}
+	var shot []byte
+	if a.Screenshot { // first: a tab moved into a window of its own is laid out anew there
+		if shot, err = e.webShot(session, at, tab); err != nil {
+			return e.webFailed(fmt.Errorf("no picture was taken: %w", err))
+		}
 	}
 	page, err := e.webPage(session, at, a.MaxChars, false)
 	if err != nil {
 		return e.webFailed(err)
 	}
-	return Result{Text: pageText(at.TabID, page, "")}
+	r := Result{Text: pageText(at.TabID, page, "")}
+	if shot != nil {
+		r.Images = [][]byte{shot}
+	}
+	return r
 }
 
 // webAction is what webAct does in a tab, as far as its confirmation and the cursor go.

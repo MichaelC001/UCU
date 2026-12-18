@@ -558,7 +558,7 @@ func joined(a, b any) (json.RawMessage, error) {
 }
 
 // actCommands do something in the browser.
-var actCommands = map[string]bool{"open": true, "click": true, "type": true, "press": true, "scroll": true, "navigate": true, "close": true, "show": true}
+var actCommands = map[string]bool{"open": true, "click": true, "type": true, "press": true, "scroll": true, "navigate": true, "close": true, "show": true, "stage": true}
 
 // stallLook is how often a command without an answer is looked into.
 const stallLook = 300 * time.Millisecond

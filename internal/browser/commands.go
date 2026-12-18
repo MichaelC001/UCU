@@ -533,3 +533,39 @@ func (c Calls) gave(l *link, group Group, a *Acted) {
 		c.hub.giveOpened(l, group.Session, &a.Opened[i])
 	}
 }
+
+// Staged is the window of its own a tab of the session shows in (Stage).
+type Staged struct {
+	WindowID int  `json:"windowId"`
+	Fresh    bool `json:"fresh"` // the window was just made
+	Window   Rect `json:"window"`
+}
+
+// Stage shows the session's tab in a window of its own, behind the user's: for a picture of
+// the page, or keys from outside it. The tab leaves the session's group until Unstage.
+func (c Calls) Stage(at At, group Group) (Staged, error) {
+	var r Staged
+	at.group = &group
+	_, err := c.do("stage", at, nil, &r)
+	return r, err
+}
+
+// Unstage has a tab Stage showed go back to the window it was in, into the session's group.
+func (c Calls) Unstage(tab int, group Group) error {
+	_, err := c.do("unstage", At{TabID: tab, group: &group}, nil, nil)
+	return err
+}
+
+// Shot is a picture of a page as its window shows it, in the page's own pixels.
+type Shot struct {
+	Image  []byte `json:"image"` // PNG
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// Capture takes a picture of the page a tab shows, while its window shows that tab.
+func (c Calls) Capture(at At) (Shot, error) {
+	var r Shot
+	_, err := c.do("capture", at, nil, &r)
+	return r, err
+}

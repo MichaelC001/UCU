@@ -17,6 +17,7 @@ import { cancelCall, changesSince } from "./collect.js";
 import { instance } from "./numbers.js";
 import { clickElement, coverOf, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
 import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
+import { capture, stage, unstage } from "./stage.js";
 
 const NATIVE_HOST = "UCU_BROWSER_HOST";
 
@@ -580,6 +581,30 @@ const handlers = {
     await sleep(250); // the page is drawn and laid out before anything aims at it
     job.go();
     return { shownBefore: before?.id ?? null };
+  },
+
+  /**
+   * Shows the session's tab in a window of its own behind the user's (stage.js), for a picture
+   * or keys: windowId and where that window is; fresh when it was just made.
+   */
+  async stage(args, job) {
+    const tab = await requireOrigin(args);
+    job.go();
+    const staged = await stage(tab, args.group?.id);
+    if (staged.fresh) await sleep(300); // the page is laid out and drawn anew in the window
+    const win = await chrome.windows.get(staged.windowId);
+    return { ...staged, window: frameOf(win, await getTab(tab.id)) };
+  },
+
+  /** The staged tab goes back to the window it came from, into the session's group again. */
+  async unstage(args) {
+    const back = await unstage(args.tabId);
+    return back ? { done: true, ...(await grouped(args.tabId, args.group)) } : { done: true };
+  },
+
+  /** A picture of the page the tab shows in its window (stage.js). */
+  async capture(args) {
+    return capture(await requireOrigin(args));
   },
 
   /**

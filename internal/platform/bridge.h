@@ -121,6 +121,7 @@ int ucu_keyboard_pid(void);
 int ucu_same_app(int pid, int other);
 int ucu_keys_pid(int pid, uint32_t *panel); // the app, or the service showing the panel its focus is in
 int ucu_has_keyboard(int pid);
+int ucu_window_told_covered(uint32_t wid, int tell);
 int ucu_keys_go_to(int pid);
 void ucu_keys_only_to(int pid);
 void ucu_keys_to_any(void);

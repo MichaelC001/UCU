@@ -355,6 +355,9 @@ var Tools = []ToolSpec{
 		InputSchema: schema([]string{"tab_id"}, map[string]any{
 			"tab_id":    pTab,
 			"max_chars": prop("integer", "Default 12000."),
+			"screenshot": prop("boolean", "Also a picture of the page as the browser draws it, for what its text does not carry: charts, maps, "+
+				"canvases, online documents, images. A tab of your own shows in a window of its own behind the user's for it, until you leave it "+
+				"alone for a minute; one of the user's is pictured only while its window shows it."),
 		}),
 		Annotations: readOnly,
 		run:         bind((*Engine).webRead),
@@ -430,6 +433,18 @@ var Tools = []ToolSpec{
 			"text":   prop("string", "For a prompt."),
 		}),
 		run:     bind((*Engine).webDialog),
+		admitBy: bySelf,
+	},
+	{
+		Name: "browser_key",
+		Description: "Press keys in a tab of your own as a person would, for what a page does on keys: shortcuts such as j and k, Escape to close, " +
+			"arrows on a slider, ctrl+Return to send. The browser takes them as real keys, with what it does itself on them (scrolling, sending a form). " +
+			"The tab shows in a window of its own behind the user's for it. Returns what changed on the page.",
+		InputSchema: schema([]string{"tab_id", "key"}, map[string]any{
+			"tab_id": pTab,
+			"key":    prop("string", "As in press_key: a key or combination, several separated by spaces."),
+		}),
+		run:     bind((*Engine).webKey),
 		admitBy: bySelf,
 	},
 	{
