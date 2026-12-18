@@ -137,7 +137,7 @@ func (c *Controller) autoFill(s *sysSeen) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch result {
-	case fillGone:
+	case fillAccepted, fillGone:
 		s.claimed = time.Now()
 		c.publish(func(*Subscription) Event {
 			return Event{Type: "request.auto", Title: dialogTitle(d), From: &origin, Rule: rule, At: time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)}

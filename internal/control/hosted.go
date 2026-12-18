@@ -353,8 +353,8 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) in
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the
 // window of one that did, hidden and blank, so gone is its window no longer reading as a
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
-// It shows nothing that says it is busy, so one still there after the check had time did
-// not take it.
+// Because a hosted dialog exposes no verification-in-progress signal, disappearance returns
+// fillGone (unconfirmed) so an unverified password is never written to the keychain.
 func (c *Controller) hostedOutcome(d platform.SysDialog) int {
 	var lost time.Time
 	for start := time.Now(); time.Since(start) < 8*time.Second || (!lost.IsZero() && time.Since(start) < 10*time.Second); time.Sleep(500 * time.Millisecond) {

@@ -50,9 +50,11 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 	defer c.mu.Unlock()
 	sr.busy = false
 	switch result {
-	case fillGone: // pressed, or it took the password; the request closes when the dialog is gone
+	case fillAccepted, fillGone: // pressed, or it took the password; the request closes when the dialog is gone
 		s.claimed = time.Now()
-		if a.Action == "always" && rule.Path != "" {
+		// Only persist to the keychain when the dialog disappeared after showing verification
+		// activity; an unconfirmed disappearance (e.g. user cancel) must not overwrite the shared password.
+		if result == fillAccepted && a.Action == "always" && rule.Path != "" {
 			c.addRule(rule, a.Password)
 		}
 		return nil
@@ -72,9 +74,16 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 var ErrDialogGone = errors.New("dialog_gone")
 
 const (
-	fillGone = iota
+	fillAccepted = iota // disappeared after showing verification activity
+	fillGone            // disappeared without observed verification (unconfirmed)
 	fillRejected
 	fillFailed
+)
+
+var (
+	findSystemDialog  = findDialog
+	fillSystemInput   = platform.FillSystemDialog
+	pressSystemButton = platform.PressSystemDialog
 )
 
 // pressed presses a button, on the dialog as it is now. A dialog that closes at once can
@@ -84,7 +93,7 @@ func (c *Controller) pressed(d platform.SysDialog, title string) bool {
 		now, st := c.rereadHosted(d)
 		return st == hostedShown && c.pressHosted(now, title)
 	}
-	done, gone := carryOut(d, func() error { return platform.PressSystemDialog(d, title) })
+	done, gone := carryOut(d, func() error { return pressSystemButton(d, title) })
 	return done || gone
 }
 
@@ -97,7 +106,7 @@ func carryOut(d platform.SysDialog, do func() error) (done, gone bool) {
 			return true, false
 		}
 		time.Sleep(300 * time.Millisecond)
-		now, there := findDialog(d)
+		now, there := findSystemDialog(d)
 		if !there {
 			return false, true
 		}
@@ -181,26 +190,43 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password string) in
 	for _, b := range d.Buttons {
 		grey[b.Title] = !b.Enabled
 	}
-	if filled, _ := carryOut(d, func() error { return platform.FillSystemDialog(d, password) }); !filled || !c.pressed(d, press) {
+	if filled, _ := carryOut(d, func() error { return fillSystemInput(d, password) }); !filled {
 		return fillFailed
 	}
-	// Its buttons grey out while the system checks the password: gone means accepted, and
-	// back as it was means refused. One that cannot be read says nothing yet.
+	pressed, gone := carryOut(d, func() error { return pressSystemButton(d, press) })
+	if !pressed {
+		if gone {
+			return fillGone
+		}
+		return fillFailed
+	}
+	// Its buttons grey out (or the dialog briefly stops responding) while the system checks
+	// the password: gone after that means accepted; gone without ever seeing a check is
+	// unconfirmed so a cancelled or failed dialog never overwrites the saved password.
 	deadline, since := time.Now().Add(15*time.Second), time.Now()
-	for sawBusy := false; time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-		now, there := findDialog(d)
+	for sawBusy := false; time.Now().Before(deadline); {
+		now, there := findSystemDialog(d)
 		if !there {
+			if sawBusy {
+				return fillAccepted
+			}
 			return fillGone
 		}
 		busy := slices.ContainsFunc(now.Buttons, func(b platform.SysButton) bool { return !b.Enabled && !grey[b.Title] })
 		switch {
 		case now.Unread:
+			sawBusy = true
 			since = time.Now()
 		case busy:
 			sawBusy = true
 		case sawBusy || time.Since(since) > 2*time.Second:
 			return fillRejected
 		}
+		step := 200 * time.Millisecond
+		if !sawBusy && time.Since(since) < time.Second {
+			step = 50 * time.Millisecond
+		}
+		time.Sleep(step)
 	}
 	return fillRejected
 }

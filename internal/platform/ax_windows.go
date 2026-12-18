@@ -354,13 +354,7 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 		}
 		id := w.reg.idFor(p.key, el, w.keep)
 		keep = true
-		n := Node{ID: id, Role: w.reg.roleFor(id, role), Label: label, Value: value, X: p.x, Y: p.y, W: p.w, H: p.h,
-			Actions: actions, Depth: emitDepth, TextInput: textInput, Focused: p.focused,
-			Selected: p.selected, Disabled: !p.enabled, Menu: w.inMenu, Window: uint32(w.in),
-			Web: w.inWeb, Rich: w.inWeb && textInput && !p.validForm || role == "AXWebArea" && p.valuePat && !p.readOnly}
-		if role == "AXWindow" {
-			n.Key = p.key
-		}
+		n := w.buildNode(id, el, p, role, label, value, actions, emitDepth, textInput)
 		if w.inWeb {
 			w.reg.web[id] = true
 		}
@@ -369,16 +363,6 @@ func (w *walk) visit(el *comObject, depth, emitDepth int, clip rectF, parentLabe
 		} else {
 			w.reg.over[id] = w.in
 		}
-		if p.password {
-			n.Sub, n.Value = "AXSecureTextField", ""
-		}
-		if p.controlType == ctSpinner {
-			n.Min, n.Max = p.rangeMin, p.rangeMax
-		}
-		if w.inWeb && textInput {
-			n.Classes = p.class
-		}
-		n.Choice = w.inWeb && pageList(p) && strings.Contains(currentText(el, propAriaProperties), "haspopup=menu")
 		ownIdx = len(w.nodes)
 		w.nodes = append(w.nodes, n)
 		w.parents[id] = parentID
@@ -694,17 +678,46 @@ func AXInfo(pid int, wid uint32, id int) (*Node, error) {
 		el.release() // the registry already holds this element
 	}
 	if len(w.nodes) == 0 {
+		p.x, p.y = p.x+w.dx, p.y+w.dy
 		role := roleOf(p, false)
-		n := &Node{ID: id, Role: reg.roleFor(id, role), Label: p.name, Value: valueOf(p, role, isTextInput(p, role)), X: p.x + w.dx, Y: p.y + w.dy, W: p.w, H: p.h,
-			Focused: p.focused, Disabled: !p.enabled, Window: uint32(w.in), TextInput: isTextInput(p, role), Web: reg.web[id]}
-		if n.Web && n.TextInput {
-			n.Classes = p.class
+		label := p.name
+		if label == "" {
+			label = p.help
 		}
-		return n, nil
+		textInput := isTextInput(p, role)
+		n := w.buildNode(id, cached, p, role, label, valueOf(p, role, textInput), nil, 0, textInput)
+		return &n, nil
 	}
 	n := w.nodes[0]
 	n.ID = id
 	return &n, nil
+}
+
+// buildNode constructs a Node from cached UI Automation properties, including password
+// masking so both tree walks and single-element re-reads classify fields identically.
+func (w *walk) buildNode(id int, el *comObject, p props, role, label string, value any, actions []string, depth int, textInput bool) Node {
+	n := Node{
+		ID: id, Role: w.reg.roleFor(id, role), Label: label, Value: value, X: p.x, Y: p.y, W: p.w, H: p.h,
+		Actions: actions, Depth: depth, TextInput: textInput, Focused: p.focused,
+		Selected: p.selected, Disabled: !p.enabled, Menu: w.inMenu, Window: uint32(w.in),
+		Web: w.inWeb, Rich: w.inWeb && textInput && !p.validForm || role == "AXWebArea" && p.valuePat && !p.readOnly,
+	}
+	if role == "AXWindow" {
+		n.Key = p.key
+	}
+	if p.password {
+		n.Sub, n.Value = "AXSecureTextField", ""
+	}
+	if p.controlType == ctSpinner {
+		n.Min, n.Max = p.rangeMin, p.rangeMax
+	}
+	if w.inWeb && textInput {
+		n.Classes = p.class
+	}
+	if el != nil {
+		n.Choice = w.inWeb && pageList(p) && strings.Contains(currentText(el, propAriaProperties), "haspopup=menu")
+	}
+	return n
 }
 
 // AXWebURL returns the address of the page an element is in, or "" outside web content: the

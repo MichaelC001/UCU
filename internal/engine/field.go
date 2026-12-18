@@ -219,17 +219,19 @@ func (f axField) keepsKeys(knew bool) func() error {
 	return func() error {
 		// Nothing is sent while the app tells of no focus for a moment, as it may between two.
 		for deadline := time.Now().Add(200 * time.Millisecond); ; time.Sleep(20 * time.Millisecond) {
-			n := *f.n
-			n.Focused = false
-			now, err := seeNode(f.t, n.ID)
-			if err == nil {
-				if !secret(now) {
-					return errors.New("the field is no longer protected")
+			now, err := seeNode(f.t, f.n.ID)
+			if err != nil {
+				if time.Now().After(deadline) {
+					return errors.New("the password field is no longer available")
 				}
-				n = *now
+				continue
 			}
+			if !secret(now) {
+				return errors.New("the field is no longer protected")
+			}
+			n := *now
 			where, at := f.look(&n)
-			if err == nil && at != nil && at.TextInput && at.ID != n.ID && at.Role == n.Role {
+			if at != nil && at.TextInput && at.ID != n.ID && at.Role == n.Role {
 				where = elsewhere // two fields, one over the other
 			}
 			if where == intoField {

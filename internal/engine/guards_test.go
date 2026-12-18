@@ -91,17 +91,32 @@ func TestEachPressOfAButtonIsAsked(t *testing.T) {
 // The rest of a password stays back once the field has lost the focus, and the error does not
 // tell any of it. An app that says nothing of its focus gets all of it, as before.
 func TestPasswordStopsWhenTheFocusLeaves(t *testing.T) {
-	write, focused := unicodeEvent, focusedIn
-	t.Cleanup(func() { unicodeEvent, focusedIn = write, focused })
+	write, focused, see := unicodeEvent, focusedIn, seeNode
+	t.Cleanup(func() { unicodeEvent, focusedIn, seeNode = write, focused, see })
 	field := &platform.Node{ID: 1 << 30, Role: "AXTextField", Sub: "AXSecureTextField", TextInput: true, Web: true}
 	user := &platform.Node{ID: 2, Role: "AXTextField", Label: "User name", TextInput: true, Web: true}
 	for _, c := range []struct {
 		name          string
 		before, after *platform.Node
+		dropField     bool
 		sent          int
-	}{{"to another field", field, user, 1}, {"to no field it tells of", field, nil, 1}, {"nowhere", field, field, 7}, {"never told", nil, nil, 7},
-		{"told late to be elsewhere", nil, user, 1}, {"lost before first key", nil, nil, 0}} {
+	}{
+		{"to another field", field, user, false, 1},
+		{"to no field it tells of", field, nil, false, 1},
+		{"nowhere", field, field, false, 7},
+		{"never told", nil, nil, false, 7},
+		{"told late to be elsewhere", nil, user, false, 1},
+		{"lost before first key", nil, nil, false, 0},
+		{"field gone mid-typing", nil, nil, true, 1},
+	} {
 		sent := ""
+		seeNode = func(target, int) (*platform.Node, error) {
+			if c.dropField && sent != "" {
+				return nil, errors.New("element gone")
+			}
+			cp := *field
+			return &cp, nil
+		}
 		focusedIn = func(int, uint32) *platform.Node {
 			if sent == "" {
 				return c.before

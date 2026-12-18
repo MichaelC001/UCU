@@ -160,3 +160,37 @@ func TestSoleRequester(t *testing.T) {
 		t.Errorf("two programs: %d %v", pid, several)
 	}
 }
+
+func TestFillDialogRequiresObservedVerification(t *testing.T) {
+	origFind, origFill, origPress := findSystemDialog, fillSystemInput, pressSystemButton
+	t.Cleanup(func() { findSystemDialog, fillSystemInput, pressSystemButton = origFind, origFill, origPress })
+	fillSystemInput = func(platform.SysDialog, string) error { return nil }
+	pressSystemButton = func(platform.SysDialog, string) error { return nil }
+
+	base := platform.SysDialog{
+		Window: 42, Owner: "SecurityAgent", Secure: true,
+		Buttons: []platform.SysButton{{Title: "Cancel", Enabled: true}, {Title: "OK", Enabled: true}},
+	}
+	c := &Controller{}
+
+	// Disappearing without ever showing disabled buttons or unread state is unconfirmed.
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) { return d, false }
+	if got := c.fillDialog(base, "OK", "secret"); got != fillGone {
+		t.Fatalf("immediate disappearance: got %d, want fillGone (%d)", got, fillGone)
+	}
+
+	// Disappearing after buttons grey out during verification is confirmed accepted.
+	polls := 0
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		polls++
+		if polls == 1 {
+			busy := base
+			busy.Buttons = []platform.SysButton{{Title: "Cancel", Enabled: false}, {Title: "OK", Enabled: false}}
+			return busy, true
+		}
+		return d, false
+	}
+	if got := c.fillDialog(base, "OK", "secret"); got != fillAccepted {
+		t.Fatalf("verified disappearance: got %d, want fillAccepted (%d)", got, fillAccepted)
+	}
+}
