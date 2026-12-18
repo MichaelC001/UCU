@@ -32,4 +32,16 @@ func TestReadStepsRejectsCorruptOrOutOfOrderFile(t *testing.T) {
 	if _, err := readSteps(gap); err == nil || !strings.Contains(err.Error(), ":2:") {
 		t.Fatalf("non-sequential step: err=%v, want line 2 error", err)
 	}
+
+	for name, line2 := range map[string]string{
+		"missing_args": `{"n":2,"tool":"click"}`,
+		"null_args":    `{"n":2,"tool":"click","args":null}`,
+		"array_args":   `{"n":2,"tool":"click","args":[]}`,
+		"string_args":  `{"n":2,"tool":"click","args":"bad"}`,
+	} {
+		p := write(name+".jsonl", "{\"n\":1,\"tool\":\"click\",\"args\":{}}\n"+line2+"\n")
+		if _, err := readSteps(p); err == nil || !strings.Contains(err.Error(), ":2:") {
+			t.Fatalf("%s: err=%v, want line 2 error", name, err)
+		}
+	}
 }

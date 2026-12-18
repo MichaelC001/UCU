@@ -102,3 +102,43 @@ func TestStartRecordingRefusesOverlap(t *testing.T) {
 		t.Fatal("Recording() = true after stop")
 	}
 }
+
+func TestConcurrentStartRecordingSameNameKeepsActiveDir(t *testing.T) {
+	for range 10 {
+		e := New(nil)
+		dir := t.TempDir()
+		const workers = 8
+		start := make(chan struct{})
+		type outcome struct {
+			path string
+			err  error
+		}
+		res := make(chan outcome, workers)
+		for range workers {
+			go func() {
+				<-start
+				p, err := e.StartRecording(dir, "same")
+				res <- outcome{p, err}
+			}()
+		}
+		close(start)
+		var winner string
+		wins := 0
+		for range workers {
+			o := <-res
+			if o.err == nil {
+				wins++
+				winner = o.path
+			}
+		}
+		if wins != 1 {
+			t.Fatalf("expected exactly 1 winner, got %d", wins)
+		}
+		if _, err := os.Stat(winner); err != nil {
+			t.Fatalf("winner recording directory %q was deleted or missing: %v", winner, err)
+		}
+		if _, err := e.StopRecording(); err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+	}
+}

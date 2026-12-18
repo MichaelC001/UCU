@@ -239,6 +239,10 @@ func readSteps(path string) ([]engine.Step, error) {
 		if s.Tool == "" {
 			return nil, fmt.Errorf("%s:%d: step %d has no tool name", path, line, s.N)
 		}
+		var stepArgs map[string]any
+		if err := json.Unmarshal(s.Args, &stepArgs); err != nil || stepArgs == nil {
+			return nil, fmt.Errorf("%s:%d: step %d has invalid args (expected JSON object)", path, line, s.N)
+		}
 		steps = append(steps, s)
 	}
 	if err := sc.Err(); err != nil {

@@ -177,8 +177,15 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		d.resident.Store(true)
 		platform.ShowMainWindow(false)
 	case "record_start":
+		d.updateMu.Lock()
+		if d.updating.Load() {
+			d.updateMu.Unlock()
+			resp.Error = "an update is being installed; start the recording again once it finishes"
+			break
+		}
 		var err error
 		resp.Info, err = d.eng.StartRecording(recordings(), req.Name)
+		d.updateMu.Unlock()
 		fail(err)
 	case "record_stop":
 		var err error

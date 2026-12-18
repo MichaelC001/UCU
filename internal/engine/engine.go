@@ -98,6 +98,7 @@ type core struct {
 	Journal *journal.Journal
 	// Browser holds the links to the Chrome extension; the daemon attaches them.
 	Browser *browser.Hub
+	recMu   sync.Mutex               // serializes StartRecording and StopRecording
 	rec     atomic.Pointer[recorder] // non-nil while recording
 	hinted  sync.Map                 // session|app -> shown the app's usage note
 	stores  sync.Map                 // session -> json.RawMessage, what its last program kept for the next

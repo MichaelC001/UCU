@@ -122,6 +122,7 @@ type daemon struct {
 	lock *os.File
 	// updater downloads and installs new releases; nil in a build from source.
 	updater  *update.Updater
+	updateMu sync.Mutex // coordinates starting an update with starting a recording
 	updating atomic.Bool
 	// calls counts tool calls running now; lastCall is when the last one ended (Unix
 	// nanoseconds): agents are idle from then, whatever else asks the daemon (doctor, a
