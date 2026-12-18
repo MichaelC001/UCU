@@ -479,8 +479,54 @@ export function coverOf(expectOrigin, number, index, at, iframesOnly = false) {
  * height) of element `from`, scrolled into view, and the middle of element `to` or, without
  * one, the same place, moved by dx, dy.
  */
-export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
+export function spotsOf(expectOrigin, from, to, dx, dy, part, ask, dropCheck) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
+  const inspectDrop = (x, y, skipEl, assignId) => {
+    const list = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [document.elementFromPoint(x, y)];
+    let hit = list.find((n) => n && n.nodeType === Node.ELEMENT_NODE && (!skipEl || !skipEl.contains(n))) ?? null;
+    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(x, y)) && inner !== hit; ) hit = inner;
+    if (!hit || hit.nodeType !== Node.ELEMENT_NODE) return null;
+    let target = hit.closest?.(dropSel) ?? hit;
+    let sub = __ucu.subject(target);
+    if (!sub.name && target === hit) {
+      for (let p = hit.parentElement; p && p.tagName !== "BODY" && p.tagName !== "HTML"; p = p.parentElement) {
+        if (p.getAttribute?.("aria-label") || p.getAttribute?.("aria-labelledby") || p.getAttribute?.("title")) {
+          target = p;
+          sub = __ucu.subject(p);
+          break;
+        }
+      }
+    }
+    const dropIds = (__ucu.dropIds ??= new WeakMap());
+    let dropId = dropIds.get(target) ?? 0;
+    if (!dropId && assignId) {
+      dropId = (__ucu.nextDropId = (__ucu.nextDropId ?? 0) + 1);
+      dropIds.set(target, dropId);
+    }
+    return { ...sub, dropId };
+  };
+  if (dropCheck) {
+    if (!globalThis.__ucu) return { error: "stale_element", message: "page state is gone; read the page again" };
+    if (to) {
+      if (ask?.expectTo) {
+        const destCheck = __ucu.action(to, { call: "", expect: ask.expectTo });
+        if (destCheck.error) return destCheck;
+      }
+      const endEl = __ucu.byId.get(to);
+      if (!endEl?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+      if (dropCheck.toMid) {
+        const rect = endEl.getBoundingClientRect();
+        if (Math.hypot(rect.left + rect.width / 2 - dropCheck.toMid.x, rect.top + rect.height / 2 - dropCheck.toMid.y) > 2) {
+          return { error: "changed", message: `element ${to}, where the drag was to end, has moved or is gone` };
+        }
+      }
+    }
+    const dragEl = from ? __ucu.byId.get(from) : null;
+    const skipEl = dragEl && (!dropCheck.expectDropId || __ucu.dropIds?.get(dragEl) !== dropCheck.expectDropId) ? dragEl : null;
+    const drop = inspectDrop(dropCheck.x, dropCheck.y, skipEl, false);
+    return { drop, width: innerWidth, height: innerHeight };
+  }
   const first = globalThis.__ucu?.action(from, ask) ?? { error: "stale_element", message: `element ${from} is gone; read the page again` };
   if (first.error) return first;
   const place = (el, { x, y }) => {
@@ -501,29 +547,7 @@ export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
   const dest = { x: clamp(b.x + dx, innerWidth), y: clamp(b.y + dy, innerHeight) };
   let drop = null;
   if (to || dx || dy) {
-    let hit = document.elementFromPoint(dest.x, dest.y);
-    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(dest.x, dest.y)) && inner !== hit; ) hit = inner;
-    if (hit && hit.nodeType === Node.ELEMENT_NODE) {
-      const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
-      let target = hit.closest?.(dropSel) ?? hit;
-      drop = __ucu.subject(target);
-      if (!drop.name && target === hit) {
-        for (let p = hit.parentElement; p && p.tagName !== "BODY" && p.tagName !== "HTML"; p = p.parentElement) {
-          if (p.getAttribute?.("aria-label") || p.getAttribute?.("aria-labelledby") || p.getAttribute?.("title")) {
-            target = p;
-            drop = __ucu.subject(p);
-            break;
-          }
-        }
-      }
-      const dropIds = (__ucu.dropIds ??= new WeakMap());
-      let dropId = dropIds.get(target);
-      if (!dropId) {
-        dropId = (__ucu.nextDropId = (__ucu.nextDropId ?? 0) + 1);
-        dropIds.set(target, dropId);
-      }
-      drop = { ...drop, dropId };
-    }
+    drop = inspectDrop(dest.x, dest.y, null, true);
   }
   return { from: start, to: dest, ...(end ? { toMid: b } : {}), drop, width: innerWidth, height: innerHeight };
 }
@@ -543,8 +567,10 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
   const begun = globalThis.__ucu?.action(number, ask) ?? { error: "stale_element", message: `element ${number} is gone; read the page again` };
   if (begun.error) return begun;
   const { el, still } = begun;
-  const dropAt = (p) => {
-    let hit = document.elementFromPoint(p.x, p.y);
+  const dropAt = (p, skipDragged) => {
+    const skipEl = skipDragged && el && (!end?.drop?.dropId || __ucu.dropIds?.get(el) !== end.drop.dropId) ? el : null;
+    const list = document.elementsFromPoint ? document.elementsFromPoint(p.x, p.y) : [document.elementFromPoint(p.x, p.y)];
+    let hit = list.find((n) => n && n.nodeType === Node.ELEMENT_NODE && (!skipEl || !skipEl.contains(n))) ?? null;
     for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(p.x, p.y)) && inner !== hit; ) hit = inner;
     if (!hit || hit.nodeType !== Node.ELEMENT_NODE) return null;
     const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
@@ -563,7 +589,7 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
     return { el: target, sub: { ...sub, dropId } };
   };
   let initialDropEl = null;
-  const checkDrop = () => {
+  const checkDrop = (beforeRelease = false) => {
     if (end?.to) {
       if (end.expect) {
         const destCheck = __ucu.action(end.to, { call: "", expect: end.expect });
@@ -575,7 +601,7 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
       }
     }
     if (end?.drop && path.length > 0) {
-      const now = dropAt(path.at(-1));
+      const now = dropAt(path.at(-1), beforeRelease);
       if (!now) {
         return { error: "changed", message: "what the drag would drop onto has changed" };
       }
@@ -683,7 +709,7 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
 
   if (dragging) {
     if (accepted) {
-      const dropErr = checkDrop();
+      const dropErr = checkDrop(true);
       if (dropErr) {
         if (over) fire(over, DragEvent, "dragleave", drag(last));
         fire(source, DragEvent, "dragend", drag(last));
@@ -696,7 +722,7 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
     return { done: true, dragAndDrop: true, dropped: accepted, changed: __ucu.seen.last > 0 };
   }
   if (end && (moved || end.to || end.drop)) {
-    const dropErr = checkDrop();
+    const dropErr = checkDrop(true);
     if (dropErr) {
       fire(captor() ?? target, PointerEvent, "pointercancel", pointer(last, 0));
       fire(document, MouseEvent, "mouseup", mouse(first, 0));

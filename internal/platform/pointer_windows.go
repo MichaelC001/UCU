@@ -345,18 +345,30 @@ func Press(t Target, pts []PathPoint, up float64, button int, flags uint64, key 
 			time.Sleep(d)
 		}
 	}
+	abortRelease := func() {
+		if len(pts) > 1 {
+			// Move back to the start point before releasing so a cancelled drag never drops on the target.
+			postMessage(h, wmMouseMove, mk|mods, clientLParam(h, pts[0].X, pts[0].Y))
+		}
+		postMessage(h, upMsg, mods, clientLParam(h, pts[0].X, pts[0].Y))
+		flush(h, 1)
+		user.keep()
+	}
 	last := pts[0]
 	for _, p := range pts[1:] {
 		wait(p.At)
 		if err := t.check(); err != nil {
-			postMessage(h, upMsg, mods, clientLParam(h, last.X, last.Y))
-			user.keep()
-			return err
+			abortRelease()
+			return UnwrapRetreat(err)
 		}
 		postMessage(h, wmMouseMove, mk|mods, clientLParam(h, p.X, p.Y))
 		last = p
 	}
 	wait(up)
+	if err := t.checkRelease(); err != nil {
+		abortRelease()
+		return UnwrapRetreat(err)
+	}
 	postMessage(h, upMsg, mods, clientLParam(h, last.X, last.Y))
 	flush(h, 1)
 	if pageModifiers {

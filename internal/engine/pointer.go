@@ -239,6 +239,12 @@ func (t target) checkWindow(x, y float64) error {
 	return nil
 }
 
+var (
+	pressWindow     = platform.Press
+	pressForeground = platform.HIDPress
+	runInForeground = (*Engine).inForeground
+)
+
 // sendPress makes a press in the window: background events routed to it, or with
 // foreground the real pointer. The cursor goes to the start and then follows the press.
 // From the background the window is made its app's key window first, except in an app that
@@ -249,10 +255,10 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 	e.moveCursor(session, x1, y1, t.win.ID)
 	if foreground {
 		x2, y2 := p.end()
-		err := e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() error {
+		err := runInForeground(e, t, [][2]float64{{x1, y1}, {x2, y2}}, func() error {
 			e.cursorPress(session, p)
 			placePointer(x1, y1)
-			return platform.HIDPress(p.pts, p.up, button, flags, func(i int) error {
+			return pressForeground(p.pts, p.up, button, flags, func(i int) error {
 				if i == 0 {
 					if err := t.beforePoint(x1, y1); err != nil {
 						return err
@@ -265,13 +271,21 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 				if !keyboardStays(t.app.PID, t.win.ID) {
 					return errLeft
 				}
-				return t.beforeAction(nil)
+				if err := t.beforeAction(nil); err != nil {
+					return platform.Retreat(err)
+				}
+				if i == len(p.pts) && t.beforeRelease != nil {
+					if err := t.beforeRelease(); err != nil {
+						return platform.Retreat(err)
+					}
+				}
+				return nil
 			})
 		})
 		return foregroundMethod, err
 	}
 	e.cursorPress(session, p)
-	return "background pointer events", platform.Press(t.input(), p.pts, p.up, button, flags, !platform.Quiet(t.app.PID))
+	return "background pointer events", pressWindow(t.input(), p.pts, p.up, button, flags, !platform.Quiet(t.app.PID))
 }
 
 // windowBounds is the frame a native press stays in.

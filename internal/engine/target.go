@@ -59,22 +59,38 @@ func keptBriefly(list func(int) ([]platform.Window, error)) (ask func(int) ([]pl
 
 // target is a resolved app window.
 type target struct {
-	app     platform.App
-	win     platform.Window
-	view    View
-	ended   func() error
-	presses *pressGuard
-	field   *platform.Node  // the intended recipient of keys, when specified
-	others  map[uint32]bool // the app's other windows as the call began, which its keys are not for
-	stays   func() error    // extra evidence for a protected field
-	spots   []*spot         // the elements a press is for, while it is made (spot.go)
+	app           platform.App
+	win           platform.Window
+	view          View
+	ended         func() error
+	beforeRelease func() error // checked right before mouse-up on a drag
+	presses       *pressGuard
+	field         *platform.Node  // the intended recipient of keys, when specified
+	others        map[uint32]bool // the app's other windows as the call began, which its keys are not for
+	stays         func() error    // extra evidence for a protected field
+	spots         []*spot         // the elements a press is for, while it is made (spot.go)
 }
 
 func (t target) key() string { return windowKey(t.app.PID, t.win.ID) }
 
 func (t target) input() platform.Target { return t.inputFor(nil) }
 func (t target) inputFor(n *platform.Node) platform.Target {
-	return platform.Target{PID: t.app.PID, Window: t.win.ID, OriginX: t.win.X, OriginY: t.win.Y, Before: func() error { return t.beforeAction(n) }}
+	pt := platform.Target{
+		PID:     t.app.PID,
+		Window:  t.win.ID,
+		OriginX: t.win.X,
+		OriginY: t.win.Y,
+		Before:  func() error { return t.beforeAction(n) },
+	}
+	if t.beforeRelease != nil {
+		pt.BeforeRelease = func() error {
+			if err := t.beforeAction(n); err != nil {
+				return err
+			}
+			return t.beforeRelease()
+		}
+	}
+	return pt
 }
 
 // resolveTarget finds the app and the window of it to act on, and unlike targetNoReopen

@@ -107,7 +107,7 @@ func HIDPress(pts []PathPoint, up float64, button int, flags uint64, before func
 	defer g.close()
 	xs, ys, ts := cPath(pts)
 	C.ucu_hid_path(&xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up), C.int(button), C.uint64_t(flags), g.id)
-	return g.err
+	return UnwrapRetreat(g.err)
 }
 
 // HIDCombo types a key with modifiers into whatever app is in front, pressing and

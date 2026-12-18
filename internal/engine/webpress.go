@@ -230,6 +230,11 @@ func sameDrop(a, b *browser.Subject) bool {
 // the one its window showed is put back after. What gets the press is whatever is under the
 // point then, so it is looked at again right before: that the window still shows the tab,
 // the element is what the user was asked about, where it was, and nothing lies over it.
+var (
+	findBrowserWindow = browserWindow
+	findBrowserApps   = platform.Apps
+)
+
 func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At, tab browser.TabNow, w webPress, agreed *webAgreed) (string, error) {
 	before, err := web.Show(at)
 	if err != nil {
@@ -250,7 +255,7 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 		if spots.Scale.X <= 0 || spots.Scale.Y <= 0 {
 			return spots, browserView{}, errors.New("reload the UCU extension on the browser’s extensions page before using window coordinates")
 		}
-		return spots, browserWindow(pid, spots.Window), nil
+		return spots, findBrowserWindow(pid, spots.Window), nil
 	}
 	_, v, err := look()
 	if err != nil {
@@ -285,6 +290,12 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 	if t, err = browserTarget(pid, v); err != nil {
 		return "", err
 	}
+	p := w.path(spots)
+	finalPage := p.pts[len(p.pts)-1]
+	toMid := spots.ToMid
+	if w.to != 0 && toMid == nil {
+		toMid = &browser.PagePoint{X: spots.To.X - w.dx, Y: spots.To.Y - w.dy}
+	}
 	looked := false
 	t.ended = func() error {
 		if !looked {
@@ -300,8 +311,30 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 		}
 		return web.Ready(at) // last, as the rest takes time
 	}
+	if w.moves() {
+		expectDropID := 0
+		if spots.Drop != nil {
+			expectDropID = spots.Drop.DropID
+		}
+		t.beforeRelease = func() error {
+			now, err := web.DropCheck(at, w.from, w.to, finalPage.X, finalPage.Y, toMid, expectDropID)
+			if err != nil {
+				return err
+			}
+			if !now.Visible {
+				return errors.New("the tab is no longer showing, so the drag was cancelled before release")
+			}
+			nowWin := findBrowserWindow(pid, now.Window)
+			if nowWin.win.ID != t.win.ID || nowWin.win.X != t.win.X || nowWin.win.Y != t.win.Y ||
+				now.Origin != spots.Origin || now.Zoom != spots.Zoom || now.Scale != spots.Scale ||
+				!sameDrop(now.Drop, spots.Drop) {
+				return errors.New("what the drag would drop onto has changed, so the drag was cancelled before release")
+			}
+			return web.Ready(at)
+		}
+	}
 	inner := spots.Inner
-	method, err := e.sendPress(session, t, onScreen(w.path(spots), spots, v), 0, 0, a.Foreground)
+	method, err := e.sendPress(session, t, onScreen(p, spots, v), 0, 0, a.Foreground)
 	if beside != "" {
 		method += ";" + strings.TrimSuffix(beside, ".")
 	}
@@ -321,7 +354,7 @@ func browserTarget(pid int, v browserView) (target, error) {
 	if v.win.ID == 0 {
 		return target{}, errors.New("the browser window was not found on screen")
 	}
-	apps, err := platform.Apps()
+	apps, err := findBrowserApps()
 	if err != nil {
 		return target{}, err
 	}

@@ -336,15 +336,24 @@ func HIDPress(pts []PathPoint, up float64, button int, flags uint64, before func
 			time.Sleep(d)
 		}
 	}
+	abortRelease := func(err error) error {
+		if len(pts) > 1 && IsRetreat(err) {
+			HIDMove(pts[0].X, pts[0].Y)
+		}
+		send(mouseEvent(upFlag, 0))
+		return UnwrapRetreat(err)
+	}
 	for i, p := range pts[1:] {
 		wait(p.At)
 		if err := before(i + 1); err != nil {
-			send(mouseEvent(upFlag, 0))
-			return err
+			return abortRelease(err)
 		}
 		HIDMove(p.X, p.Y)
 	}
 	wait(up)
+	if err := before(len(pts)); err != nil {
+		return abortRelease(err)
+	}
 	send(mouseEvent(upFlag, 0))
 	return nil
 }

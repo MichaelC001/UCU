@@ -374,21 +374,31 @@ int ucu_mouse_path(int pid, uint32_t wid, const double *xs, const double *ys, co
     };
     post(kCGEventMouseMoved, xs[0], ys[0], 1);
     usleep(15000);
-    if (primer && !right && ucu_before_send(guard, 0)) ucu_primer(pid, wid, src, group, YES);
-    if (!ucu_before_send(guard, 0)) {
+    if (primer && !right && ucu_before_send(guard, 0) > 0) ucu_primer(pid, wid, src, group, YES);
+    if (ucu_before_send(guard, 0) <= 0) {
         if (src) CFRelease(src);
         ucu_end_gesture();
         return 0;
     }
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     post(right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, xs[0], ys[0], 1);
+    BOOL aborted = NO;
     for (int i = 1; i < n; i++) {
         ucu_sleep_until(t0, ts[i]);
-        if (!ucu_before_send(guard, i)) { n = i; up = 0; break; }
+        if (ucu_before_send(guard, i) <= 0) { aborted = YES; up = 0; break; }
         post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[i], ys[i], 1);
     }
-    ucu_sleep_until(t0, up);
-    post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[n - 1], ys[n - 1], 1);
+    if (!aborted) {
+        ucu_sleep_until(t0, up);
+        if (ucu_before_send(guard, n) <= 0) aborted = YES;
+    }
+    if (aborted && n > 1) {
+        // Move back to the start point before releasing so a cancelled drag never drops on the target.
+        post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[0], ys[0], 1);
+        post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[0], ys[0], 1);
+    } else {
+        post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[n - 1], ys[n - 1], 1);
+    }
     if (n > 1) usleep(60000); // what is dropped is taken before anything else comes
     if (src) CFRelease(src);
     ucu_end_gesture();

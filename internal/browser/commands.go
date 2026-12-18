@@ -475,6 +475,24 @@ func (c Calls) Spots(at At, from, to int, dx, dy float64, reach, real bool) (Spo
 	return s, err
 }
 
+// DropCheck inspects the current drop target at (x, y) without scrolling or re-checking the
+// dragged source element, for pre-release verification in window and foreground modes.
+func (c Calls) DropCheck(at At, from, to int, x, y float64, toMid *PagePoint, expectDropID int) (Spots, error) {
+	type check struct {
+		X            float64    `json:"x"`
+		Y            float64    `json:"y"`
+		ToMid        *PagePoint `json:"toMid,omitempty"`
+		ExpectDropID int        `json:"expectDropId,omitempty"`
+	}
+	var s Spots
+	_, err := c.do("spots", at, struct {
+		elementArgs
+		To        int   `json:"to,omitempty"`
+		DropCheck check `json:"dropCheck"`
+	}{elementArgs{from}, to, check{X: x, Y: y, ToMid: toMid, ExpectDropID: expectDropID}}, &s)
+	return s, err
+}
+
 // Pressed is what a press in a page did: a drag and drop when what was pressed is
 // draggable, Dropped when a drop target took it, Changed whether the page did anything then.
 type Pressed struct {

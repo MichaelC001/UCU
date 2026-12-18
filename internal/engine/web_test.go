@@ -732,3 +732,126 @@ func TestSameDropDetectsRowTargetOrIdentityChange(t *testing.T) {
 		t.Fatal("different drop element identity must not match even with identical text")
 	}
 }
+
+// Both window and foreground web drags must re-check the drop target after the final move
+// and before releasing the mouse button so reordering a list mid-drag cancels the drop.
+func TestWebPressWindowAndForegroundCancelBeforeReleaseWhenDropChanges(t *testing.T) {
+	origWin, origApps := findBrowserWindow, findBrowserApps
+	origPressWin, origPressFG, origRunFG := pressWindow, pressForeground, runInForeground
+	origTakes, origThere, origOwned, origGets, origMove, origMouse, origStays := frontTakes, windowThere, windowOwned, inputGets, placePointer, pointerNow, keyboardStays
+	origRisky := askRisky
+	t.Cleanup(func() {
+		findBrowserWindow, findBrowserApps = origWin, origApps
+		pressWindow, pressForeground, runInForeground = origPressWin, origPressFG, origRunFG
+		frontTakes, windowThere, windowOwned, inputGets, placePointer, pointerNow, keyboardStays = origTakes, origThere, origOwned, origGets, origMove, origMouse, origStays
+		askRisky = origRisky
+	})
+	runInForeground = func(_ *Engine, _ target, _ [][2]float64, fn func() error) error { return fn() }
+
+	const browserPID = 4242
+	win := platform.Window{ID: 77, X: 0, Y: 0, W: 900, H: 700, Onscreen: true}
+	findBrowserWindow = func(int, browser.Rect) browserView {
+		return browserView{win: win, ext: browser.Rect{X: 0, Y: 0, W: 900, H: 700}, scale: 1}
+	}
+	findBrowserApps = func() ([]platform.App, error) {
+		return []platform.App{{PID: 0, Name: "Chrome"}}, nil
+	}
+	frontTakes = func(target, float64, float64) bool { return true }
+	windowThere = func(float64, float64) uint32 { return win.ID }
+	windowOwned = func(int, uint32) bool { return true }
+	inputGets = func(uint32) error { return nil }
+	var px, py float64
+	placePointer = func(x, y float64) { px, py = x, y }
+	pointerNow = func() (float64, float64) { return px, py }
+	keyboardStays = func(int, uint32) bool { return true }
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, _, _ string, _ control.Aside) error {
+		return nil
+	}
+
+	for _, mode := range []webMode{modeWindow, modeForeground} {
+		t.Run(map[webMode]string{modeWindow: "window", modeForeground: "foreground"}[mode], func(t *testing.T) {
+			ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": true}`)
+			e := New(ctl)
+			e.cursor = false
+			e.Browser = browser.NewHub()
+
+			var mu sync.Mutex
+			swapped := false
+			fakeExtension(t, e.Browser, func(command string) map[string]any {
+				switch command {
+				case "tab":
+					return map[string]any{"tabId": 3, "url": "https://shop.example/list", "origin": "https://shop.example"}
+				case "subject":
+					return map[string]any{"name": "Card", "url": "https://shop.example/list", "kind": "div"}
+				case "show":
+					return map[string]any{"before": 0}
+				case "showBack":
+					return map[string]any{}
+				case "spots":
+					mu.Lock()
+					isSwapped := swapped
+					mu.Unlock()
+					drop := map[string]any{
+						"name": "Delete", "url": "https://shop.example/list", "kind": "button",
+						"to": "https://shop.example/del/1", "about": "Row A", "dropId": 1,
+					}
+					if isSwapped {
+						drop = map[string]any{
+							"name": "Delete", "url": "https://shop.example/list", "kind": "button",
+							"to": "https://shop.example/del/2", "about": "Row B", "dropId": 2,
+						}
+					}
+					return map[string]any{
+						"visible": true, "width": 800, "height": 600, "zoom": 1,
+						"origin": map[string]any{"x": 0, "y": 100},
+						"scale":  map[string]any{"x": 1, "y": 1},
+						"window": map[string]any{"x": 0, "y": 0, "w": 900, "h": 700},
+						"from":   map[string]any{"x": 100, "y": 100},
+						"to":     map[string]any{"x": 300, "y": 100},
+						"drop":   drop,
+					}
+				}
+				return map[string]any{"done": true}
+			})
+
+			releaseErr := error(nil)
+			pressWindow = func(target platform.Target, pts []platform.PathPoint, _ float64, _ int, _ uint64, _ bool) error {
+				if err := target.Before(); err != nil {
+					return err
+				}
+				mu.Lock()
+				swapped = true
+				mu.Unlock()
+				if target.BeforeRelease == nil {
+					t.Fatal("window drag did not set Target.BeforeRelease")
+				}
+				if err := target.BeforeRelease(); err != nil {
+					releaseErr = err
+					return platform.UnwrapRetreat(err)
+				}
+				return nil
+			}
+			pressForeground = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+				if err := before(0); err != nil {
+					return err
+				}
+				mu.Lock()
+				swapped = true
+				mu.Unlock()
+				if err := before(len(pts)); err != nil {
+					if !platform.IsRetreat(err) {
+						t.Fatalf("foreground release abort must request retreating to start point, got %T: %v", err, err)
+					}
+					releaseErr = err
+					return platform.UnwrapRetreat(err)
+				}
+				return nil
+			}
+
+			r := e.webPressIn("s1", 3, webPress{from: 1, dx: 200, dy: 0, mode: mode, reach: true, verb: "Dragged element 1"})
+			if !r.IsError || releaseErr == nil {
+				t.Fatalf("expected drag to be cancelled before release when drop target swapped mid-drag; isError=%v releaseErr=%v text=%s", r.IsError, releaseErr, r.Text)
+			}
+		})
+	}
+}

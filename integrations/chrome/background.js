@@ -526,14 +526,16 @@ const handlers = {
   async spots(args) {
     const tab = await requireOrigin(args);
     let part = { x: 0.5, y: 0.5 };
-    if (args.reach) {
-      part = await requireReachable(args, args.real);
-    } else if (args.real) {
-      // Real window/foreground input must never click blindly into an overlapping iframe,
-      // even when force skipped ordinary cover checks.
-      part = await requireReachable(args, true, true);
+    if (!args.dropCheck) {
+      if (args.reach) {
+        part = await requireReachable(args, args.real);
+      } else if (args.real) {
+        // Real window/foreground input must never click blindly into an overlapping iframe,
+        // even when force skipped ordinary cover checks.
+        part = await requireReachable(args, true, true);
+      }
     }
-    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect, expectTo: args.expectTo }]);
+    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect, expectTo: args.expectTo }, args.dropCheck ?? null]);
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { ...spots, visible: false };
     const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);

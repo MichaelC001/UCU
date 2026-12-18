@@ -308,16 +308,29 @@ void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, d
     };
     for (int i = 0; i < kUcuModCount; i++)
         if (flags & kUcuMods[i].flag) { held |= kUcuMods[i].flag; ucu_hid_flags(kUcuMods[i].key, held); }
-    if (!ucu_before_send(guard, 0)) { ucu_hid_release(held); return; }
+    if (ucu_before_send(guard, 0) <= 0) { ucu_hid_release(held); return; }
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     post(right ? kCGEventRightMouseDown : kCGEventLeftMouseDown, xs[0], ys[0]);
+    int status = 1;
+    int last = n - 1;
     for (int i = 1; i < n; i++) {
         ucu_sleep_until(t0, ts[i]);
-        if (!ucu_before_send(guard, i)) { n = i; up = 0; break; }
+        int ok = ucu_before_send(guard, i);
+        if (ok <= 0) { status = ok; last = i - 1; up = 0; break; }
         post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[i], ys[i]);
     }
-    ucu_sleep_until(t0, up);
-    post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[n - 1], ys[n - 1]);
+    if (status > 0) {
+        ucu_sleep_until(t0, up);
+        int ok = ucu_before_send(guard, n);
+        if (ok <= 0) status = ok;
+    }
+    if (status < 0 && n > 1) {
+        // Retreat to the start point before releasing so a cancelled drag never drops on the target.
+        post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[0], ys[0]);
+        post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[0], ys[0]);
+    } else {
+        post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[last], ys[last]);
+    }
     ucu_hid_release(held);
 }
 

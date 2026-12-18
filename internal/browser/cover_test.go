@@ -364,3 +364,94 @@ process.exit(0);
 		t.Fatalf("same-name row swap check failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }
+
+// dropOnly mode in spotsOf must not scroll the page, must skip the dragged slider handle
+// itself when checking what lies under the final drop point, and must still detect a
+// swapped row's Delete button at those coordinates.
+func TestSpotsOfDropOnlySkipsDraggedSliderAndDetectsRowSwap(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	pageJS, err := filepath.Abs(filepath.Join("..", "..", "integrations", "chrome", "page.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `
+import { pathToFileURL } from "node:url";
+const { spotsOf } = await import(pathToFileURL(process.argv[1]).href);
+
+globalThis.Node = { ELEMENT_NODE: 1 };
+globalThis.innerWidth = 800;
+globalThis.innerHeight = 600;
+globalThis.location = { origin: "https://app.example", href: "https://app.example/slider" };
+
+let scrolled = 0;
+const makeEl = (tag, name, about = "") => ({
+  nodeType: 1,
+  isConnected: true,
+  tagName: tag,
+  parentElement: null,
+  name,
+  about,
+  scrollIntoView: () => { scrolled++; },
+  getBoundingClientRect: () => ({ left: 40, top: 40, width: 20, height: 20 }),
+  contains(other) { return other === this; },
+  matches: (sel) => tag === "BUTTON" && sel.includes("button"),
+  closest(sel) { return this.matches(sel) ? this : null; },
+  getAttribute: () => null,
+});
+
+const handle = makeEl("BUTTON", "Handle");
+const track = makeEl("DIV", "Track");
+const delB = makeEl("BUTTON", "Delete", "Row B");
+
+globalThis.__ucu = {
+  byId: new Map([[1, handle]]),
+  action: (id) => ({ el: globalThis.__ucu.byId.get(id), still: () => null }),
+  subject: (el) => ({ name: el.name, kind: el.tagName.toLowerCase(), url: location.href, to: "", about: el.about, submit: "", submitTo: "" }),
+};
+
+let stack = [track];
+globalThis.document = {
+  elementFromPoint: () => stack[0] ?? null,
+  elementsFromPoint: () => stack,
+};
+
+// Initial lookup records track with dropId.
+const init = spotsOf("https://app.example", 1, 0, 150, 0, { x: 0.5, y: 0.5 }, { call: "c1" });
+if (init.error || !init.drop || init.drop.name !== "Track" || !init.drop.dropId) {
+  console.error("BAD INIT:", JSON.stringify(init));
+  process.exit(1);
+}
+scrolled = 0;
+
+// During drag, Handle moves on top of Track at the drop point: dropOnly must skip Handle and keep Track.
+stack = [handle, track];
+const checkSlider = spotsOf("https://app.example", 1, 0, 0, 0, { x: 0.5, y: 0.5 }, { call: "" }, { x: init.to.x, y: init.to.y, expectDropId: init.drop.dropId });
+if (scrolled !== 0) {
+  console.error("DROP CHECK MUST NOT SCROLL:", scrolled);
+  process.exit(1);
+}
+if (!checkSlider.drop || checkSlider.drop.dropId !== init.drop.dropId || checkSlider.drop.name !== "Track") {
+  console.error("SLIDER DROP CHECK FAILED:", JSON.stringify(checkSlider));
+  process.exit(1);
+}
+
+// If Row B's Delete button replaces Track under the drop point, dropOnly must report Delete (new identity).
+stack = [handle, delB];
+const checkSwap = spotsOf("https://app.example", 1, 0, 0, 0, { x: 0.5, y: 0.5 }, { call: "" }, { x: init.to.x, y: init.to.y, expectDropId: init.drop.dropId });
+if (!checkSwap.drop || checkSwap.drop.name !== "Delete" || checkSwap.drop.dropId === init.drop.dropId) {
+  console.error("SWAP DROP CHECK FAILED:", JSON.stringify(checkSwap));
+  process.exit(1);
+}
+
+console.log("OK");
+process.exit(0);
+`
+	cmd := exec.Command(node, "--input-type=module", "-e", script, pageJS)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("dropOnly check failed: %v\n%s", err, strings.TrimSpace(string(out)))
+	}
+}
