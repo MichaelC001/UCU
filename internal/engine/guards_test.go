@@ -397,16 +397,18 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 	interrupted = func() bool { return false }
 
 	for _, tc := range []struct {
-		name      string
-		wantMoved bool
-		wantErr   bool
-		wantClick int
-		wantKeys  int
+		name           string
+		wantMoved      bool
+		wantErr        bool
+		wantClick      int
+		wantKeys       int
+		wantBeforeSend int
 	}{
-		{"moved 37pt while waiting for user idle", true, true, 0, 0},
-		{"resized while waiting for user idle", true, true, 0, 0},
-		{"moved 37pt after field click before typing", false, true, 1, 0},
-		{"stationary dialog", false, false, 2, 7},
+		{"moved 37pt while waiting for user idle", true, true, 0, 0, 0},
+		{"resized while waiting for user idle", true, true, 0, 0, 0},
+		{"moved outside old point during activation", true, true, 0, 0, 0},
+		{"moved 37pt after field click before typing", false, true, 1, 0, 1},
+		{"stationary dialog", false, false, 2, 7, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			curX, curY, curW, curH := d.X, d.Y, d.W, d.H
@@ -423,6 +425,14 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 					return 0.1
 				}
 				return 2.0
+			}
+			activated := false
+			activateApp = func(int, uint32) error {
+				activated = true
+				if tc.name == "moved outside old point during activation" {
+					curX = d.X + 400 // old click points now fall completely outside the moved window
+				}
+				return nil
 			}
 			windowFrame = func(pid int, wid uint32) (float64, float64, float64, float64, bool) {
 				if pid != d.PID || wid != d.Window {
@@ -444,7 +454,7 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 			placePointer = func(x, y float64) { px, py = x, y }
 			pointerNow = func() (float64, float64) { return px, py }
 
-			clicks, keys := 0, 0
+			clicks, keys, beforeSends := 0, 0, 0
 			hidClick = func(float64, float64, int, int) {
 				clicks++
 				if tc.name == "moved 37pt after field click before typing" {
@@ -453,11 +463,97 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 			}
 			hidCombo = func(int, uint64) { keys++ }
 
-			err := New(nil).RealInputToDialog(d, [][2]float64{{d.FieldX, d.FieldY}, submit}, "secret")
-			if (err != nil) != tc.wantErr || errors.Is(err, control.ErrDialogMoved) != tc.wantMoved || clicks != tc.wantClick || keys != tc.wantKeys {
-				t.Fatalf("err=%v moved=%v clicks=%d keys=%d (want err=%v moved=%v clicks=%d keys=%d)",
-					err, errors.Is(err, control.ErrDialogMoved), clicks, keys, tc.wantErr, tc.wantMoved, tc.wantClick, tc.wantKeys)
+			err := New(nil).RealInputToDialog(d, [][2]float64{{d.FieldX, d.FieldY}, submit}, "secret", func() {
+				beforeSends++
+				if !activated || clicks != 0 {
+					t.Errorf("beforeSend ran at wrong time: activated=%v clicks=%d", activated, clicks)
+				}
+			})
+			if (err != nil) != tc.wantErr || errors.Is(err, control.ErrDialogMoved) != tc.wantMoved || clicks != tc.wantClick || keys != tc.wantKeys || beforeSends != tc.wantBeforeSend {
+				t.Fatalf("err=%v moved=%v clicks=%d keys=%d beforeSend=%d (want err=%v moved=%v clicks=%d keys=%d beforeSend=%d)",
+					err, errors.Is(err, control.ErrDialogMoved), clicks, keys, beforeSends, tc.wantErr, tc.wantMoved, tc.wantClick, tc.wantKeys, tc.wantBeforeSend)
 			}
 		})
+	}
+
+	// Waiting for another call holding foreground input must honor dialogFrontWait and
+	// never start dialog input/auth watches while blocked.
+	t.Run("foreground lock timeout aborts before beforeSend", func(t *testing.T) {
+		oldLimit := dialogFrontWait
+		dialogFrontWait = 150 * time.Millisecond
+		t.Cleanup(func() { dialogFrontWait = oldLimit })
+		windowFrame = func(int, uint32) (float64, float64, float64, float64, bool) {
+			return d.X, d.Y, d.W, d.H, true
+		}
+		e := New(nil)
+		e.fg <- struct{}{} // another foreground call holds the lock
+		defer func() { <-e.fg }()
+		beforeSends := 0
+		start := time.Now()
+		err := e.RealInputToDialog(d, [][2]float64{{d.FieldX, d.FieldY}, submit}, "secret", func() { beforeSends++ })
+		if err == nil || errors.Is(err, control.ErrDialogMoved) || beforeSends != 0 || time.Since(start) > time.Second {
+			t.Fatalf("timeout result: err=%v beforeSend=%d elapsed=%v", err, beforeSends, time.Since(start))
+		}
+	})
+}
+
+// inForeground must not call t.ended before activating the window: webPressWindow stores
+// its one-shot post-activation position re-check in t.ended, which must run only inside fn
+// right before pressing, after the browser window has come forward.
+func TestInForegroundDoesNotRunTargetEndedBeforeActivate(t *testing.T) {
+	oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn := userIdle, adminHolds, activateApp, keyboardIn, pointIn
+	oldOnly, oldKept, oldRel, oldWarp, oldPtr := keysOnlyTo, keysKept, releaseModifiers, warpMouse, pointerNow
+	oldKbPID, oldKbWin, oldFront, oldHasKb := keyboardPID, keyboardWindow, frontmostPID, hasKeyboard
+	t.Cleanup(func() {
+		userIdle, adminHolds, activateApp, keyboardIn, pointIn = oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn
+		keysOnlyTo, keysKept, releaseModifiers, warpMouse, pointerNow = oldOnly, oldKept, oldRel, oldWarp, oldPtr
+		keyboardPID, keyboardWindow, frontmostPID, hasKeyboard = oldKbPID, oldKbWin, oldFront, oldHasKb
+	})
+
+	userIdle = func() float64 { return 2.0 }
+	adminHolds = func() error { return nil }
+	keyboardIn = func(int, uint32) bool { return true }
+	pointIn = func(int, uint32, float64, float64) bool { return true }
+	keysOnlyTo = func(int) func() { return func() {} }
+	keysKept = func() int { return 0 }
+	releaseModifiers = func() {}
+	warpMouse = func(float64, float64) {}
+	pointerNow = func() (float64, float64) { return 0, 0 }
+	keyboardPID = func() int { return 0 }
+	keyboardWindow = func() uint32 { return 0 }
+	frontmostPID = func() int { return 0 }
+	hasKeyboard = func(int) bool { return true }
+
+	activated, endedCalls, looked := false, 0, false
+	activateApp = func(int, uint32) error {
+		if endedCalls != 0 {
+			t.Fatalf("t.ended was called %d times before activateApp", endedCalls)
+		}
+		activated = true
+		return nil
+	}
+	targetWin := target{
+		app: platform.App{PID: 555, Name: "Chrome"},
+		win: platform.Window{ID: 88, X: 0, Y: 0, W: 800, H: 600},
+		ended: func() error {
+			endedCalls++
+			if !activated {
+				t.Fatal("t.ended ran before activateApp")
+			}
+			if !looked {
+				looked = true
+				return errors.New("page moved during activation")
+			}
+			return nil
+		},
+	}
+	err := New(nil).inForeground(targetWin, [][2]float64{{100, 100}}, func() error {
+		if endedCalls != 0 {
+			t.Fatalf("t.ended was already consumed (%d calls) before fn ran", endedCalls)
+		}
+		return targetWin.ended()
+	})
+	if err == nil || !strings.Contains(err.Error(), "page moved during activation") || endedCalls != 1 {
+		t.Fatalf("err=%v endedCalls=%d, want post-activation one-shot error once", err, endedCalls)
 	}
 }

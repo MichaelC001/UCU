@@ -168,8 +168,14 @@ func TestSoleRequester(t *testing.T) {
 func TestFillHostedRereadsAfterDialogMoves(t *testing.T) {
 	oldDlg, oldParse, oldInput, oldAuth := sysDialogs, parseHostedFn, watchDialogInput, watchDialogAuth
 	t.Cleanup(func() { sysDialogs, parseHostedFn, watchDialogInput, watchDialogAuth = oldDlg, oldParse, oldInput, oldAuth })
-	watchDialogInput = func(int, uint32) (func() bool, func()) { return func() bool { return false }, func() {} }
-	watchDialogAuth = func(string, string) (func() authOutcome, func()) { return func() authOutcome { return authAccepted }, func() {} }
+	var watchStarts int
+	watchDialogInput = func(int, uint32) (func() bool, bool, func()) {
+		watchStarts++
+		return func() bool { return false }, true, func() {}
+	}
+	watchDialogAuth = func(string, string, int) (func(bool) authOutcome, bool, func()) {
+		return func(bool) authOutcome { return authAccepted }, true, func() {}
+	}
 
 	y, gone := 100.0, false
 	makeDialog := func(curY float64) platform.SysDialog {
@@ -194,29 +200,38 @@ func TestFillHostedRereadsAfterDialogMoves(t *testing.T) {
 
 	c := New()
 	var seen [][2]float64
-	c.hooks.RealInput = func(d platform.SysDialog, pts [][2]float64, _ string) error {
+	c.hooks.RealInput = func(d platform.SysDialog, pts [][2]float64, _ string, beforeSend func()) error {
 		seen = append(seen, pts[0])
 		if len(seen) == 1 {
-			y = 137 // moved 37 pt down during waitUserIdle
+			y = 137 // moved 37 pt down during waitUserIdle, before beforeSend runs
 			return ErrDialogMoved
+		}
+		if beforeSend != nil {
+			beforeSend()
 		}
 		gone = true
 		return nil
 	}
-	if res := c.fillHosted(makeDialog(100), "解锁", "secret", "", true); res != fillGone {
-		t.Fatalf("fillHosted after move = %d, want fillGone (%d)", res, fillGone)
+	if res, sent := c.fillHosted(makeDialog(100), "解锁", "secret", "", 0, true); !sent || res != fillAccepted {
+		t.Fatalf("fillHosted after move = (%d, %v), want (fillAccepted, true)", res, sent)
 	}
 	if len(seen) != 2 || seen[0][1] != 329.5 || seen[1][1] != 366.5 {
 		t.Fatalf("field points sent = %v, want [230 329.5] then [230 366.5]", seen)
 	}
+	if watchStarts != 1 {
+		t.Fatalf("watchDialogInput started %d times, want 1 (only when actually sending)", watchStarts)
+	}
 
 	// An error after input started must not trigger a retry.
 	gone, seen = false, nil
-	c.hooks.RealInput = func(d platform.SysDialog, pts [][2]float64, _ string) error {
+	c.hooks.RealInput = func(d platform.SysDialog, pts [][2]float64, _ string, beforeSend func()) error {
 		seen = append(seen, pts[0])
+		if beforeSend != nil {
+			beforeSend()
+		}
 		return errors.New("the dialog moved or changed during input")
 	}
-	if res := c.fillHosted(makeDialog(137), "解锁", "secret", "", true); res != fillFailed || len(seen) != 1 {
-		t.Fatalf("mid-input move: res=%d attempts=%d (want fillFailed, 1)", res, len(seen))
+	if res, sent := c.fillHosted(makeDialog(137), "解锁", "secret", "", 0, true); sent || res != fillUnknown || len(seen) != 1 {
+		t.Fatalf("mid-input move: res=%d sent=%v attempts=%d (want fillUnknown, false, 1)", res, sent, len(seen))
 	}
 }

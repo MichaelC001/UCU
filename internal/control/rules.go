@@ -71,17 +71,19 @@ func (c *Controller) setRules(rules []Rule) error {
 
 // addRule remembers a dialog after the system accepted its password. Every rule fills the
 // one password, which this one replaces: it is the one the system takes now. c.mu is held.
-func (c *Controller) addRule(r Rule, password string) {
+func (c *Controller) addRule(r Rule, password string) error {
 	c.loadRules()
 	if err := keychainSet(vaultName("password"), password); err != nil {
 		log.Printf("saving the password: %v", err)
-		return
+		return err
 	}
 	rules := append(slices.DeleteFunc(slices.Clone(c.rules), func(x Rule) bool { return x.key() == r.key() }), r)
 	if err := c.setRules(rules); err != nil {
 		log.Printf("saving rules: %v", err)
+		return err
 	}
 	go c.push()
+	return nil
 }
 
 // removeRule forgets a rule, and with the last one the password. c.mu is held.
@@ -151,10 +153,10 @@ func (c *Controller) autoFill(s *sysSeen) {
 	d = s.dialog
 	press, origin, rulePath, rule := submitButton(d), s.origin, s.path, filepath.Base(s.path)
 	c.mu.Unlock()
-	result := c.fillDialog(d, press, password, rulePath, false)
+	outcome, sent := c.fillDialog(d, press, password, rulePath, origin.PID, false)
 	var now platform.SysDialog
 	stillThere := true
-	if result == fillRejected {
+	if outcome == fillRejected || outcome == fillUnknown {
 		now, stillThere = c.currentDialog(d) // reads it again, so not under c.mu
 	}
 	c.mu.Lock()
@@ -165,8 +167,14 @@ func (c *Controller) autoFill(s *sysSeen) {
 	if cur != nil && cur.dialog.PID != d.PID {
 		cur = nil
 	}
-	switch result {
-	case fillGone:
+	if !sent {
+		if cur != nil && !cur.gone && cur.req == nil {
+			c.openSystem(cur, false)
+		}
+		return
+	}
+	switch outcome {
+	case fillAccepted:
 		nowAt := time.Now()
 		if a != nil && a.pid == d.PID {
 			a.claimed = nowAt
@@ -194,10 +202,15 @@ func (c *Controller) autoFill(s *sysSeen) {
 			}
 		}
 	case fillCancelled:
-		// The user cancelled the dialog on the Mac; do not publish request.auto or refill.
-	default:
-		if cur != nil && !cur.gone && cur.req == nil {
-			c.openSystem(cur, false)
+		// The user cancelled the dialog on the Mac: keep existing rules and do not refill.
+	case fillUnknown:
+		// Outcome unconfirmed: keep existing rules, do not claim request.auto, and if the
+		// dialog is still there offer it to the user.
+		if stillThere && cur != nil && !cur.gone {
+			cur.dialog = now
+			if cur.req == nil {
+				c.openSystem(cur, false)
+			}
 		}
 	}
 }

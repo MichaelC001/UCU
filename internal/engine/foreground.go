@@ -26,16 +26,12 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 			return fmt.Errorf("point (%.0f,%.0f) is outside the window of %s (scroll the element into view first); nothing was sent", p[0], p[1], t.app.Name)
 		}
 	}
-	letGo, err := e.lockFront()
+	letGo, err := e.lockFrontUntil(t.beforeFront)
 	if err != nil {
 		return err
 	}
 	defer letGo()
-	ended := t.ended
-	if ended == nil {
-		ended = e.ended
-	}
-	if err := ended(); err != nil {
+	if err := e.ended(); err != nil {
 		return fmt.Errorf("%w; nothing was sent", err)
 	}
 	if err := adminHolds(); err != nil {
@@ -63,20 +59,38 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 	}
 	at, ok := arrived()
 	for deadline := time.Now().Add(2500 * time.Millisecond); !ok && time.Now().Before(deadline); at, ok = arrived() {
+		if t.beforeFront != nil {
+			if err := t.beforeFront(); err != nil {
+				prev.restoreAfter(t)
+				return fmt.Errorf("%w; nothing was sent", err)
+			}
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	// Real HID events go to whoever has the keyboard, at whatever is on screen there;
 	// never send them anywhere else.
 	if !ok {
+		if t.beforeFront != nil {
+			if err := t.beforeFront(); err != nil {
+				prev.restoreAfter(t)
+				return fmt.Errorf("%w; nothing was sent", err)
+			}
+		}
 		prev.restoreAfter(t)
 		if at < 0 {
 			return fmt.Errorf("window %d of %s did not take the keyboard; nothing was sent", t.win.ID, t.app.Name)
 		}
 		return fmt.Errorf("point (%.0f,%.0f) is not on the window of %s (scrolled out of view, outside the window, or covered); nothing was sent", points[at][0], points[at][1], t.app.Name)
 	}
-	if err := ended(); err != nil { // it took its time to come forward
+	if err := e.ended(); err != nil { // it took its time to come forward
 		prev.restoreAfter(t)
 		return fmt.Errorf("%w; nothing was sent", err)
+	}
+	if t.beforeFront != nil {
+		if err := t.beforeFront(); err != nil {
+			prev.restoreAfter(t)
+			return fmt.Errorf("%w; nothing was sent", err)
+		}
 	}
 	end := keysOnlyTo(t.app.PID)
 	e.inFront.Store(true)
@@ -112,6 +126,10 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 // the user to pause. Meanwhile they may have paused the agents, or shut them out of the app:
 // a click that had waited for another call's long press went out all the same.
 func (e *Engine) lockFront() (letGo func(), err error) {
+	return e.lockFrontUntil(nil)
+}
+
+func (e *Engine) lockFrontUntil(check func() error) (letGo func(), err error) {
 	for got := false; !got; {
 		select {
 		case e.fg <- struct{}{}:
@@ -120,12 +138,23 @@ func (e *Engine) lockFront() (letGo func(), err error) {
 			if err := e.ended(); err != nil {
 				return nil, err
 			}
+			if check != nil {
+				if err := check(); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	letGo = func() { <-e.fg }
 	if err := e.waitUserIdle(); err != nil {
 		letGo()
 		return nil, err
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			letGo()
+			return nil, err
+		}
 	}
 	return letGo, nil
 }
@@ -231,19 +260,25 @@ func (f front) restoreAfter(t target) {
 	}
 }
 
+var dialogFrontWait = 10 * time.Second // independent limit for RealInputToDialog waiting on e.fg
+
 // RealInputToDialog clicks the given points of a dialog that takes nothing else, typing the
 // password after the first when there is one. Always real keys, never a paste: a password
 // must not pass through the clipboard. A secure field turns the input method off by itself.
-func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, password string) error {
+// beforeSend, when non-nil, runs once foreground input is acquired and the dialog is verified,
+// right before the first click is sent.
+func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, password string, beforeSend func()) error {
 	keymap := readKeymap()
 	for _, r := range password {
 		if _, ok := keymap[string(r)]; !ok {
 			return fmt.Errorf("the keyboard layout cannot type a character of the password")
 		}
 	}
-	// Re-verify the dialog's frame after waiting for user idle, after activation, and before
-	// every click and keystroke: a ~37 pt move would land the password click on the username row.
+	// Re-verify the dialog's frame while waiting for foreground, after user idle, after
+	// activation, and before every click and keystroke: a ~37 pt move would land the password
+	// click on the username row.
 	sent := false
+	frontDeadline := time.Now().Add(dialogFrontWait)
 	dialogStill := func() error {
 		if err := e.ended(); err != nil {
 			return err
@@ -260,7 +295,16 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 		}
 		return nil
 	}
-	t := target{ended: dialogStill, app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
+	beforeDialog := func() error {
+		if err := dialogStill(); err != nil {
+			return err
+		}
+		if time.Now().After(frontDeadline) {
+			return errors.New("timed out waiting for foreground input")
+		}
+		return nil
+	}
+	t := target{ended: dialogStill, beforeFront: beforeDialog, app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
 	return e.inForeground(t, points, func() error {
 		for i, p := range points {
 			if err := dialogStill(); err != nil {
@@ -268,6 +312,9 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 			}
 			if windowThere(p[0], p[1]) != d.Window {
 				return errCovered
+			}
+			if i == 0 && beforeSend != nil {
+				beforeSend()
 			}
 			if err := e.frontClick(t, p[0], p[1], 0, 1); err != nil {
 				return err

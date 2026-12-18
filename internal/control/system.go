@@ -23,6 +23,7 @@ var (
 	keychainDelete = platform.KeychainDelete
 	sysOriginOf    = originOf
 	dialogPic      = dialogPicture
+	windowExists   = platform.WindowOf
 )
 
 // The system processes whose dialogs subscribers hear about. UCU_SYSTEM_DIALOG_OWNERS replaces
@@ -59,11 +60,14 @@ var interpreters = []string{"osascript", "sudo", "python", "python3", "node", "r
 // transient scan misses, until the window actually disappears, so an invalidated or
 // already-tried password is never auto-filled twice on the same dialog.
 type sysAuto struct {
-	pid      int
-	filling  bool
-	tried    bool
-	rejected bool
-	claimed  time.Time
+	pid         int
+	hosted      bool
+	filling     bool
+	tried       bool
+	rejected    bool
+	claimed     time.Time
+	misses      int
+	absentSince time.Time
 }
 
 // sysSeen is a dialog the watcher found. c.mu guards its fields, and those of its
@@ -167,6 +171,32 @@ func (c *Controller) scanDialogs() {
 		}
 		found[d.Window] = d
 	}
+	type absentAuto struct {
+		id     uint32
+		pid    int
+		hosted bool
+	}
+	var toCheck []absentAuto
+	c.mu.Lock()
+	for id, a := range c.autoDialogs {
+		if pid, ok := listed[id]; ok {
+			if pid == a.pid {
+				a.misses = 0
+				a.absentSince = time.Time{}
+			} else if !a.filling {
+				delete(c.autoDialogs, id)
+			}
+			continue
+		}
+		if !a.filling {
+			toCheck = append(toCheck, absentAuto{id: id, pid: a.pid, hosted: a.hosted})
+		}
+	}
+	c.mu.Unlock()
+	alive := map[uint32]bool{}
+	for _, w := range toCheck {
+		alive[w.id] = windowExists(w.pid, w.id)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id := range c.hosted {
@@ -174,9 +204,26 @@ func (c *Controller) scanDialogs() {
 			delete(c.hosted, id)
 		}
 	}
-	for id, a := range c.autoDialogs {
-		if pid, ok := listed[id]; (!ok || pid != a.pid) && !a.filling {
-			delete(c.autoDialogs, id)
+	for _, w := range toCheck {
+		a := c.autoDialogs[w.id]
+		if a == nil || a.pid != w.pid || a.filling {
+			continue
+		}
+		if alive[w.id] {
+			a.misses = 0
+			if a.hosted {
+				// System Settings keeps closed hosted windows hidden in WindowServer.
+				if a.absentSince.IsZero() {
+					a.absentSince = time.Now()
+				} else if time.Since(a.absentSince) >= 15*time.Second {
+					delete(c.autoDialogs, w.id)
+				}
+			}
+			continue
+		}
+		a.misses++
+		if a.misses >= 2 {
+			delete(c.autoDialogs, w.id)
 		}
 	}
 	for id, s := range c.dialogs {
@@ -251,7 +298,7 @@ func (c *Controller) follow(s *sysSeen) {
 				if c.autoDialogs == nil {
 					c.autoDialogs = map[uint32]*sysAuto{}
 				}
-				c.autoDialogs[s.dialog.Window] = &sysAuto{pid: s.dialog.PID, filling: true, tried: true}
+				c.autoDialogs[s.dialog.Window] = &sysAuto{pid: s.dialog.PID, hosted: s.dialog.Hosted, filling: true, tried: true}
 			} else {
 				s.tried = true
 				c.openSystem(s, a != nil && a.rejected)

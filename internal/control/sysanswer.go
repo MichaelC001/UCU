@@ -34,26 +34,26 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 		return ErrBusy
 	}
 	sr.busy, r.answered = true, a.Action
-	d, rule := s.dialog, Rule{s.path, dialogText(s.dialog)}
+	d, rule, requesterPID := s.dialog, Rule{s.path, dialogText(s.dialog)}, s.origin.PID
 	if c.autoDialogs == nil {
 		c.autoDialogs = map[uint32]*sysAuto{}
 	}
 	auto := c.autoDialogs[d.Window]
 	if auto == nil || auto.pid != d.PID {
-		auto = &sysAuto{pid: d.PID}
+		auto = &sysAuto{pid: d.PID, hosted: d.Hosted}
 		c.autoDialogs[d.Window] = auto
 	}
 	auto.filling = true
 	c.mu.Unlock()
-	result := fillGone
+	outcome, sent := fillAccepted, true
 	if act.Password {
-		result = c.fillDialog(d, act.press, a.Password, rule.Path, a.Action == "always")
+		outcome, sent = c.fillDialog(d, act.press, a.Password, rule.Path, requesterPID, a.Action == "always")
 	} else if !c.pressed(d, act.press) {
-		result = fillFailed
+		outcome, sent = fillUnknown, false
 	}
 	var now platform.SysDialog
 	stillThere := true
-	if result == fillRejected {
+	if sent && (outcome == fillRejected || outcome == fillUnknown) {
 		now, stillThere = c.currentDialog(d) // reads it again, so not under c.mu
 	}
 	c.mu.Lock()
@@ -61,22 +61,32 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 	sr.busy = false
 	if cur := c.autoDialogs[d.Window]; cur != nil && cur.pid == d.PID {
 		cur.filling = false
-		switch result {
-		case fillGone:
+		if sent {
 			cur.tried = true
-			cur.claimed = time.Now()
-		case fillRejected:
-			cur.tried = true
-			cur.rejected = true
-		case fillCancelled:
-			cur.tried = true
+			switch outcome {
+			case fillAccepted:
+				cur.claimed = time.Now()
+			case fillRejected:
+				cur.rejected = true
+			case fillUnknown:
+				if !stillThere {
+					cur.claimed = time.Now()
+				}
+			}
 		}
 	}
-	switch result {
-	case fillGone: // pressed, or it took the password; the request closes when the dialog is gone
+	if !sent {
+		r.answered = ""
+		return ErrDialogGone
+	}
+	switch outcome {
+	case fillAccepted: // pressed, or the system confirmed it took the password
 		s.claimed = time.Now()
 		if a.Action == "always" && rule.Path != "" {
-			c.addRule(rule, a.Password)
+			if err := c.addRule(rule, a.Password); err != nil {
+				r.answered = "password"
+				return ErrNotSaved
+			}
 		}
 		return nil
 	case fillRejected: // not retried here: filling wrong again could lock the account
@@ -92,6 +102,20 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 	case fillCancelled: // the user cancelled or closed the dialog: never save the password
 		r.answered = ""
 		return ErrDialogGone
+	case fillUnknown: // dialog ended or timed out without confirmed acceptance: never save
+		if stillThere {
+			r.answered = ""
+			if a.Action == "always" {
+				return ErrNotSaved
+			}
+			return ErrDialogGone
+		}
+		s.claimed = time.Now()
+		if a.Action == "always" {
+			r.answered = "password"
+			return ErrNotSaved
+		}
+		return nil
 	}
 	r.answered = ""
 	return ErrDialogGone
@@ -100,11 +124,17 @@ func (c *Controller) answerSystem(r *pending, a Answer) error {
 // ErrDialogGone says the dialog could not take the answer.
 var ErrDialogGone = errors.New("dialog_gone")
 
+// ErrNotSaved says a password was not saved for "Always Allow" because acceptance could not
+// be confirmed or the keychain rejected the write.
+var ErrNotSaved = errors.New("not_saved")
+
+type fillOutcome int
+
 const (
-	fillGone = iota
-	fillRejected
-	fillFailed
-	fillCancelled
+	fillAccepted fillOutcome = iota // confirmed accepted; only this may save Always Allow
+	fillRejected                    // confirmed rejected; only this may drop shared rules
+	fillCancelled                   // user cancelled or interacted with the dialog
+	fillUnknown                     // outcome unconfirmed; never saves and never drops rules
 )
 
 // Variables for tests.
@@ -114,24 +144,55 @@ var (
 	watchDialogAuth  = startAuthWatch
 )
 
-// verifyDialogGone decides whether a dialog that vanished after submit actually accepted the
-// password, was rejected, or was cancelled by the user or closed without acceptance.
-func verifyDialogGone(d platform.SysDialog, strict, touched bool, auth authOutcome) int {
-	switch auth {
-	case authDenied:
+func isRealSystemDialog(owner string) bool {
+	return slices.Contains(platform.SystemDialogOwners, owner)
+}
+
+// ambiguousSystemDialog reports whether more than one dialog of the same owner (or for the
+// same requester process) is currently open, which would make auth logs ambiguous.
+func (c *Controller) ambiguousSystemDialog(d platform.SysDialog, requesterPID int) bool {
+	c.mu.Lock()
+	for wid, s := range c.dialogs {
+		if wid == d.Window || s.gone {
+			continue
+		}
+		if s.dialog.Owner == d.Owner || (requesterPID > 0 && s.origin.PID == requesterPID) {
+			c.mu.Unlock()
+			return true
+		}
+	}
+	c.mu.Unlock()
+	for _, now := range sysDialogs([]string{d.Owner}) {
+		if now.Window != d.Window {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyDialogGone classifies a dialog that vanished after submit into the four outcomes:
+// only confirmed acceptance returns fillAccepted, only confirmed attributed rejection returns
+// fillRejected, user intervention or cancellation returns fillCancelled, and anything
+// unconfirmed (including missing input/auth watches or concurrent dialogs) returns fillUnknown.
+func verifyDialogGone(d platform.SysDialog, strict, touched, watchOK, authOK, ambiguous bool, auth authOutcome) fillOutcome {
+	if auth == authDenied && !ambiguous {
 		return fillRejected
-	case authCancelled:
+	}
+	if auth == authCancelled || touched {
 		return fillCancelled
 	}
-	if touched {
-		return fillCancelled
+	if isRealSystemDialog(d.Owner) {
+		if !watchOK || !authOK || ambiguous || auth != authAccepted {
+			return fillUnknown
+		}
+		return fillAccepted
 	}
-	// For SecurityAgent dialogs with Always Allow, sysorigin already proved authd owns the
-	// dialog: require positive authd confirmation before saving the password.
-	if strict && d.Owner == "SecurityAgent" && auth != authAccepted {
-		return fillCancelled
+	// Non-system stand-in dialog used in tests (UCU_SYSTEM_DIALOG_OWNERS): no macOS auth logs
+	// exist for it; require an active input watch with no intervention when saving.
+	if strict && !watchOK {
+		return fillUnknown
 	}
-	return fillGone
+	return fillAccepted
 }
 
 // pressed presses a button, on the dialog as it is now. A dialog that closes at once can
@@ -210,14 +271,14 @@ func (c *Controller) currentDialog(d platform.SysDialog) (platform.SysDialog, bo
 
 // fillDialog writes the password, presses the button and sees how it ends. A dialog with
 // "Use Password" shows its field only after that button. strict is set for "Always Allow",
-// where a wrong password must never be saved if the user cancels the dialog.
-func (c *Controller) fillDialog(d platform.SysDialog, press, password, requesterPath string, strict bool) int {
+// where a password is saved only on confirmed acceptance.
+func (c *Controller) fillDialog(d platform.SysDialog, press, password, requesterPath string, requesterPID int, strict bool) (fillOutcome, bool) {
 	if d.Hosted {
-		return c.fillHosted(d, press, password, requesterPath, strict)
+		return c.fillHosted(d, press, password, requesterPath, requesterPID, strict)
 	}
 	if passwordLabel.MatchString(press) {
 		if !c.pressed(d, press) {
-			return fillFailed
+			return fillUnknown, false
 		}
 		press = ""
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -234,19 +295,20 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password, requester
 			}
 		}
 		if press == "" {
-			return fillFailed
+			return fillUnknown, false
 		}
 	}
 	grey := map[string]bool{} // buttons greyed out before: they say nothing about the check
 	for _, b := range d.Buttons {
 		grey[b.Title] = !b.Enabled
 	}
-	touched, stopInput := watchDialogInput(d.PID, d.Window)
+	ambiguous := c.ambiguousSystemDialog(d, requesterPID)
+	touched, watchOK, stopInput := watchDialogInput(d.PID, d.Window)
 	defer stopInput()
-	finishAuth, closeAuth := watchDialogAuth(d.Owner, requesterPath)
+	finishAuth, authOK, closeAuth := watchDialogAuth(d.Owner, requesterPath, requesterPID)
 	defer closeAuth()
 	if filled, _ := carryOut(d, func() error { return fillSysDialog(d, password) }); !filled {
-		return fillFailed
+		return fillUnknown, false
 	}
 	// Only treat SecureEmpty after submit as rejection if the field actually reported non-empty
 	// right after filling; a hardened dialog that always reports empty must not false-reject.
@@ -259,16 +321,19 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password, requester
 	// Unlike a plain button press, submitting a password must actually succeed: a dialog
 	// that vanished before PressSystemDialog succeeded was cancelled, not accepted.
 	if pressed, _ := carryOut(d, func() error { return pressSysDialog(d, press) }); !pressed {
-		return fillFailed
+		return fillUnknown, false
 	}
-	// Its buttons grey out while the system checks the password: gone means accepted (unless
-	// user input or system logs say it was rejected or cancelled), and back as it was or a
-	// cleared password field means refused. One that cannot be read says nothing yet.
+	// Its buttons grey out while the system checks the password: gone is verified against
+	// user input and system logs, and back as it was or a cleared password field means refused.
+	// One that stays unreadable until the deadline ends as fillUnknown (neither save nor drop).
 	deadline, since := time.Now().Add(15*time.Second), time.Now()
 	for sawBusy := false; time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		now, there := findDialog(d)
 		if !there {
-			return verifyDialogGone(d, strict, touched(), finishAuth())
+			if !ambiguous {
+				ambiguous = c.ambiguousSystemDialog(d, requesterPID)
+			}
+			return verifyDialogGone(d, strict, touched(), watchOK, authOK, ambiguous, finishAuth(strict)), true
 		}
 		busy := slices.ContainsFunc(now.Buttons, func(b platform.SysButton) bool { return !b.Enabled && !grey[b.Title] })
 		switch {
@@ -277,8 +342,8 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password, requester
 		case busy:
 			sawBusy = true
 		case sawBusy || (filledVisible && now.SecureEmpty) || time.Since(since) > 2*time.Second:
-			return fillRejected
+			return fillRejected, true
 		}
 	}
-	return fillRejected
+	return fillUnknown, true
 }

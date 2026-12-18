@@ -233,9 +233,9 @@ int ucu_system_dialog_fill(int pid, uint32_t window, const char *secret) {
     return err == kAXErrorSuccess;
 }
 
-// Watches passively for user input targeting a system dialog (clicks on the dialog, Escape,
-// Cmd+., or keys to the dialog process) while UCU waits for a password outcome. Used to tell
-// user cancellation apart from macOS accepting a password before saving an Always Allow rule.
+// Watches passively (listen-only tap) for user input targeting this specific system dialog
+// while UCU waits for a password outcome. Used to tell user cancellation apart from macOS
+// accepting a password before saving an Always Allow rule.
 @interface UcuDialogWatch : NSObject {
 @public
     int pid;
@@ -254,6 +254,55 @@ int ucu_system_dialog_fill(int pid, uint32_t window, const char *secret) {
 }
 @end
 
+static BOOL ucu_covers_any_display(CGRect r) {
+    CGDirectDisplayID displays[16];
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess) return NO;
+    for (uint32_t i = 0; i < count; i++) {
+        CGRect d = CGDisplayBounds(displays[i]);
+        if (r.origin.x <= d.origin.x && r.origin.y <= d.origin.y &&
+            CGRectGetMaxX(r) >= CGRectGetMaxX(d) && CGRectGetMaxY(r) >= CGRectGetMaxY(d)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// Whether a click at global point pt hits this dialog window (frontmost visible window at pt,
+// skipping UCU itself, transparent windows, the pointer, and display-wide system overlays).
+static BOOL ucu_point_hits_dialog(uint32_t wid, CGPoint pt) {
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    int selfPID = getpid();
+    for (NSDictionary *w in list) {
+        if ([w[(id)kCGWindowOwnerPID] intValue] == selfPID) continue;
+        if ([w[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+        int layer = [w[(id)kCGWindowLayer] intValue];
+        if (layer == 2147483630) continue; // kCGCursorWindowLevel
+        CGRect r;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
+        if (layer >= 20 && ucu_covers_any_display(r)) continue; // Dock / Notification Center overlays
+        if (CGRectContainsPoint(r, pt)) {
+            return [w[(id)kCGWindowNumber] unsignedIntValue] == wid;
+        }
+    }
+    return NO;
+}
+
+// Whether wid is the frontmost visible window of pid (so keys sent to another window of
+// System Settings are not mistaken for cancelling its password dialog).
+static BOOL ucu_dialog_is_front_for_pid(int pid, uint32_t wid) {
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *w in list) {
+        if ([w[(id)kCGWindowOwnerPID] intValue] != pid) continue;
+        if ([w[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+        CGRect r;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
+        if (r.size.width <= 10 || r.size.height <= 10) continue;
+        return [w[(id)kCGWindowNumber] unsignedIntValue] == wid;
+    }
+    return NO;
+}
+
 static CGEventRef ucu_dialog_watch_tap(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *info) {
     UCU_POOL;
     UcuDialogWatch *w = (__bridge UcuDialogWatch *)info;
@@ -265,26 +314,19 @@ static CGEventRef ucu_dialog_watch_tap(CGEventTapProxy proxy, CGEventType type, 
         CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID) == getpid()) {
         return e;
     }
-    int to = (int)CGEventGetIntegerValueField(e, kCGEventTargetUnixProcessID);
     if (type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown) {
-        if (to > 0 && ucu_same_app(w->pid, to)) {
-            w->touched = 1;
-            return e;
-        }
-        NSDictionary *win = ucu_window_info(w->wid);
-        CGRect r;
-        if (win && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)win[(id)kCGWindowBounds], &r) &&
-            CGRectContainsPoint(r, CGEventGetLocation(e))) {
+        if (ucu_point_hits_dialog(w->wid, CGEventGetLocation(e))) {
             w->touched = 1;
         }
         return e;
     }
     if (type == kCGEventKeyDown) {
-        int64_t code = CGEventGetIntegerValueField(e, kCGKeyboardEventKeycode);
-        CGEventFlags flags = CGEventGetFlags(e);
-        BOOL cancelKey = code == 53 || (code == 47 && (flags & kCGEventFlagMaskCommand));
-        if (cancelKey || (to > 0 && ucu_same_app(w->pid, to))) {
-            w->touched = 1;
+        int to = (int)CGEventGetIntegerValueField(e, kCGEventTargetUnixProcessID);
+        if (to <= 0) to = ucu_keyboard_pid();
+        if (to > 0 && ucu_same_app(w->pid, to)) {
+            if (to != w->pid || ucu_dialog_is_front_for_pid(w->pid, w->wid)) {
+                w->touched = 1;
+            }
         }
     }
     return e;
@@ -296,7 +338,7 @@ uintptr_t ucu_watch_dialog_input_start(int pid, uint32_t wid) {
     w->pid = pid;
     w->wid = wid;
     w->ended = dispatch_semaphore_create(0);
-    CFMachPortRef tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+    CFMachPortRef tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
                                          CGEventMaskBit(kCGEventKeyDown) |
                                          CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown),
                                          ucu_dialog_watch_tap, (__bridge void *)w);

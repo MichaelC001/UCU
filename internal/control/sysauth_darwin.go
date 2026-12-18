@@ -4,9 +4,10 @@ package control
 
 import (
 	"bufio"
-	"bytes"
+	"fmt"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,46 +29,121 @@ var (
 	authDeniedPat = regexp.MustCompile(`Evaluate denied|PasscodeRejected`)
 	authCancelPat = regexp.MustCompile(`(?i)Failed to authorize|errAuthorizationCanceled|-60006|LAErrorUserCancel|UserCancel|user canceled|canceled by user|err = -2\b`)
 	authAcceptPat = regexp.MustCompile(`Succeeded authorizing|authenticationSuccessful`)
+	linePIDPat    = regexp.MustCompile(`(?:for PID:|PID |ContextProxy\[)(\d+)`)
 )
 
-func authLineFor(line, requesterPath string) bool {
-	if requesterPath == "" {
-		return true
-	}
-	// authd's "Succeeded authorizing" and "Failed to authorize" lines name the client and creator
-	// paths in single quotes. Ignore lines belonging to unrelated background processes (such as
-	// mdmclient) while still matching lines that carry no path (like coreauthd or Evaluate denied).
-	if !strings.Contains(line, "by client '") && !strings.Contains(line, "created by '") {
-		return true
-	}
-	return strings.Contains(line, "'"+requesterPath+"'")
+// authState filters macOS authentication log lines incrementally in O(1) memory instead of
+// buffering raw log output.
+type authState struct {
+	owner                string
+	requesterPath        string
+	requesterPID         int
+	attributedAccepted   bool
+	unattributedAccepted bool
+	denied               bool
+	cancelled            bool
+	ambiguousFailure     bool
 }
 
-func parseAuthLog(out, requesterPath string) authOutcome {
-	var sawDenied, sawCancelled, sawAccepted bool
-	for _, line := range strings.Split(out, "\n") {
-		if !authLineFor(line, requesterPath) {
-			continue
-		}
-		if authDeniedPat.MatchString(line) {
-			sawDenied = true
-		}
-		if authCancelPat.MatchString(line) {
-			sawCancelled = true
-		}
-		if authAcceptPat.MatchString(line) {
-			sawAccepted = true
-		}
-	}
+func (s *authState) matchesAuthdClient(line string) bool {
 	switch {
-	case sawDenied:
-		return authDenied
-	case sawCancelled:
-		return authCancelled
-	case sawAccepted:
-		return authAccepted
+	case s.requesterPath != "" && s.requesterPID > 0:
+		return strings.Contains(line, fmt.Sprintf("'%s' [%d]", s.requesterPath, s.requesterPID))
+	case s.requesterPath != "":
+		return strings.Contains(line, "'"+s.requesterPath+"'")
+	case s.requesterPID > 0:
+		return strings.Contains(line, fmt.Sprintf("[%d]", s.requesterPID))
+	default:
+		return false
 	}
-	return authUnknown
+}
+
+func (s *authState) observe(line string) {
+	denied := authDeniedPat.MatchString(line)
+	cancelled := authCancelPat.MatchString(line)
+	accepted := authAcceptPat.MatchString(line)
+	if !denied && !cancelled && !accepted {
+		return
+	}
+	// authd's "Succeeded authorizing" and "Failed to authorize" lines identify the exact client
+	// and creator as "'/path' [pid]". Ignore lines belonging to any other process (e.g. mdmclient
+	// or a concurrent second instance of the same executable).
+	if strings.Contains(line, "by client '") || strings.Contains(line, "created by '") {
+		if !s.matchesAuthdClient(line) {
+			return
+		}
+		if denied {
+			s.denied = true
+		}
+		if cancelled {
+			s.cancelled = true
+		}
+		if accepted {
+			s.attributedAccepted = true
+		}
+		return
+	}
+	// Lines naming a specific PID (e.g. coreauthd/coreautha "for PID:123" or "ContextProxy[123:...")
+	// are attributed strictly when requesterPID is known.
+	if matches := linePIDPat.FindAllStringSubmatch(line, -1); len(matches) > 0 {
+		if s.requesterPID <= 0 {
+			if denied || cancelled {
+				s.ambiguousFailure = true
+			}
+			return
+		}
+		want := strconv.Itoa(s.requesterPID)
+		mine := false
+		for _, m := range matches {
+			if m[1] == want {
+				mine = true
+				break
+			}
+		}
+		if !mine {
+			return
+		}
+		if denied {
+			s.denied = true
+		}
+		if cancelled {
+			s.cancelled = true
+		}
+		if accepted {
+			s.attributedAccepted = true
+		}
+		return
+	}
+	// Unattributed lines (no path and no PID, e.g. bare Evaluate denied / PasscodeRejected or
+	// SoftwareUpdateSettingsExtension authenticationSuccessful): never promote an unattributed
+	// denial to authDenied (which would drop shared rules when another auth request fails), and
+	// only accept unattributed acceptance for System Settings' hosted extension.
+	if denied || cancelled {
+		s.ambiguousFailure = true
+	}
+	if accepted && (s.owner == "系统设置" || s.owner == "System Settings") {
+		s.unattributedAccepted = true
+	}
+}
+
+func (s *authState) outcome(strict bool) authOutcome {
+	switch {
+	case s.denied:
+		return authDenied
+	case s.cancelled:
+		return authCancelled
+	case s.ambiguousFailure:
+		// If our exact requester PID explicitly succeeded while an unrelated unattributed failure
+		// appeared, do not block non-strict recognition, but stay conservative under strict Always Allow.
+		if !strict && s.attributedAccepted {
+			return authAccepted
+		}
+		return authUnknown
+	case s.attributedAccepted || s.unattributedAccepted:
+		return authAccepted
+	default:
+		return authUnknown
+	}
 }
 
 func authPredicate(owner string) string {
@@ -82,25 +158,25 @@ func authPredicate(owner string) string {
 	return ""
 }
 
-// startAuthWatch streams live macOS authentication logs for real system dialog owners
-// while UCU submits a password, so user cancellation or auth rejection is distinguished
-// from genuine acceptance. requesterPath filters authd client/creator lines to the dialog's requester.
-func startAuthWatch(owner, requesterPath string) (finish func() authOutcome, closeFn func()) {
+// startAuthWatch streams live macOS authentication logs for real system dialog owners while
+// UCU submits a password, filtering each line incrementally without buffering raw logs.
+// ok reports whether the log stream actually started and became ready.
+func startAuthWatch(owner, requesterPath string, requesterPID int) (finish func(strict bool) authOutcome, ok bool, closeFn func()) {
 	pred := authPredicate(owner)
 	if pred == "" {
-		return func() authOutcome { return authUnknown }, func() {}
+		return func(bool) authOutcome { return authUnknown }, false, func() {}
 	}
 	cmd := exec.Command("/usr/bin/log", "stream", "--style", "compact", "--predicate", pred)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return func() authOutcome { return authUnknown }, func() {}
+		return func(bool) authOutcome { return authUnknown }, false, func() {}
 	}
 	if err := cmd.Start(); err != nil {
-		return func() authOutcome { return authUnknown }, func() {}
+		return func(bool) authOutcome { return authUnknown }, false, func() {}
 	}
 	var mu sync.Mutex
-	var buf bytes.Buffer
-	ready := make(chan struct{})
+	state := authState{owner: owner, requesterPath: requesterPath, requesterPID: requesterPID}
+	ready := make(chan bool, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -111,24 +187,25 @@ func startAuthWatch(owner, requesterPath string) (finish func() authOutcome, clo
 			line := sc.Text()
 			if !signaled && strings.HasPrefix(line, "Filtering ") {
 				signaled = true
-				close(ready)
+				ready <- true
+				continue
 			}
 			mu.Lock()
-			buf.WriteString(line)
-			buf.WriteByte('\n')
+			state.observe(line)
 			mu.Unlock()
 		}
 		if !signaled {
-			close(ready)
+			ready <- false
 		}
 		_ = cmd.Wait()
 	}()
+	streamOK := false
 	select {
-	case <-ready:
+	case streamOK = <-ready:
 	case <-time.After(500 * time.Millisecond):
 	}
 	var once sync.Once
-	stop := func(wait bool) authOutcome {
+	stop := func(wait bool, strict bool) authOutcome {
 		once.Do(func() {
 			if wait {
 				time.Sleep(250 * time.Millisecond)
@@ -146,9 +223,12 @@ func startAuthWatch(owner, requesterPath string) (finish func() authOutcome, clo
 			}
 		})
 		mu.Lock()
-		out := buf.String()
-		mu.Unlock()
-		return parseAuthLog(out, requesterPath)
+		defer mu.Unlock()
+		return state.outcome(strict)
 	}
-	return func() authOutcome { return stop(true) }, func() { _ = stop(false) }
+	if !streamOK {
+		_ = stop(false, true)
+		return func(bool) authOutcome { return authUnknown }, false, func() {}
+	}
+	return func(strict bool) authOutcome { return stop(true, strict) }, true, func() { _ = stop(false, false) }
 }

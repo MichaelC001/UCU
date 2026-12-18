@@ -55,12 +55,12 @@ func FillSystemDialog(d SysDialog, secret string) error {
 	return nil
 }
 
-// WatchDialogInput passively watches for non-UCU clicks on a dialog window, Escape / Cmd+.,
-// or keys sent to the dialog process.
-func WatchDialogInput(pid int, wid uint32) (touched func() bool, stop func()) {
+// WatchDialogInput passively watches (listen-only tap) for non-UCU clicks on this dialog
+// window or keys directed to it. ok is false when the listen-only tap could not be created.
+func WatchDialogInput(pid int, wid uint32) (touched func() bool, ok bool, stop func()) {
 	h := C.ucu_watch_dialog_input_start(C.int(pid), C.uint32_t(wid))
 	if h == 0 {
-		return func() bool { return false }, func() {}
+		return func() bool { return false }, false, func() {}
 	}
 	var mu sync.Mutex
 	stopped, seen := false, false
@@ -71,7 +71,7 @@ func WatchDialogInput(pid int, wid uint32) (touched func() bool, stop func()) {
 				seen = true
 			}
 			return seen
-		}, func() {
+		}, true, func() {
 			mu.Lock()
 			if stopped {
 				mu.Unlock()

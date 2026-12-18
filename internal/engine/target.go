@@ -22,9 +22,10 @@ import (
 type target struct {
 	app     platform.App
 	win     platform.Window
-	view    View
-	ended   func() error
-	presses *pressGuard
+	view        View
+	ended       func() error
+	beforeFront func() error // checked while acquiring foreground and before input begins (RealInputToDialog)
+	presses     *pressGuard
 	field   *platform.Node  // the intended recipient of keys, when specified
 	others  map[uint32]bool // the app's other windows as the call began, which its keys are not for
 	stays   func() error    // extra evidence for a protected field

@@ -11,6 +11,6 @@ const (
 	authCancelled
 )
 
-func startAuthWatch(string, string) (finish func() authOutcome, closeFn func()) {
-	return func() authOutcome { return authUnknown }, func() {}
+func startAuthWatch(string, string, int) (finish func(strict bool) authOutcome, ok bool, closeFn func()) {
+	return func(bool) authOutcome { return authUnknown }, false, func() {}
 }

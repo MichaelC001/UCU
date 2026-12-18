@@ -101,8 +101,9 @@ type Controller struct {
 // Hooks are what the controller calls out to. The daemon gives them, once.
 type Hooks struct {
 	// RealInput clicks the points of a dialog that takes nothing else, typing the password
-	// after the first: the engine's, which owns the real keyboard and mouse.
-	RealInput func(d platform.SysDialog, points [][2]float64, password string) error
+	// after the first: the engine's, which owns the real keyboard and mouse. beforeSend runs
+	// once foreground input is acquired, right before the first click is sent.
+	RealInput func(d platform.SysDialog, points [][2]float64, password string, beforeSend func()) error
 	Quit      func() // the user quit UCU
 	Opened    func() // the user opened UCU.app
 	UpdateNow func() // the user asked for the downloaded update now

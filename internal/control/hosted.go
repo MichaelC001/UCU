@@ -319,7 +319,7 @@ func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 		if !ok {
 			return false
 		}
-		err := c.hooks.RealInput(d, [][2]float64{{b.X, b.Y}}, "")
+		err := c.hooks.RealInput(d, [][2]float64{{b.X, b.Y}}, "", nil)
 		if err == nil {
 			return true
 		}
@@ -338,11 +338,11 @@ func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 
 // fillHosted types the password and presses the button, into the dialog as it is now and
 // only while it is still there: a password goes nowhere else.
-func (c *Controller) fillHosted(d platform.SysDialog, press, password, requesterPath string, strict bool) int {
+func (c *Controller) fillHosted(d platform.SysDialog, press, password, requesterPath string, requesterPID int, strict bool) (fillOutcome, bool) {
 	for tries := 0; tries < 2; tries++ {
 		now, st := c.rereadHosted(d)
 		if st != hostedShown {
-			return fillFailed
+			return fillUnknown, false
 		}
 		d = now
 		if passwordLabel.MatchString(press) && now.Secure { // a Touch ID face left alone turns into a password one
@@ -350,7 +350,7 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password, requester
 		}
 		if passwordLabel.MatchString(press) { // a Touch ID face: its password field comes after this button
 			if !c.pressHosted(d, press) {
-				return fillFailed
+				return fillUnknown, false
 			}
 			press = ""
 			for deadline := time.Now().Add(4 * time.Second); press == "" && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
@@ -359,51 +359,78 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password, requester
 				}
 			}
 			if press == "" || passwordLabel.MatchString(press) {
-				return fillFailed
+				return fillUnknown, false
 			}
 		}
 		b, ok := hostedButton(d, press)
 		if !ok || c.hooks.RealInput == nil {
-			return fillFailed
+			return fillUnknown, false
 		}
-		touched, stopInput := watchDialogInput(d.PID, d.Window)
-		finishAuth, closeAuth := watchDialogAuth(d.Owner, requesterPath)
-		err := c.hooks.RealInput(d, [][2]float64{{d.FieldX, d.FieldY}, {b.X, b.Y}}, password)
+		var touched func() bool
+		var watchOK, authOK, ambiguous bool
+		var finishAuth func(bool) authOutcome
+		var stopInput, closeAuth func()
+		cleanup := func() {
+			if closeAuth != nil {
+				closeAuth()
+			}
+			if stopInput != nil {
+				stopInput()
+			}
+		}
+		beforeSend := func() {
+			ambiguous = c.ambiguousSystemDialog(d, requesterPID)
+			touched, watchOK, stopInput = watchDialogInput(d.PID, d.Window)
+			finishAuth, authOK, closeAuth = watchDialogAuth(d.Owner, requesterPath, requesterPID)
+		}
+		err := c.hooks.RealInput(d, [][2]float64{{d.FieldX, d.FieldY}, {b.X, b.Y}}, password, beforeSend)
 		if err == nil {
-			res := c.hostedOutcome(d, strict, touched, finishAuth)
-			closeAuth()
-			stopInput()
-			return res
+			if touched == nil {
+				beforeSend()
+			}
+			res := c.hostedOutcome(d, requesterPID, strict, touched, watchOK, finishAuth, authOK, ambiguous)
+			cleanup()
+			return res, true
 		}
-		closeAuth()
-		stopInput()
+		cleanup()
 		log.Printf("filling a dialog: %v", err)
 		if !errors.Is(err, ErrDialogMoved) {
-			return fillFailed
+			return fillUnknown, false
 		}
 	}
-	return fillFailed
+	return fillUnknown, false
 }
 
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the
 // window of one that did, hidden and blank, so gone is its window no longer reading as a
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
-// It shows nothing that says it is busy, so one still there after the check had time did
-// not take it.
-func (c *Controller) hostedOutcome(d platform.SysDialog, strict bool, touched func() bool, finishAuth func() authOutcome) int {
+// It shows nothing that says it is busy, so one still visibly shown after the check had time
+// did not take it; one that could not be read ends as fillUnknown.
+func (c *Controller) hostedOutcome(d platform.SysDialog, requesterPID int, strict bool, touched func() bool, watchOK bool, finishAuth func(bool) authOutcome, authOK, ambiguous bool) fillOutcome {
 	var lost time.Time
+	lastSt := hostedUnread
 	for start := time.Now(); time.Since(start) < 8*time.Second || (!lost.IsZero() && time.Since(start) < 10*time.Second); time.Sleep(500 * time.Millisecond) {
 		_, st := c.rereadHosted(d)
+		lastSt = st
 		switch {
 		case st == hostedAbsent:
-			return verifyDialogGone(d, strict, touched(), finishAuth())
+			if !ambiguous {
+				ambiguous = c.ambiguousSystemDialog(d, requesterPID)
+			}
+			return verifyDialogGone(d, strict, touched(), watchOK, authOK, ambiguous, finishAuth(strict))
 		case st == hostedShown:
 			lost = time.Time{}
 		case lost.IsZero():
 			lost = time.Now()
 		case time.Since(lost) >= hostedGone:
-			return verifyDialogGone(d, strict, touched(), finishAuth())
+			if !ambiguous {
+				ambiguous = c.ambiguousSystemDialog(d, requesterPID)
+			}
+			return verifyDialogGone(d, strict, touched(), watchOK, authOK, ambiguous, finishAuth(strict))
 		}
 	}
-	return fillRejected
+	if lastSt == hostedShown {
+		return fillRejected
+	}
+	return fillUnknown
 }

@@ -150,6 +150,6 @@ func FillSystemDialog(d SysDialog, secret string) error {
 }
 
 // WatchDialogInput is a no-op on Windows (Windows credential prompts have no Always Allow).
-func WatchDialogInput(int, uint32) (touched func() bool, stop func()) {
-	return func() bool { return false }, func() {}
+func WatchDialogInput(int, uint32) (touched func() bool, ok bool, stop func()) {
+	return func() bool { return false }, false, func() {}
 }

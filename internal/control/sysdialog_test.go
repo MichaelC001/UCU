@@ -15,6 +15,7 @@ import (
 type fakeVault struct {
 	mu        sync.Mutex
 	items     map[string]string
+	setErr    error
 	deleteErr error
 }
 
@@ -32,6 +33,9 @@ func useFakeVault(t *testing.T) *fakeVault {
 	keychainSet = func(service, value string) error {
 		v.mu.Lock()
 		defer v.mu.Unlock()
+		if v.setErr != nil {
+			return v.setErr
+		}
 		v.items[service] = value
 		return nil
 	}
@@ -66,13 +70,16 @@ func (v *fakeVault) has(item string) bool {
 func stubSysDialogHooks(t *testing.T) {
 	t.Helper()
 	oldDlg, oldFill, oldPress, oldOrig, oldPic := sysDialogs, fillSysDialog, pressSysDialog, sysOriginOf, dialogPic
-	oldInput, oldAuth, oldParse := watchDialogInput, watchDialogAuth, parseHostedFn
-	watchDialogInput = func(int, uint32) (func() bool, func()) { return func() bool { return false }, func() {} }
-	watchDialogAuth = func(string, string) (func() authOutcome, func()) { return func() authOutcome { return authUnknown }, func() {} }
+	oldInput, oldAuth, oldParse, oldWin := watchDialogInput, watchDialogAuth, parseHostedFn, windowExists
+	watchDialogInput = func(int, uint32) (func() bool, bool, func()) { return func() bool { return false }, true, func() {} }
+	watchDialogAuth = func(string, string, int) (func(bool) authOutcome, bool, func()) {
+		return func(bool) authOutcome { return authUnknown }, true, func() {}
+	}
 	dialogPic = func(platform.SysDialog, string) ([]byte, error) { return nil, ErrNoScreenshot }
+	windowExists = func(int, uint32) bool { return false }
 	t.Cleanup(func() {
 		sysDialogs, fillSysDialog, pressSysDialog, sysOriginOf, dialogPic = oldDlg, oldFill, oldPress, oldOrig, oldPic
-		watchDialogInput, watchDialogAuth, parseHostedFn = oldInput, oldAuth, oldParse
+		watchDialogInput, watchDialogAuth, parseHostedFn, windowExists = oldInput, oldAuth, oldParse, oldWin
 	})
 }
 
@@ -236,6 +243,63 @@ func TestReconnectDoesNotRefillSystemPassword(t *testing.T) {
 			t.Fatalf("second dialog refilled invalidated password: rejected=%v fills=%d", ev2.Request.PasswordRejected, fills.Load())
 		}
 	})
+	t.Run("transient scan miss does not refill same window", func(t *testing.T) {
+		v := useFakeVault(t)
+		stubSysDialogHooks(t)
+		t.Setenv("UCU_SYSTEM_DIALOG_OWNERS", "UcuPassDialog")
+
+		dlg := makeDlg(7005)
+		v.seed(appPath, dialogText(dlg), "pass")
+		sysOriginOf = func(pid int) (Origin, map[string]string) {
+			return Origin{PID: pid, Chain: []Proc{{PID: pid, Path: appPath}}}, nil
+		}
+		var mu sync.Mutex
+		listed := true
+		sysDialogs = func([]string) []platform.SysDialog {
+			mu.Lock()
+			defer mu.Unlock()
+			if !listed {
+				return nil
+			}
+			return []platform.SysDialog{dlg}
+		}
+		windowExists = func(pid int, wid uint32) bool { return pid == dlg.PID && wid == dlg.Window }
+
+		var fills atomic.Int32
+		fillSysDialog = func(platform.SysDialog, string) error {
+			fills.Add(1)
+			return errors.New("busy")
+		}
+
+		c := New()
+		sub := c.Subscribe(nil)
+		defer c.Unsubscribe(sub)
+		nextEventOf(t, sub, "snapshot")
+		c.scanDialogs()
+		nextEventOf(t, sub, "request.opened")
+		firstCount := fills.Load()
+		if firstCount == 0 {
+			t.Fatal("initial auto-fill never ran")
+		}
+
+		// Dialog drops out of AX scan for 3 consecutive scans while WindowServer still lists it.
+		mu.Lock()
+		listed = false
+		mu.Unlock()
+		c.scanDialogs()
+		c.scanDialogs()
+		c.scanDialogs()
+
+		// Dialog reappears in AX scan: must not auto-fill the same window again.
+		mu.Lock()
+		listed = true
+		mu.Unlock()
+		c.scanDialogs()
+		nextEventOf(t, sub, "request.opened")
+		if got := fills.Load(); got != firstCount {
+			t.Fatalf("transient scan miss refilled same window: fills went from %d to %d", firstCount, got)
+		}
+	})
 }
 
 // If an agent supplies a wrong password with "Always Allow" and the user cancels the dialog
@@ -311,12 +375,12 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 		sysOriginOf = func(pid int) (Origin, map[string]string) {
 			return Origin{PID: pid, Chain: []Proc{{PID: pid, Path: appPath}}}, nil
 		}
-		watchDialogInput = func(int, uint32) (func() bool, func()) {
+		watchDialogInput = func(int, uint32) (func() bool, bool, func()) {
 			return func() bool {
 				mu.Lock()
 				defer mu.Unlock()
 				return userCancelled
-			}, func() {}
+			}, true, func() {}
 		}
 		fillSysDialog = func(platform.SysDialog, string) error { return nil }
 		pressSysDialog = func(platform.SysDialog, string) error {
@@ -441,34 +505,55 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 		}
 	})
 
-	t.Run("SecurityAgent requires authd acceptance before saving", func(t *testing.T) {
+	t.Run("real macOS dialogs require confirmed acceptance and active watches before saving", func(t *testing.T) {
 		for _, tc := range []struct {
-			name     string
-			auth     authOutcome
-			wantSave bool
+			name      string
+			owner     string
+			auth      authOutcome
+			watchOK   bool
+			authOK    bool
+			ambiguous bool
+			setErr    error
+			wantErr   error
+			wantSave  bool
 		}{
-			{"denied then closed", authDenied, false},
-			{"cancelled", authCancelled, false},
-			{"closed without acceptance", authUnknown, false},
-			{"accepted", authAccepted, true},
+			{"SecurityAgent denied then closed", "SecurityAgent", authDenied, true, true, false, nil, ErrDialogGone, false},
+			{"SecurityAgent cancelled", "SecurityAgent", authCancelled, true, true, false, nil, ErrDialogGone, false},
+			{"SecurityAgent unknown does not save", "SecurityAgent", authUnknown, true, true, false, nil, ErrNotSaved, false},
+			{"SecurityAgent watch failed does not save", "SecurityAgent", authAccepted, false, true, false, nil, ErrNotSaved, false},
+			{"SecurityAgent auth stream failed does not save", "SecurityAgent", authAccepted, true, false, false, nil, ErrNotSaved, false},
+			{"SecurityAgent concurrent dialog ambiguous does not save", "SecurityAgent", authAccepted, true, true, true, nil, ErrNotSaved, false},
+			{"SecurityAgent keychain write failure reports ErrNotSaved", "SecurityAgent", authAccepted, true, true, false, errors.New("keychain locked"), ErrNotSaved, false},
+			{"SecurityAgent accepted saves", "SecurityAgent", authAccepted, true, true, false, nil, nil, true},
+			{"coreautha unknown does not save", "coreautha", authUnknown, true, true, false, nil, ErrNotSaved, false},
+			{"coreautha accepted saves", "coreautha", authAccepted, true, true, false, nil, nil, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				v := useFakeVault(t)
+				v.setErr = tc.setErr
 				stubSysDialogHooks(t)
 
-				dlg := makeDlg("SecurityAgent", 7020)
+				dlg := makeDlg(tc.owner, 7020)
+				other := makeDlg(tc.owner, 7021)
 				var mu sync.Mutex
 				open := true
 				sysDialogs = func([]string) []platform.SysDialog {
 					mu.Lock()
 					defer mu.Unlock()
-					if !open {
-						return nil
+					var out []platform.SysDialog
+					if open {
+						out = append(out, dlg)
 					}
-					return []platform.SysDialog{dlg}
+					if tc.ambiguous {
+						out = append(out, other)
+					}
+					return out
 				}
-				watchDialogAuth = func(string, string) (func() authOutcome, func()) {
-					return func() authOutcome { return tc.auth }, func() {}
+				watchDialogInput = func(int, uint32) (func() bool, bool, func()) {
+					return func() bool { return false }, tc.watchOK, func() {}
+				}
+				watchDialogAuth = func(string, string, int) (func(bool) authOutcome, bool, func()) {
+					return func(bool) authOutcome { return tc.auth }, tc.authOK, func() {}
 				}
 				fillSysDialog = func(platform.SysDialog, string) error { return nil }
 				pressSysDialog = func(platform.SysDialog, string) error {
@@ -479,14 +564,17 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 				}
 
 				c := New()
-				s := &sysSeen{first: time.Now(), dialog: dlg, path: appPath}
+				s := &sysSeen{first: time.Now(), dialog: dlg, path: appPath, origin: Origin{PID: 777}}
 				c.mu.Lock()
 				c.dialogs[dlg.Window] = s
 				c.openSystem(s, false)
 				reqID := s.req.req.ID
 				c.mu.Unlock()
 
-				_ = c.Respond(Answer{ID: reqID, Action: "always", Password: "secret"})
+				err := c.Respond(Answer{ID: reqID, Action: "always", Password: "secret"})
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err=%v, want %v", err, tc.wantErr)
+				}
 				if got := v.has("password"); got != tc.wantSave {
 					t.Fatalf("saved=%v, want %v", got, tc.wantSave)
 				}
@@ -494,59 +582,118 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 		}
 	})
 
-	t.Run("hosted dialog cancelled during outcome wait", func(t *testing.T) {
+	t.Run("unknown outcome on autoFill keeps existing rules", func(t *testing.T) {
 		v := useFakeVault(t)
 		stubSysDialogHooks(t)
 
-		dlg := platform.SysDialog{
-			PID: 500, Owner: "System Settings", Window: 7030, Hosted: true,
-			X: 100, Y: 100, W: 260, H: 338, Secure: true,
-			FieldX: 230, FieldY: 329.5,
-			Texts:   []string{"输入你的密码以继续。"},
-			Buttons: []platform.SysButton{{Title: "解锁", Enabled: true, X: 230, Y: 366}, {Title: "取消", Enabled: true, X: 230, Y: 402}},
-		}
+		dlg := makeDlg("coreautha", 7025)
+		v.seed(appPath, dialogText(dlg), "stored-pass")
 		var mu sync.Mutex
-		open, userCancelled := true, false
+		open := true
 		sysDialogs = func([]string) []platform.SysDialog {
 			mu.Lock()
 			defer mu.Unlock()
 			if !open {
 				return nil
 			}
-			return []platform.SysDialog{{PID: 500, Owner: "System Settings", Window: 7030, Hosted: true, X: 100, Y: 100, W: 260, H: 338}}
+			return []platform.SysDialog{dlg}
 		}
-		parseHostedFn = func(platform.SysDialog) (platform.SysDialog, bool) { return dlg, true }
-		watchDialogInput = func(int, uint32) (func() bool, func()) {
-			return func() bool {
-				mu.Lock()
-				defer mu.Unlock()
-				return userCancelled
-			}, func() {}
+		watchDialogAuth = func(string, string, int) (func(bool) authOutcome, bool, func()) {
+			return func(bool) authOutcome { return authUnknown }, true, func() {}
+		}
+		fillSysDialog = func(platform.SysDialog, string) error { return nil }
+		pressSysDialog = func(platform.SysDialog, string) error {
+			mu.Lock()
+			open = false
+			mu.Unlock()
+			return nil
 		}
 
 		c := New()
-		c.hooks.RealInput = func(platform.SysDialog, [][2]float64, string) error {
-			go func() {
-				time.Sleep(100 * time.Millisecond)
-				mu.Lock()
-				userCancelled = true
-				open = false
-				mu.Unlock()
-			}()
-			return nil
-		}
-		s := &sysSeen{first: time.Now(), dialog: dlg, path: "/System/Applications/System Settings.app/Contents/MacOS/System Settings"}
 		c.mu.Lock()
+		c.loadRules()
+		s := &sysSeen{first: time.Now(), dialog: dlg, path: appPath, origin: Origin{PID: 777}}
 		c.dialogs[dlg.Window] = s
-		c.openSystem(s, false)
-		reqID := s.req.req.ID
+		c.autoDialogs[dlg.Window] = &sysAuto{pid: dlg.PID, filling: true, tried: true}
 		c.mu.Unlock()
 
-		if err := c.Respond(Answer{ID: reqID, Action: "always", Password: "wrong-password"}); err != ErrDialogGone {
-			t.Fatalf("cancelled hosted dialog returned %v, want ErrDialogGone", err)
+		c.autoFill(s)
+		if !v.has("password") || !v.has("rules") {
+			t.Fatal("unknown outcome deleted existing rules/password")
 		}
-		if v.has("password") || v.has("rules") {
-			t.Fatal("wrong password was saved after user cancelled hosted dialog")
+	})
+
+	t.Run("hosted dialog cancelled or unconfirmed does not save", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			userCancels bool
+			auth        authOutcome
+			wantErr     error
+		}{
+			{"user cancels during outcome wait", true, authUnknown, ErrDialogGone},
+			{"closed without confirmed acceptance", false, authUnknown, ErrNotSaved},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				v := useFakeVault(t)
+				stubSysDialogHooks(t)
+
+				dlg := platform.SysDialog{
+					PID: 500, Owner: "System Settings", Window: 7030, Hosted: true,
+					X: 100, Y: 100, W: 260, H: 338, Secure: true,
+					FieldX: 230, FieldY: 329.5,
+					Texts:   []string{"输入你的密码以继续。"},
+					Buttons: []platform.SysButton{{Title: "解锁", Enabled: true, X: 230, Y: 366}, {Title: "取消", Enabled: true, X: 230, Y: 402}},
+				}
+				var mu sync.Mutex
+				open, userCancelled := true, false
+				sysDialogs = func([]string) []platform.SysDialog {
+					mu.Lock()
+					defer mu.Unlock()
+					if !open {
+						return nil
+					}
+					return []platform.SysDialog{{PID: 500, Owner: "System Settings", Window: 7030, Hosted: true, X: 100, Y: 100, W: 260, H: 338}}
+				}
+				parseHostedFn = func(platform.SysDialog) (platform.SysDialog, bool) { return dlg, true }
+				watchDialogInput = func(int, uint32) (func() bool, bool, func()) {
+					return func() bool {
+						mu.Lock()
+						defer mu.Unlock()
+						return userCancelled
+					}, true, func() {}
+				}
+				watchDialogAuth = func(string, string, int) (func(bool) authOutcome, bool, func()) {
+					return func(bool) authOutcome { return tc.auth }, true, func() {}
+				}
+
+				c := New()
+				c.hooks.RealInput = func(_ platform.SysDialog, _ [][2]float64, _ string, beforeSend func()) error {
+					if beforeSend != nil {
+						beforeSend()
+					}
+					go func() {
+						time.Sleep(100 * time.Millisecond)
+						mu.Lock()
+						userCancelled = tc.userCancels
+						open = false
+						mu.Unlock()
+					}()
+					return nil
+				}
+				s := &sysSeen{first: time.Now(), dialog: dlg, path: "/System/Applications/System Settings.app/Contents/MacOS/System Settings"}
+				c.mu.Lock()
+				c.dialogs[dlg.Window] = s
+				c.openSystem(s, false)
+				reqID := s.req.req.ID
+				c.mu.Unlock()
+
+				if err := c.Respond(Answer{ID: reqID, Action: "always", Password: "wrong-password"}); !errors.Is(err, tc.wantErr) {
+					t.Fatalf("hosted dialog returned %v, want %v", err, tc.wantErr)
+				}
+				if v.has("password") || v.has("rules") {
+					t.Fatal("wrong password was saved on hosted dialog without confirmed acceptance")
+				}
+			})
 		}
 	})
 }
