@@ -259,7 +259,7 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 			e.cursorPress(session, p)
 			placePointer(x1, y1)
 			userTookOver := func(ex, ey float64) bool {
-				if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || !frontTakes(t, ex, ey) {
+				if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || !frontTakes(t, ex, ey) || t.checkWindow(ex, ey) != nil {
 					return true
 				}
 				mx, my := pointerNow()
@@ -268,6 +268,9 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 			return pressForeground(p.pts, p.up, button, flags, func(i int) error {
 				if i == 0 {
 					if err := t.beforePoint(x1, y1); err != nil {
+						if errors.Is(err, errLeft) {
+							return errDragTakeover
+						}
 						return err
 					}
 					if err := t.checkWindow(x2, y2); err != nil {
@@ -277,20 +280,20 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 				}
 				if i == len(p.pts) {
 					if userTookOver(x2, y2) {
-						return errLeft
+						return errDragTakeover
 					}
 					if err := t.beforeAction(nil); err != nil {
 						if userTookOver(x2, y2) {
-							return errLeft
+							return errDragTakeover
 						}
 						return platform.Retreat(err)
 					}
 					if t.beforeRelease != nil {
 						err := t.beforeRelease()
-						// Re-check focus and real pointer after waiting on the browser:
-						// if the user took over meanwhile, release in place and report errLeft.
+						// Re-check focus, covering windows and real pointer after waiting on the browser:
+						// if the user took over meanwhile, release in place and leave focus/pointer alone.
 						if userTookOver(x2, y2) {
-							return errLeft
+							return errDragTakeover
 						}
 						if err != nil {
 							return platform.Retreat(err)
@@ -298,12 +301,13 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 					}
 					return nil
 				}
-				if interrupted() || !keyboardStays(t.app.PID, t.win.ID) {
-					return errLeft
+				pt := p.pts[i]
+				if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || t.checkWindow(pt.X, pt.Y) != nil {
+					return errDragTakeover
 				}
 				if err := t.beforeAction(nil); err != nil {
-					if interrupted() || !keyboardStays(t.app.PID, t.win.ID) {
-						return errLeft
+					if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || t.checkWindow(pt.X, pt.Y) != nil {
+						return errDragTakeover
 					}
 					return platform.Retreat(err)
 				}
