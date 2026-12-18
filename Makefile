@@ -12,7 +12,7 @@ include internal/identity/identity.env
 # The version is written once, in internal/version; both apps, the installer, the extension
 # and the release script (make -s version) take it from here.
 VERSION := $(shell sed -n 's/^var Version = "\(.*\)"/\1/p' internal/version/version.go)
-BUILD := $(shell git describe --always --dirty 2>/dev/null)-$(shell date +%s)
+BUILD := $(shell git describe --tags --always --dirty 2>/dev/null)-$(shell date +%s)
 APP := build/UCU.app
 
 # Releases build with LDFLAGS="-s -w" (scripts/release.sh).
