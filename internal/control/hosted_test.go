@@ -1,6 +1,7 @@
 package control
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -158,5 +159,62 @@ func TestSoleRequester(t *testing.T) {
 	two := one + "process: PID 812 code_url <private>\n"
 	if pid, several := soleRequester(two, authdPID); pid != 0 || !several {
 		t.Errorf("two programs: %d %v", pid, several)
+	}
+}
+
+// When a hosted dialog moves before real input begins (e.g. dragged down 37 pt while waiting
+// for user idle), fillHosted re-reads the dialog at its new position and types into the
+// updated password field coordinates; a failure after input started is never retried.
+func TestFillHostedRereadsAfterDialogMoves(t *testing.T) {
+	oldDlg, oldParse := sysDialogs, parseHostedFn
+	t.Cleanup(func() { sysDialogs, parseHostedFn = oldDlg, oldParse })
+
+	y, gone := 100.0, false
+	makeDialog := func(curY float64) platform.SysDialog {
+		return platform.SysDialog{
+			PID: 500, Owner: "System Settings", Window: 8801, Hosted: true,
+			X: 100, Y: curY, W: 260, H: 338, Secure: true,
+			FieldX:  230,
+			FieldY:  curY + 229.5,
+			Texts:   []string{"输入你的密码以继续。"},
+			Buttons: []platform.SysButton{{Title: "解锁", Enabled: true, X: 230, Y: curY + 266}, {Title: "取消", Enabled: true, X: 230, Y: curY + 302}},
+		}
+	}
+	sysDialogs = func([]string) []platform.SysDialog {
+		if gone {
+			return nil
+		}
+		return []platform.SysDialog{{PID: 500, Owner: "System Settings", Window: 8801, Hosted: true, X: 100, Y: y, W: 260, H: 338}}
+	}
+	parseHostedFn = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		return makeDialog(d.Y), true
+	}
+
+	c := New()
+	var seen [][2]float64
+	c.hooks.RealInput = func(d platform.SysDialog, pts [][2]float64, _ string) error {
+		seen = append(seen, pts[0])
+		if len(seen) == 1 {
+			y = 137 // moved 37 pt down during waitUserIdle
+			return ErrDialogMoved
+		}
+		gone = true
+		return nil
+	}
+	if res := c.fillHosted(makeDialog(100), "解锁", "secret"); res != fillGone {
+		t.Fatalf("fillHosted after move = %d, want fillGone (%d)", res, fillGone)
+	}
+	if len(seen) != 2 || seen[0][1] != 329.5 || seen[1][1] != 366.5 {
+		t.Fatalf("field points sent = %v, want [230 329.5] then [230 366.5]", seen)
+	}
+
+	// An error after input started must not trigger a retry.
+	gone, seen = false, nil
+	c.hooks.RealInput = func(d platform.SysDialog, pts [][2]float64, _ string) error {
+		seen = append(seen, pts[0])
+		return errors.New("the dialog moved or changed during input")
+	}
+	if res := c.fillHosted(makeDialog(137), "解锁", "secret"); res != fillFailed || len(seen) != 1 {
+		t.Fatalf("mid-input move: res=%d attempts=%d (want fillFailed, 1)", res, len(seen))
 	}
 }

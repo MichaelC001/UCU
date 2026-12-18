@@ -255,6 +255,16 @@ func WindowOf(pid int, wid uint32) bool {
 	h := hwnd(wid)
 	return h.valid() && (ownerPID(h) == pid || ownedDialog(h, pid))
 }
+func WindowFrame(pid int, wid uint32) (x, y, w, h float64, ok bool) {
+	if !WindowOf(pid, wid) {
+		return 0, 0, 0, 0, false
+	}
+	f := hwnd(wid).frame()
+	if f.Right <= f.Left || f.Bottom <= f.Top {
+		return 0, 0, 0, 0, false
+	}
+	return float64(f.Left), float64(f.Top), float64(f.Right - f.Left), float64(f.Bottom - f.Top), true
+}
 func InputInterrupted() bool    { return false }
 func SecureEntry() bool         { return false }
 func PlacePointer(x, y float64) { HIDMove(x, y) }

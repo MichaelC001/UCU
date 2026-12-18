@@ -233,6 +233,19 @@ int ucu_window_of(int pid, uint32_t wid) {
     return [ucu_window_info(wid)[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid;
 }
 
+int ucu_window_frame(int pid, uint32_t wid, double *x, double *y, double *w, double *h) {
+    UCU_POOL;
+    NSDictionary *info = ucu_window_info(wid);
+    if (!info || [info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid) return 0;
+    CGRect r;
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &r)) return 0;
+    *x = r.origin.x;
+    *y = r.origin.y;
+    *w = r.size.width;
+    *h = r.size.height;
+    return 1;
+}
+
 int ucu_secure_entry(void) { return IsSecureEventInputEnabled(); }
 
 void ucu_place_pointer(double x, double y) {

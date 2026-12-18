@@ -351,3 +351,113 @@ func TestReturnInAFieldMadeAnew(t *testing.T) {
 		t.Errorf("sent %d, %v", sent, err)
 	}
 }
+
+// A hosted System Settings password dialog that moved while UCU waited for the user to
+// pause (for instance down by ~37 pt, putting the old password coordinate onto the username
+// row) must not receive clicks or password keys at its stale coordinates.
+func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
+	oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn := userIdle, adminHolds, activateApp, keyboardIn, pointIn
+	oldOnly, oldKept, oldRel, oldWarp, oldCombo := keysOnlyTo, keysKept, releaseModifiers, warpMouse, hidCombo
+	oldKM, oldClick, oldPlace, oldPtr, oldStays := readKeymap, hidClick, placePointer, pointerNow, keyboardStays
+	oldThere, oldTakes, oldFocus, oldEntry, oldInt := windowThere, frontTakes, focusedIn, secureEntry, interrupted
+	oldKbPID, oldKbWin, oldFront, oldHasKb, oldOwned, oldGets, oldComp, oldFrame := keyboardPID, keyboardWindow, frontmostPID, hasKeyboard, windowOwned, inputGets, composing, windowFrame
+	t.Cleanup(func() {
+		userIdle, adminHolds, activateApp, keyboardIn, pointIn = oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn
+		keysOnlyTo, keysKept, releaseModifiers, warpMouse, hidCombo = oldOnly, oldKept, oldRel, oldWarp, oldCombo
+		readKeymap, hidClick, placePointer, pointerNow, keyboardStays = oldKM, oldClick, oldPlace, oldPtr, oldStays
+		windowThere, frontTakes, focusedIn, secureEntry, interrupted = oldThere, oldTakes, oldFocus, oldEntry, oldInt
+		keyboardPID, keyboardWindow, frontmostPID, hasKeyboard, windowOwned, inputGets, composing, windowFrame = oldKbPID, oldKbWin, oldFront, oldHasKb, oldOwned, oldGets, oldComp, oldFrame
+	})
+
+	d := platform.SysDialog{PID: 999, Owner: "System Settings", Window: 4242, Hosted: true,
+		X: 100, Y: 100, W: 260, H: 338, Secure: true, FieldX: 230, FieldY: 329.5}
+	submit := [2]float64{230, 366}
+
+	composing = func(int) bool { return false }
+	adminHolds = func() error { return nil }
+	activateApp = func(int, uint32) error { return nil }
+	keyboardIn = func(int, uint32) bool { return true }
+	keysOnlyTo = func(int) func() { return func() {} }
+	keysKept = func() int { return 0 }
+	releaseModifiers = func() {}
+	warpMouse = func(float64, float64) {}
+	readKeymap = func() map[string]platform.KeyStroke {
+		return map[string]platform.KeyStroke{"a": {Code: 0}, "s": {Code: 1}, "e": {Code: 2}, "c": {Code: 3}, "r": {Code: 4}, "t": {Code: 5}}
+	}
+	keyboardPID = func() int { return 0 }
+	keyboardWindow = func() uint32 { return 0 }
+	frontmostPID = func() int { return 0 }
+	hasKeyboard = func(int) bool { return true }
+	windowOwned = func(int, uint32) bool { return true }
+	inputGets = func(uint32) error { return nil }
+	keyboardStays = func(int, uint32) bool { return true }
+	// Hosted dialogs expose no AX elements; Secure Keyboard Entry may be globally on (e.g. Terminal).
+	focusedIn = func(int, uint32) *platform.Node { return nil }
+	secureEntry = func() bool { return true }
+	interrupted = func() bool { return false }
+
+	for _, tc := range []struct {
+		name      string
+		wantMoved bool
+		wantErr   bool
+		wantClick int
+		wantKeys  int
+	}{
+		{"moved 37pt while waiting for user idle", true, true, 0, 0},
+		{"resized while waiting for user idle", true, true, 0, 0},
+		{"moved 37pt after field click before typing", false, true, 1, 0},
+		{"stationary dialog", false, false, 2, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			curX, curY, curW, curH := d.X, d.Y, d.W, d.H
+			polls := 0
+			userIdle = func() float64 {
+				polls++
+				if polls == 1 {
+					switch tc.name {
+					case "moved 37pt while waiting for user idle":
+						curY = d.Y + 37 // old password Y now lands on the username field
+					case "resized while waiting for user idle":
+						curH = d.H + 80
+					}
+					return 0.1
+				}
+				return 2.0
+			}
+			windowFrame = func(pid int, wid uint32) (float64, float64, float64, float64, bool) {
+				if pid != d.PID || wid != d.Window {
+					return 0, 0, 0, 0, false
+				}
+				return curX, curY, curW, curH, true
+			}
+			pointIn = func(_ int, _ uint32, x, y float64) bool {
+				return x >= curX && x < curX+curW && y >= curY && y < curY+curH
+			}
+			frontTakes = func(_ target, x, y float64) bool { return pointIn(d.PID, d.Window, x, y) }
+			windowThere = func(x, y float64) uint32 {
+				if pointIn(d.PID, d.Window, x, y) {
+					return d.Window
+				}
+				return 0
+			}
+			px, py := 0.0, 0.0
+			placePointer = func(x, y float64) { px, py = x, y }
+			pointerNow = func() (float64, float64) { return px, py }
+
+			clicks, keys := 0, 0
+			hidClick = func(float64, float64, int, int) {
+				clicks++
+				if tc.name == "moved 37pt after field click before typing" {
+					curY = d.Y + 37
+				}
+			}
+			hidCombo = func(int, uint64) { keys++ }
+
+			err := New(nil).RealInputToDialog(d, [][2]float64{{d.FieldX, d.FieldY}, submit}, "secret")
+			if (err != nil) != tc.wantErr || errors.Is(err, control.ErrDialogMoved) != tc.wantMoved || clicks != tc.wantClick || keys != tc.wantKeys {
+				t.Fatalf("err=%v moved=%v clicks=%d keys=%d (want err=%v moved=%v clicks=%d keys=%d)",
+					err, errors.Is(err, control.ErrDialogMoved), clicks, keys, tc.wantErr, tc.wantMoved, tc.wantClick, tc.wantKeys)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/png"
 	"log"
@@ -68,7 +69,7 @@ func (c *Controller) readHosted(d platform.SysDialog) (platform.SysDialog, bool)
 	}
 	r.at = time.Now()
 	c.mu.Unlock()
-	parsed, ok := parseHosted(d)
+	parsed, ok := parseHostedFn(d)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
@@ -108,7 +109,7 @@ func (c *Controller) rereadHosted(d platform.SysDialog) (platform.SysDialog, hos
 	if !there || !now.Hosted {
 		return d, hostedAbsent
 	}
-	parsed, ok := parseHosted(now)
+	parsed, ok := parseHostedFn(now)
 	if !ok {
 		return now, hostedUnread
 	}
@@ -302,52 +303,79 @@ func hostedButton(d platform.SysDialog, title string) (platform.SysButton, bool)
 	return platform.SysButton{}, false
 }
 
+// parseHostedFn is parseHosted, a variable for tests.
+var parseHostedFn = parseHosted
+
+// ErrDialogMoved reports that a hosted dialog moved or resized before real input began,
+// so the caller may re-read its coordinates and try again without having sent anything.
+var ErrDialogMoved = errors.New("dialog moved before input")
+
 func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
-	b, ok := hostedButton(d, title)
-	if !ok || c.hooks.RealInput == nil {
+	if c.hooks.RealInput == nil {
 		return false
 	}
-	if err := c.hooks.RealInput(d, [][2]float64{{b.X, b.Y}}, ""); err != nil {
+	for tries := 0; tries < 2; tries++ {
+		b, ok := hostedButton(d, title)
+		if !ok {
+			return false
+		}
+		err := c.hooks.RealInput(d, [][2]float64{{b.X, b.Y}}, "")
+		if err == nil {
+			return true
+		}
 		log.Printf("pressing a dialog: %v", err)
-		return false
+		if !errors.Is(err, ErrDialogMoved) {
+			return false
+		}
+		now, st := c.rereadHosted(d)
+		if st != hostedShown {
+			return false
+		}
+		d = now
 	}
-	return true
+	return false
 }
 
 // fillHosted types the password and presses the button, into the dialog as it is now and
 // only while it is still there: a password goes nowhere else.
 func (c *Controller) fillHosted(d platform.SysDialog, press, password string) int {
-	now, st := c.rereadHosted(d)
-	if st != hostedShown {
-		return fillFailed
-	}
-	d = now
-	if passwordLabel.MatchString(press) && now.Secure { // a Touch ID face left alone turns into a password one
-		press = submitButton(now)
-	}
-	if passwordLabel.MatchString(press) { // a Touch ID face: its password field comes after this button
-		if !c.pressHosted(d, press) {
+	for tries := 0; tries < 2; tries++ {
+		now, st := c.rereadHosted(d)
+		if st != hostedShown {
 			return fillFailed
 		}
-		press = ""
-		for deadline := time.Now().Add(4 * time.Second); press == "" && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
-			if now, st := c.rereadHosted(d); st == hostedShown && now.Secure {
-				d, press = now, submitButton(now)
+		d = now
+		if passwordLabel.MatchString(press) && now.Secure { // a Touch ID face left alone turns into a password one
+			press = submitButton(now)
+		}
+		if passwordLabel.MatchString(press) { // a Touch ID face: its password field comes after this button
+			if !c.pressHosted(d, press) {
+				return fillFailed
+			}
+			press = ""
+			for deadline := time.Now().Add(4 * time.Second); press == "" && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
+				if now, st := c.rereadHosted(d); st == hostedShown && now.Secure {
+					d, press = now, submitButton(now)
+				}
+			}
+			if press == "" || passwordLabel.MatchString(press) {
+				return fillFailed
 			}
 		}
-		if press == "" || passwordLabel.MatchString(press) {
+		b, ok := hostedButton(d, press)
+		if !ok || c.hooks.RealInput == nil {
+			return fillFailed
+		}
+		err := c.hooks.RealInput(d, [][2]float64{{d.FieldX, d.FieldY}, {b.X, b.Y}}, password)
+		if err == nil {
+			return c.hostedOutcome(d)
+		}
+		log.Printf("filling a dialog: %v", err)
+		if !errors.Is(err, ErrDialogMoved) {
 			return fillFailed
 		}
 	}
-	b, ok := hostedButton(d, press)
-	if !ok || c.hooks.RealInput == nil {
-		return fillFailed
-	}
-	if err := c.hooks.RealInput(d, [][2]float64{{d.FieldX, d.FieldY}, {b.X, b.Y}}, password); err != nil {
-		log.Printf("filling a dialog: %v", err)
-		return fillFailed
-	}
-	return c.hostedOutcome(d)
+	return fillFailed
 }
 
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the

@@ -76,6 +76,13 @@ func HIDMove(x, y float64) { C.ucu_hid_move(C.double(x), C.double(y)) }
 // HIDClick clicks once with the real pointer at a global point. nth counts the clicks made
 // there in a row: the second makes a double click.
 func WindowOf(pid int, wid uint32) bool { return C.ucu_window_of(C.int(pid), C.uint32_t(wid)) != 0 }
+func WindowFrame(pid int, wid uint32) (x, y, w, h float64, ok bool) {
+	var cx, cy, cw, ch C.double
+	if C.ucu_window_frame(C.int(pid), C.uint32_t(wid), &cx, &cy, &cw, &ch) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	return float64(cx), float64(cy), float64(cw), float64(ch), true
+}
 func SecureEntry() bool                 { return C.ucu_secure_entry() != 0 }
 func InputInterrupted() bool            { return C.ucu_interrupted() != 0 }
 func PlacePointer(x, y float64)         { C.ucu_place_pointer(C.double(x), C.double(y)) }

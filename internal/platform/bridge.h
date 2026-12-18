@@ -130,6 +130,7 @@ void ucu_mouse_location(double *x, double *y);
 void ucu_mouse_warp(double x, double y);
 void ucu_hid_move(double x, double y);
 int ucu_window_of(int pid, uint32_t wid);
+int ucu_window_frame(int pid, uint32_t wid, double *x, double *y, double *w, double *h);
 int ucu_interrupted(void);
 int ucu_secure_entry(void);
 void ucu_place_pointer(double x, double y);

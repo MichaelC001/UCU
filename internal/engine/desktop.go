@@ -147,11 +147,13 @@ func appsNow() map[int]platform.App {
 	return out
 }
 
+var userIdle = platform.UserIdleSeconds // a variable for tests
+
 // waitUserIdle waits until there has been no keyboard or mouse input anywhere for a
 // second, before an action that takes focus away from whatever the user is doing.
 func (e *Engine) waitUserIdle() error {
 	deadline := time.Now().Add(5 * time.Second)
-	for platform.UserIdleSeconds() < 1.0 {
+	for userIdle() < 1.0 {
 		if err := e.ended(); err != nil {
 			return err
 		}
