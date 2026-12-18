@@ -498,17 +498,27 @@ func TestHostedDialogVisibleTimeoutReturnsUnknownAndPreservesRules(t *testing.T)
 	keychainSet = func(item, val string) error { vault[item] = val; return nil }
 	keychainDelete = func(item string) error { delete(vault, item); return nil }
 
+	realInputCalls := 0
 	c := &Controller{
 		waiting: map[string]*pending{},
 		dialogs: map[uint32]*sysSeen{},
 		hooks: Hooks{
-			RealInput: func(platform.SysDialog, [][2]float64, string) error { return nil },
+			RealInput: func(_ platform.SysDialog, _ [][2]float64, password string) error {
+				realInputCalls++
+				if password != "secret" {
+					t.Errorf("autoFill passed password %q, want %q", password, "secret")
+				}
+				return nil
+			},
 		},
 	}
 	if got := c.hostedOutcome(hosted); got != fillUnknown {
 		t.Fatalf("hosted visible timeout: got %d, want fillUnknown=%d", got, fillUnknown)
 	}
 	c.autoFill(&sysSeen{dialog: hosted, path: "/System/Applications/System Settings.app/Contents/MacOS/System Settings"})
+	if realInputCalls != 1 {
+		t.Fatalf("autoFill must actually read the hosted dialog and send one password fill before checking timeout, got %d calls", realInputCalls)
+	}
 	if vault[vaultName("password")] != "secret" || vault[vaultName("rules")] == "" {
 		t.Fatalf("autoFill deleted legacy rules/password after hosted timeout: %+v", vault)
 	}

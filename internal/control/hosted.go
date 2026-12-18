@@ -317,7 +317,7 @@ func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 // fillHosted types the password and presses the button, into the dialog as it is now and
 // only while it is still there: a password goes nowhere else.
 func (c *Controller) fillHosted(d platform.SysDialog, press, password string) (int, bool) {
-	now, st := c.rereadHosted(d)
+	now, st := rereadHostedDialog(c, d)
 	if st != hostedShown {
 		return fillUnknown, false
 	}
@@ -331,7 +331,7 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) (i
 		}
 		press = ""
 		for deadline := time.Now().Add(4 * time.Second); press == "" && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
-			if now, st := c.rereadHosted(d); st == hostedShown && now.Secure {
+			if now, st := rereadHostedDialog(c, d); st == hostedShown && now.Secure {
 				d, press = now, submitButton(now)
 			}
 		}
