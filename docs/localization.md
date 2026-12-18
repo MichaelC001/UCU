@@ -5,7 +5,7 @@ UCU 的界面跟随系统语言；系统语言没有翻译时用英文。在“�
 ## 怎么做的
 
 - 英文写在代码里，同时就是翻译的“键”。原生界面用 `NSLocalizedString(@"…", nil)`，Go 生成的文字（横幅的标题和正文、正在操作的动作、转给手机的卡片、命令行的话）用 `l10n.T("…")`，要填参数时用 `l10n.F("…", …)`。
-- 译文放在 `packaging/l10n/<语言>.lproj/Localizable.strings`，一种语言一份，原生界面和 Go 共用同一份。`make app` 把它们打进 `UCU.app/Contents/Resources`。
+- 译文放在 `packaging/l10n/<语言>.lproj/Localizable.strings`，一种语言一份，原生界面和 Go 共用同一份。`make app` 把它们打进 `UCU.app/Contents/Resources`，Windows 打包时也复制同一份译文。后台服务传给两个平台的浏览器扩展状态和按钮文字已经翻译好。
 - `en.lproj` 是空表，只用来告诉 macOS 程序支持英文。没有它时，系统语言不是中文的用户可能被分到中文。
 - Go 那边（`internal/l10n`）自己挑语言：先看 UCU 自己的语言设置，再看系统的首选语言，然后读出对应的那份表。命令行是经 `~/.local/bin/ucu` 这个符号链接运行的，系统默认的办法在这时找不到程序包，所以要先解析出真实路径。不在程序包里运行时（测试、`bin/ucu`）一律英文。
 - `l10n.F` 在参数和中文（或日文）直接相接的地方自动加空格，所以中文译文写 `"%[1]s 想操作%[2]s"`，填“微信”得到“想操作微信”，填“Chrome”得到“想操作 Chrome”。

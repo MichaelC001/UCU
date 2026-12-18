@@ -257,11 +257,11 @@ static UCUMainWindow *ucu_main(void) {
     if (s.extensionState.length) {
         UCUButton *extension = nil;
         if (s.extensionButton.length) {
-            extension = [UCUButton buttonWithTitle:NSLocalizedString(s.extensionButton, nil) target:self action:@selector(extensionSetup:)];
+            extension = [UCUButton buttonWithTitle:s.extensionButton target:self action:@selector(extensionSetup:)];
             extension.identifier = s.extensionAction;
         }
         [rows addObject:ucu_row(ucu_mono(@"puzzlepiece.extension"), NSLocalizedString(@"Browser Extension", nil),
-                                NSLocalizedString(s.extensionState, nil), extension)];
+                                s.extensionState, extension)];
     }
     return [self section:NSLocalizedString(@"Controls", nil) rows:rows note:nil];
 }
