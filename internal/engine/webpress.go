@@ -84,7 +84,12 @@ func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
 	var pressed browser.Pressed
 	hidden := false
 	for try := 1; ; try++ {
-		if agreed, err = e.webConfirm(session, &at, tab, w.from, actClick); err != nil {
+		if w.moves() {
+			agreed, err = e.webConfirmDrag(session, &at, tab, w.from, w.to)
+		} else {
+			agreed, err = e.webConfirm(session, &at, tab, w.from, actClick)
+		}
+		if err != nil {
 			return e.webFailed(err)
 		}
 		var before *browserWindows

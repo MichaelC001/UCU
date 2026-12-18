@@ -25,11 +25,14 @@ func siteHost(id string) string {
 	if !ok {
 		return ""
 	}
+	if _, host, ok := SiteOrigin(origin); ok {
+		return host
+	}
 	u, err := url.Parse(origin)
 	if err != nil {
 		return ""
 	}
-	return u.Hostname()
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // registrable is the domain one owner registered, by the public suffix list: docs.github.com
@@ -87,7 +90,10 @@ func (c *Config) toggleDomain(id string) {
 	}
 	if d := wholeDomain(id); d != "" {
 		c.forget(id)
-		c.decide(SitePrefix+"https://"+d, allow)
+		main := SitePrefix + "https://" + d
+		if !(allow && slices.Contains(c.Deny, main)) {
+			c.decide(main, allow)
+		}
 		return
 	}
 	if d := registrable(siteHost(id)); d != "" {

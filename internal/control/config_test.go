@@ -180,3 +180,36 @@ func TestDenyAllOverridesExistingGrants(t *testing.T) {
 		t.Fatal("lost individual grants")
 	}
 }
+
+func TestSiteOriginCanonicalAndDomainToggle(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://mail.example.com./":         "https://mail.example.com",
+		"https://mail.example.com:0443/path": "https://mail.example.com",
+		"http://mail.example.com:0080/":      "http://mail.example.com",
+		"https://mail.example.com:08443/":    "https://mail.example.com:8443",
+		"https://例子.example.com./":           "https://xn--fsqu00a.example.com",
+		"https://[2001:db8:0:0::1]:0443/":    "https://[2001:db8::1]",
+		"https://mail.example.com:0/":        "",
+		"https://mail.example.com:99999/":    "",
+		"https://mail.example.com../":        "",
+	} {
+		got, _, ok := SiteOrigin(raw)
+		if want == "" {
+			if ok {
+				t.Errorf("SiteOrigin(%q) = %q, want invalid", raw, got)
+			}
+			continue
+		}
+		if !ok || got != want {
+			t.Errorf("SiteOrigin(%q) = (%q, %v), want %q", raw, got, ok, want)
+		}
+	}
+
+	var c Config
+	c.decide("site:*.example.com", true)
+	c.decide("site:https://example.com", false)
+	c.toggleDomain("site:*.example.com")
+	if !c.denied("site:https://example.com") || c.allowed("site:https://example.com") {
+		t.Fatalf("narrowing whole domain flipped main site denial: %+v", c)
+	}
+}

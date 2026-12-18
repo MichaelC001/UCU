@@ -1,6 +1,7 @@
 package control
 
 import (
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,5 +40,25 @@ func RiskyBeyond(agreed, text string) bool {
 	return false
 }
 
-// PaymentPage reports whether a page address looks like a checkout or payment step.
-func PaymentPage(url string) bool { return url != "" && paymentURL.MatchString(url) }
+// PaymentPage reports whether a page address looks like a checkout or payment step,
+// decoding percent-encoded paths, queries and fragments so non-ASCII terms match.
+func PaymentPage(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	if paymentURL.MatchString(raw) {
+		return true
+	}
+	if u, err := url.Parse(raw); err == nil {
+		if paymentURL.MatchString(u.Host+u.Path) || paymentURL.MatchString(u.Fragment) {
+			return true
+		}
+		if q, err := url.QueryUnescape(u.RawQuery); err == nil && paymentURL.MatchString(q) {
+			return true
+		}
+	}
+	if decoded, err := url.PathUnescape(raw); err == nil && paymentURL.MatchString(decoded) {
+		return true
+	}
+	return false
+}

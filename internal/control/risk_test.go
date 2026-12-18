@@ -15,6 +15,9 @@ func TestRisky(t *testing.T) {
 	for url, want := range map[string]bool{
 		"https://shop.example.com/checkout/step2": true, "https://pay.example.com/pay/confirm": true,
 		"https://example.com/billing": true, "https://example.com/payday-news": false, "https://example.com/": false,
+		"https://shop.example.com/%E6%94%B6%E9%93%B6%E5%8F%B0": true,
+		"https://shop.example.com/order?step=%E6%94%AF%E4%BB%98": true,
+		"https://shop.example.com/#/%E7%BB%93%E7%AE%97": true,
 	} {
 		if got := PaymentPage(url); got != want {
 			t.Errorf("PaymentPage(%q) = %v, want %v", url, got, want)

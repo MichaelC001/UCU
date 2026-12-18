@@ -24,9 +24,9 @@ UCU 不依赖接入方：没有接入方时，UCU 的卡片照常显示在 Mac �
 {"type":"snapshot","requests":[Request]}
 {"type":"request.opened","request":Request}
 {"type":"request.updated","request":Request}
-{"type":"request.closed","id":"…","reason":"answered|answered_on_mac|dismissed|expired|withdrawn","action":"<按下的按钮>","callWaiting":true}
+{"type":"request.closed","id":"…","reason":"answered|answered_on_mac|dismissed|expired|withdrawn","action":"<实际生效的按钮>","saveError":"<保存失败原因，可选>","callWaiting":true}
 {"type":"request.auto","title":"…","origin":Origin,"rule":"<程序名>","at":"…"}
-{"type":"reply","id":<命令的 id>,"ok":true}
+{"type":"reply","id":<命令的 id>,"ok":true,"action":"<实际生效的按钮，可选>","saveError":"<保存失败原因，可选>"}
 {"type":"reply","id":<命令的 id>,"error":"expired|invalid|busy|dialog_gone|no_screenshot|unavailable"}
 ```
 

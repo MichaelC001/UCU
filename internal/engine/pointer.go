@@ -316,6 +316,22 @@ func (e *Engine) drag(session string, a dragArgs) Result {
 	if err := t.yield(nil); err != nil {
 		return errorResult("%v", err)
 	}
+	if from != nil {
+		if err := e.confirmRisky(session, t, "drag", shownName(*from)); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	if to != nil {
+		if err := e.confirmRisky(session, t, "drag to", shownName(*to)); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	if err := e.confirmPayment(session, t, from); err != nil {
+		return errorResult("%v", err)
+	}
+	if err := e.confirmPayment(session, t, to); err != nil {
+		return errorResult("%v", err)
+	}
 	beside, err := e.takeFront(t, &a.appArgs, focusNeed{what: "A drag here", web: "browser_drag"})
 	if err != nil {
 		return errorResult("%v", err)

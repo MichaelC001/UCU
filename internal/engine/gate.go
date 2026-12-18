@@ -337,6 +337,10 @@ func (e *Engine) confirmRisky(session string, t target, verb, label string) erro
 		title = l10n.F("About to perform “%[2]s” in %[1]s", app, label)
 	case "choose":
 		title = l10n.F("About to choose “%[2]s” in %[1]s", app, label)
+	case "drag":
+		title = l10n.F("About to drag “%[2]s” in %[1]s", app, label)
+	case "drag to":
+		title = l10n.F("About to drag to “%[2]s” in %[1]s", app, label)
 	}
 	return e.goAhead(session, t, time.Now(), e.ctl.ConfirmRisky(e.ctx, session, e.clientOf(session), title, fmt.Sprintf("%s %q", verb, label), t.app.Path, e.aside(session, t)))
 }

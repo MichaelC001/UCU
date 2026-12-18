@@ -65,8 +65,10 @@ type Response struct {
 	Result   *engine.Result `json:"result,omitempty"`
 	Info     string         `json:"info,omitempty"`
 	Resident bool           `json:"resident,omitempty"` // opened by the user: stays in the menu bar
-	Error    string         `json:"error,omitempty"`    // the request failed
-	PNG      []byte         `json:"png,omitempty"`      // requests.screenshot
+	Error     string         `json:"error,omitempty"`     // the request failed
+	Action    string         `json:"action,omitempty"`    // requests.answer: the button that took effect
+	SaveError string         `json:"saveError,omitempty"` // requests.answer: why a permanent choice was not saved
+	PNG       []byte         `json:"png,omitempty"`       // requests.screenshot
 	Found    map[string]any `json:"found,omitempty"`    // locate: where the marked element is now
 }
 

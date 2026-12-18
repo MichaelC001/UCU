@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -524,5 +525,47 @@ func TestDialogInheritsNoAgreement(t *testing.T) {
 	r := e.dialogResult("a", e.hold("a", away, browser.At{TabID: 3}, browser.TabNow{}, webAgreed{true, "Delete"}), "The page")
 	if strings.Contains(r.Text, "Ann") || !r.IsError {
 		t.Errorf("a site not agreed to is quoted: %s", r.Text)
+	}
+}
+
+func TestWebDragDestinationAndAncestorPaymentConfirm(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": true}`)
+	e := New(ctl)
+	e.cursor = false
+	var titles []string
+	origAsk := askRisky
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, title, _, _ string, _ control.Aside) error {
+		titles = append(titles, title)
+		return errors.New("cancelled")
+	}
+	t.Cleanup(func() { askRisky = origAsk })
+
+	calls := 0
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "name":
+			calls++
+			if calls == 1 {
+				return map[string]any{"name": "Card 1", "url": "https://shop.example/items"}
+			}
+			return map[string]any{"name": "Trash", "url": "https://shop.example/items"}
+		}
+		return map[string]any{"done": true}
+	})
+
+	at := browser.At{TabID: 3, ExpectOrigin: "https://shop.example"}
+	tab := browser.TabNow{Tab: browser.Tab{ID: 3, URL: "https://shop.example/items", Origin: "https://shop.example"}}
+	_, err := e.webConfirmDrag("s", &at, tab, 1, 2)
+	if err == nil || len(titles) != 1 || !strings.Contains(titles[0], "Trash") {
+		t.Fatalf("expected risky confirmation for drag target only, got err=%v titles=%v", err, titles)
+	}
+
+	// Ancestor frame payment URL should be detected even when top and leaf URLs are neutral.
+	at.FrameURLs = []string{"https://shop.example/", "https://pay.example/%E6%94%B6%E9%93%B6%E5%8F%B0", "https://widget.example/card"}
+	if !control.PaymentPage(at.FrameURLs[1]) {
+		t.Fatal("expected percent-encoded Chinese payment ancestor URL to match")
+	}
+	if !emptyTab("edge://newtab/") || emptyTab("edge://settings/") {
+		t.Fatal("emptyTab should match Edge new tab and reject Edge settings")
 	}
 }

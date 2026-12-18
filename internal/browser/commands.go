@@ -74,7 +74,9 @@ type At struct {
 	Expect *Subject `json:"expect,omitempty"`
 	// Sites are the sites that have to be approved still when the command goes out.
 	Sites []string `json:"-"`
-	group *Group
+	// FrameURLs are the full URLs from the tab down to DocumentID, for payment-page checks.
+	FrameURLs []string `json:"-"`
+	group     *Group
 }
 
 // Subject is an element as far as it matters to whether the user is asked and what they are
@@ -104,6 +106,7 @@ type Frame struct {
 	URL        string   `json:"url"`
 	Origin     string   `json:"origin"`
 	Chain      []string `json:"chain"`
+	URLs       []string `json:"urls"`
 }
 
 // Page is a tab's page as text (snapshotPage in page.js).

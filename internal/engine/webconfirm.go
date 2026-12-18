@@ -45,11 +45,54 @@ func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, 
 	if about != "" {
 		what += fmt.Sprintf(" in %q", clip(about, 120))
 	}
-	agreed, err = e.webAsk(session, *at, name, what, tab.URL, is.URL)
+	addresses := append([]string{tab.URL, is.URL}, at.FrameURLs...)
+	agreed, err = e.webAskVerb(session, *at, "click", name, what, addresses...)
 	if !agreed.asked {
 		is.About = nil
 	}
 	at.Expect = &is
+	return agreed, err
+}
+
+// webConfirmDrag confirms both the dragged element and, when given, the drop target.
+// at.Expect stays bound to from, which the extension checks before pressing.
+func (e *Engine) webConfirmDrag(session string, at *browser.At, tab browser.TabNow, from, to int) (agreed webAgreed, err error) {
+	fromSub, err := e.web(session).Subject(*at, from)
+	if err != nil {
+		return agreed, err
+	}
+	what := fmt.Sprintf("drag %q, element %d of tab %d, on %s", clip(fromSub.Name, 40), from, at.TabID, fromSub.URL)
+	if fromSub.About != nil && *fromSub.About != "" {
+		what += fmt.Sprintf(" in %q", clip(*fromSub.About, 120))
+	}
+	addresses := append([]string{tab.URL, fromSub.URL}, at.FrameURLs...)
+	agreed, err = e.webAskVerb(session, *at, "drag", fromSub.Name, what, addresses...)
+	if !agreed.asked {
+		fromSub.About = nil
+	}
+	at.Expect = &fromSub
+	if err != nil || to == 0 {
+		return agreed, err
+	}
+	toSub, err := e.web(session).Subject(*at, to)
+	if err != nil {
+		return agreed, err
+	}
+	toWhat := fmt.Sprintf("drag to %q, element %d of tab %d, on %s", clip(toSub.Name, 40), to, at.TabID, toSub.URL)
+	if toSub.About != nil && *toSub.About != "" {
+		toWhat += fmt.Sprintf(" in %q", clip(*toSub.About, 120))
+	}
+	toAgreed, err := e.webAskVerb(session, *at, "drag to", toSub.Name, toWhat, toSub.URL)
+	if toAgreed.asked {
+		agreed.asked = true
+		if toAgreed.label != "" {
+			if agreed.label != "" {
+				agreed.label += " " + toAgreed.label
+			} else {
+				agreed.label = toAgreed.label
+			}
+		}
+	}
 	return agreed, err
 }
 
@@ -65,6 +108,10 @@ var askRisky = (*control.Controller).ConfirmRisky // a variable for tests
 // webAsk asks for what is known: the name of what is to be clicked, "" for none, what that is
 // in the agent's words, and the addresses of the tab and of the document that is in.
 func (e *Engine) webAsk(session string, at browser.At, name, what string, addresses ...string) (agreed webAgreed, err error) {
+	return e.webAskVerb(session, at, "click", name, what, addresses...)
+}
+
+func (e *Engine) webAskVerb(session string, at browser.At, verb, name, what string, addresses ...string) (agreed webAgreed, err error) {
 	if e.ctl == nil {
 		return agreed, nil
 	}
@@ -72,7 +119,15 @@ func (e *Engine) webAsk(session string, at browser.At, name, what string, addres
 	client, badge := e.clientOf(session), e.browserPath(at.TabID)
 	if label, _ := webRisk(name, ""); label != "" {
 		agreed = webAgreed{true, name}
-		title := l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
+		var title string
+		switch verb {
+		case "drag":
+			title = l10n.F("About to drag “%[2]s” in %[1]s", s.name(), label)
+		case "drag to":
+			title = l10n.F("About to drag to “%[2]s” in %[1]s", s.name(), label)
+		default:
+			title = l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
+		}
 		if err := e.heard(time.Now(), askRisky(e.ctl, e.ctx, session, client, title, what, badge, nil)); err != nil {
 			return agreed, err
 		}

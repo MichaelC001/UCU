@@ -228,11 +228,12 @@ func (c *Controller) ask(key string, open func() *pending) (r *pending, rejoined
 	r = open()
 	c.asking[key] = r
 	then := r.apply
-	r.apply = func(choice int) {
+	r.apply = func(choice int) (int, error) {
 		delete(c.asking, key)
 		if then != nil {
-			then(choice)
+			return then(choice)
 		}
+		return choice, nil
 	}
 	return r, false
 }
@@ -262,18 +263,20 @@ func (c *Controller) openApproval(session, client string, s Subject, key string)
 		message = l10n.T("If you allow it, it can read this site’s tabs through the browser extension and click and type in them.")
 	}
 	return c.open(prompt{
-		kind: "app_access", session: session, subject: s.ID, icon: s.Icon, badge: "ucu", def: 2, timeout: 2 * time.Minute, outlives: true,
+		kind: "app_access", session: session, subject: s.ID, subjectName: s.Name, icon: s.Icon, badge: "ucu", def: 2, timeout: 2 * time.Minute, outlives: true,
 		title: title, message: message,
 		buttons: []button{{id: "deny_always", label: l10n.T("Always Deny"), style: "destructive", extra: true}, {id: "deny", label: l10n.T("Don’t Allow")},
 			{id: "allow_session", label: l10n.T("Allow for This Session"), style: "primary"}, {id: "allow_always", label: l10n.T("Always Allow"), extra: true}},
-		apply: func(choice int) {
+		apply: func(choice int) (int, error) {
 			c.reload()
 			ruled := choice == 0 && c.cfg.denied(s.ID) || choice == 3 && c.cfg.allowed(s.ID) // a rule the user made answered it (settle)
+			var saveErr error
 			if (choice == 0 || choice == 3) && !ruled {
 				next := c.cfg.clone()
 				next.decide(s.ID, choice == 3)
 				if err := c.saveConfig(next); err != nil { // then it holds for this session
 					log.Printf("saving approvals: %v", err)
+					saveErr = err
 					choice = map[int]int{0: 1, 3: 2}[choice]
 				}
 				go c.push()
@@ -284,6 +287,7 @@ func (c *Controller) openApproval(session, client string, s Subject, key string)
 			case 1:
 				c.declined[key] = time.Now()
 			}
+			return choice, saveErr
 		},
 	})
 }
@@ -419,10 +423,11 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 				def: 1, timeout: 2 * time.Minute, outlives: true,
 				title: title, message: l10n.F("%s started this and is waiting for you.", Display(client)),
 				buttons: []button{{id: "cancel", label: l10n.T("Cancel")}, {id: "run", label: l10n.T("Go Ahead"), style: "destructive"}},
-				apply: func(choice int) {
+				apply: func(choice int) (int, error) {
 					if choice == 1 {
 						c.once[key] = time.Now()
 					}
+					return choice, nil
 				},
 			})
 		})
@@ -485,10 +490,11 @@ func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, 
 			title:   l10n.F("%s is on a payment page", Display(client)),
 			message: page + "\n" + l10n.T("If you allow it, it can keep clicking and typing on this page for 10 minutes."),
 			buttons: []button{{id: "block", label: l10n.T("Block")}, {id: "allow", label: l10n.T("Allow"), style: "primary"}},
-			apply: func(choice int) {
+			apply: func(choice int) (int, error) {
 				if choice == 1 {
 					c.payments[key] = time.Now()
 				}
+				return choice, nil
 			},
 		})
 	})
@@ -557,10 +563,11 @@ func (c *Controller) HandOff(ctx context.Context, session, client, app, appPath,
 			title: title, message: message + "\n" + l10n.T("Click Done when you’re finished."),
 			remoteBody: message + "\n" + platform.DoneHere(),
 			buttons:    []button{{id: "cancel", label: l10n.T("Cancel")}, {id: "done", label: l10n.T("Done"), style: "primary", local: true}},
-			apply: func(choice int) {
+			apply: func(choice int) (int, error) {
 				if choice >= 0 && r.waiters == 0 {
 					c.handed[key] = handed{done: choice == 1, at: time.Now()}
 				}
+				return choice, nil
 			},
 		})
 	})

@@ -333,10 +333,11 @@ func pageShown(before, now []string, url string) shownPage {
 
 // emptyTab reports the address of the page a browser opens a new tab with. Edge's is a site.
 func emptyTab(address string) bool {
-	if strings.HasPrefix(address, "https://ntp.msn.com/") {
+	lower := strings.ToLower(address)
+	if strings.HasPrefix(lower, "https://ntp.msn.com/") {
 		return true
 	}
-	scheme, page, _ := strings.Cut(address, ":")
+	scheme, page, _ := strings.Cut(lower, ":")
 	switch scheme {
 	case "about":
 		return page == "blank" || page == "newtab" || page == "home"

@@ -128,6 +128,8 @@
 "About to press “%[2]s” in %[1]s" = "即将在%[1]s中按下「%[2]s」";
 "About to perform “%[2]s” in %[1]s" = "即将在%[1]s中执行「%[2]s」";
 "About to choose “%[2]s” in %[1]s" = "即将在%[1]s中选择菜单「%[2]s」";
+"About to drag “%[2]s” in %[1]s" = "即将在%[1]s中拖动「%[2]s」";
+"About to drag to “%[2]s” in %[1]s" = "即将在%[1]s中拖动到「%[2]s」";
 "%s started this and is waiting for you." = "%s 发起，等你决定。";
 "%s started this. It goes ahead unless you cancel." = "%s 发起，不取消就会执行。";
 "Cancel" = "取消";
@@ -148,6 +150,10 @@
 "This step has to be done on the PC." = "这一步要回到电脑上操作。";
 "Windows password prompt" = "Windows 密码框";
 "Done" = "完成";
+"Could not save setting" = "无法保存设置";
+"Your choice for %s applies to this session only (%v)." = "对 %s 的选择仅对本次会话生效（%v）。";
+"this item" = "此项";
+"OK" = "好";
 
 /* 名称 */
 "Entire Screen" = "整个屏幕";

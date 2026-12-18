@@ -329,7 +329,7 @@ export function scrollPage(expectOrigin, direction, pages, number) {
  * in parts of the element's width and height (or of 0 for a point), and other names what else
  * would get a press even there.
  */
-export function coverOf(expectOrigin, number, index, at) {
+export function coverOf(expectOrigin, number, index, at, iframesOnly = false) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
   const up = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null;
   const holds = (outer, node) => {
@@ -368,10 +368,12 @@ export function coverOf(expectOrigin, number, index, at) {
     if (!el) return { error: "stale_element", message: "cannot locate the embedded page; read the page again" };
   }
   const labels = [...(el.labels ?? [])];
-  if (number) {
+  if (number && !iframesOnly) {
     if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return { done: true, state: "disabled" };
     const seen = (one) => one.checkVisibility({ visibilityProperty: true }) && one.getBoundingClientRect().width > 0;
     if (!seen(el) && !labels.some(seen) && ![...el.querySelectorAll("*")].slice(0, 50).some(seen)) return { done: true, state: "hidden" };
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  } else if (number) {
     el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   }
   const rect = el.getBoundingClientRect();
@@ -381,8 +383,8 @@ export function coverOf(expectOrigin, number, index, at) {
   if (number) {
     const spot = (fx, fy) => [rect.left + rect.width * fx, rect.top + rect.height * fy];
     const at = ([fx, fy]) => Object.assign(spot(fx, fy), { part: { x: fx, y: fy } });
-    spots = [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.2, 0.7], [0.8, 0.7]].map(at);
-    edges = [[0.5, 0.1], [0.5, 0.9], [0.05, 0.5], [0.95, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]].map(at);
+    spots = iframesOnly ? [at([0.5, 0.5])] : [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.2, 0.7], [0.8, 0.7]].map(at);
+    edges = iframesOnly ? [] : [[0.5, 0.1], [0.5, 0.9], [0.05, 0.5], [0.95, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]].map(at);
   } else {
     const style = getComputedStyle(el);
     const scaleX = rect.width / (el.offsetWidth || rect.width);
@@ -399,7 +401,12 @@ export function coverOf(expectOrigin, number, index, at) {
 
   const coverAt = ([x, y]) => {
     const hit = deepest(x, y);
-    if (!hit || holds(el, hit) || holds(hit, el) || labels.some((label) => holds(label, hit))) return null;
+    if (!hit) return null;
+    // Any other embedded frame that intercepts pointer events takes real input, even when
+    // transparent, statically positioned, or no larger than the target element.
+    if ((hit.tagName === "IFRAME" || hit.tagName === "FRAME") && hit !== el) return hit;
+    if (iframesOnly) return null;
+    if (holds(el, hit) || holds(hit, el) || labels.some((label) => holds(label, hit))) return null;
     const chain = []; // from what is hit up to the outermost element that does not hold el
     for (let node = hit; node && !holds(node, el); node = up(node)) if (node.nodeType === Node.ELEMENT_NODE) chain.push(node);
     const layer = chain.at(-1);
@@ -446,6 +453,7 @@ export function coverOf(expectOrigin, number, index, at) {
   }
   if (best?.stray === 2) best.spot = edges.find((spot) => !coverAt(spot) && strays(spot) === 0) ?? spots[0];
   if (best) {
+    if (iframesOnly) return { done: true, spot: best.spot.part, ...(point ?? {}) };
     const inner = best.stray === 2 && strays(best.spot) === 2;
     const hit = best.stray === 3 ? deepest(...best.spot) : null;
     const other = hit && `another element ${JSON.stringify((hit.innerText || hit.getAttribute("aria-label") || hit.tagName.toLowerCase()).replace(/\s+/g, " ").trim().slice(0, 80))}`;

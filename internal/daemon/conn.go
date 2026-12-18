@@ -200,7 +200,9 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		// Who answered what, never the password: an answer nobody gave has to be traceable.
 		a := *req.Answer
 		log.Printf("answer to %s: %s, password %v, from pid %d", a.ID, a.Action, a.Password != "", peerPID(conn))
-		fail(d.ctl.Respond(a))
+		out, err := d.ctl.RespondDetail(a)
+		resp.Action, resp.SaveError = out.Action, out.SaveError
+		fail(err)
 	case "requests.screenshot":
 		var err error
 		resp.PNG, err = d.ctl.RequestScreenshot(req.ID)

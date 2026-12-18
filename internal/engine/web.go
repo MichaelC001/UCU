@@ -123,7 +123,7 @@ func (e *Engine) webFrame(session string, at browser.At, element int) (browser.A
 			at.Frames = append(at.Frames, site)
 		}
 	}
-	at.DocumentID, at.Sites = f.DocumentID, f.Chain
+	at.DocumentID, at.Sites, at.FrameURLs = f.DocumentID, f.Chain, f.URLs
 	return at, nil
 }
 
@@ -555,7 +555,7 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 	}
 	at, tab, err := e.webTab(session, a.TabID)
 	if errors.Is(err, errNoSite) {
-		if tab.URL != "about:blank" && tab.URL != "chrome://newtab/" {
+		if !emptyTab(tab.URL) {
 			return errorResult("tab %d is not on a web page; only web pages and new tabs can be navigated", at.TabID)
 		}
 		err = nil

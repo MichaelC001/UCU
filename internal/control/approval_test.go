@@ -327,3 +327,33 @@ func TestBannersWaitForRoom(t *testing.T) {
 		t.Fatal("pausing left a banner")
 	}
 }
+
+func TestAlwaysSaveFailureReportsEffectiveAction(t *testing.T) {
+	b := fakeBanners(t)
+	if err := os.WriteFile(configPath(), []byte(`{"allow": [`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New()
+	sub := c.Subscribe(nil)
+	defer c.Unsubscribe(sub)
+	<-sub.C // snapshot
+
+	done := approving(context.Background(), c, "s1", "com.example.app")
+	token := b.next(t)
+	<-sub.C // request.opened
+
+	res, err := c.RespondDetail(Answer{ID: token, Action: "allow_always"})
+	if err != nil {
+		t.Fatalf("RespondDetail: %v", err)
+	}
+	if res.Action != "allow_session" || res.SaveError == "" {
+		t.Fatalf("got %+v, want downgraded action allow_session and non-empty SaveError", res)
+	}
+	ev := <-sub.C
+	if ev.Type != "request.closed" || ev.Action != "allow_session" || ev.SaveError == "" {
+		t.Fatalf("closed event = %+v, want allow_session and SaveError", ev)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("approval for this session failed: %v", err)
+	}
+}

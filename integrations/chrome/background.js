@@ -287,22 +287,22 @@ async function watchingDialogs(args, act) {
  * Refuses a press that something on the page keeps from the element (coverOf in page.js), and
  * returns where in the element to press. real is for input that goes to whatever is there.
  */
-async function requireReachable(args, real = false) {
+async function requireReachable(args, real = false, iframesOnly = false) {
   const middle = { x: 0.5, y: 0.5 };
-  if (args.force) return middle;
+  if (args.force && !iframesOnly) return middle;
   // With a control inside it taking every spot, the middle is pressed as ever, and said so.
   const refuse = ({ state, cover, other }) => {
     if (state) throw new CommandError(state, `element ${args.element} is ${state} now, so nothing was clicked`);
-    if (cover ?? (real && other)) throw new CommandError("covered", `${cover ?? other} lies over element ${args.element}, so nothing was clicked`);
+    if (cover ?? (!iframesOnly && real && other)) throw new CommandError("covered", `${cover ?? other} lies over element ${args.element}, so nothing was clicked`);
   };
-  const on = await runInPage(args, coverOf, [args.element, 0, null]);
+  const on = await runInPage(args, coverOf, [args.element, 0, null, iframesOnly]);
   refuse(on);
   const spot = { ...on.spot, inner: on.inner };
   if (!args.documentId) return spot;
   const ask = { call: "", expect: undefined };
   const { from } = await runInPage(args, spotsOf, [args.element, 0, 0, 0, on.spot, ask]);
   await throughParents(args, from, async (where, index, point) => {
-    const around = await runInPage(where, coverOf, [0, index, point]);
+    const around = await runInPage(where, coverOf, [0, index, point, iframesOnly]);
     refuse(around);
     return { x: around.x, y: around.y };
   });
@@ -375,7 +375,7 @@ const handlers = {
   async frame(args) {
     await requireOrigin(args);
     const frame = await frameOfElement(args.tabId, args.element, await frameTree(args.tabId));
-    return frame ? { documentId: frame.documentId, url: frame.url, origin: frame.origin ?? "", chain: frame.chain.map((site) => site ?? "") } : {};
+    return frame ? { documentId: frame.documentId, url: frame.url, origin: frame.origin ?? "", chain: frame.chain.map((site) => site ?? ""), urls: frame.urls } : {};
   },
 
   /**
@@ -525,7 +525,14 @@ const handlers = {
    */
   async spots(args) {
     const tab = await requireOrigin(args);
-    const part = args.reach ? await requireReachable(args, args.real) : { x: 0.5, y: 0.5 };
+    let part = { x: 0.5, y: 0.5 };
+    if (args.reach) {
+      part = await requireReachable(args, args.real);
+    } else if (args.real) {
+      // Real window/foreground input must never click blindly into an overlapping iframe,
+      // even when force skipped ordinary cover checks.
+      part = await requireReachable(args, true, true);
+    }
     const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect }]);
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { ...spots, visible: false };

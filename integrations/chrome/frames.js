@@ -36,9 +36,12 @@ export async function frameTree(tabId) {
   const place = (frame) => {
     if (frame.chain) return frame;
     const parent = tree.get(frame.parentFrameId);
-    const around = parent && parent !== frame ? place(parent).chain : [];
+    const parentFrame = parent && parent !== frame ? place(parent) : null;
+    const around = parentFrame ? parentFrame.chain : [];
+    const aroundURLs = parentFrame ? parentFrame.urls : [];
     frame.origin = originOf(frame.url) ?? (/^(about|data):/.test(frame.url) ? around.at(-1) : undefined) ?? null;
     frame.chain = [...around, frame.origin];
+    frame.urls = [...aroundURLs, frame.url ?? ""];
     return frame;
   };
   for (const frame of tree.values()) place(frame);
