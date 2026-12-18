@@ -74,7 +74,7 @@ func TestCrossWindowDragOnWindows(t *testing.T) {
 	}
 	wasExp := windowSize(expPID, expWin)
 	t.Cleanup(func() {
-		_ = platform.AXWindow(expPID, expWin, "resize", 0, 0, wasExp.W, wasExp.H)
+		_ = platform.AXWindow(expPID, expWin, "resize", 0, 0, max(wasExp.W, 1280), max(wasExp.H, 860))
 		_ = platform.AXWindow(expPID, expWin, "close", 0, 0, 0, 0)
 	})
 	if platform.AXWindowMinimized(expPID, expWin) {
