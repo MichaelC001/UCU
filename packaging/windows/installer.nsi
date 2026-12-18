@@ -37,20 +37,41 @@ LangString CodexRestoreFailed ${LANG_ENGLISH} "Could not restore Codex settings.
 LangString CodexRestoreFailed ${LANG_SIMPCHINESE} "无法恢复 Codex 设置。卸载后会保留数据，重新安装 UCU 后可重试。$\r$\n$\r$\n$1"
 LangString FileInUse ${LANG_ENGLISH} "UCU is still in use and cannot be replaced. Close any agents using UCU and run the installer again."
 LangString FileInUse ${LANG_SIMPCHINESE} "UCU 仍在使用中，无法替换。请关闭正在使用 UCU 的智能体后重新运行安装程序。"
+LangString UninstallIncomplete ${LANG_ENGLISH} "Some UCU files could not be removed because they are still in use. Close any agents using UCU and delete the remaining folder(s):$\r$\n$\r$\n$3"
+LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使用中，未能删除。请关闭正在使用 UCU 的智能体后手动删除以下文件夹：$\r$\n$\r$\n$3"
 
 !define ENTRY "Software\Microsoft\Windows\CurrentVersion\Uninstall\UCU"
 
+; Pick an unused installer-prefixed backup filename inside DIR into OUTVAR.
+!macro PickBackupPath DIR OUTVAR
+  StrCpy $1 1
+  ${Do}
+    StrCpy ${OUTVAR} "${DIR}\ucu-replaced-$1.ucu-old"
+    ${IfNot} ${FileExists} "${OUTVAR}"
+      ${ExitDo}
+    ${EndIf}
+    IntOp $1 $1 + 1
+  ${LoopUntil} $1 > 200
+!macroend
+
 ; A program in use cannot be replaced or deleted, but it can be renamed on the same volume:
 ; agents keep their MCP server running, and Chrome the host of the extension. During install
-; the renamed file stays in $INSTDIR (guaranteed same drive) and is deleted once nothing runs
-; it: here, or when the daemon next starts (cmd/ucu/system_windows.go).
-!macro MoveAwayInstall FILE
+; the renamed file stays in $INSTDIR (guaranteed same drive) under the ucu-replaced- prefix
+; and is deleted once nothing runs it: here, or when the daemon next starts (cmd/ucu/replaced.go).
+; If a later rename fails, the previously moved file is renamed back before aborting.
+!macro MoveAwayInstall FILE BACKUP_VAR ROLLBACK_ORIG ROLLBACK_BACKUP
+  StrCpy ${BACKUP_VAR} ""
   ${If} ${FileExists} "${FILE}"
+    !insertmacro PickBackupPath "$INSTDIR" ${BACKUP_VAR}
     ClearErrors
-    GetTempFileName $0 "$INSTDIR"
-    Delete $0
-    Rename "${FILE}" "$0.ucu-old"
+    Rename "${FILE}" "${BACKUP_VAR}"
     ${If} ${Errors}
+      StrCpy ${BACKUP_VAR} ""
+      ${If} "${ROLLBACK_ORIG}" != ""
+        ${If} "${ROLLBACK_BACKUP}" != ""
+          Rename "${ROLLBACK_BACKUP}" "${ROLLBACK_ORIG}"
+        ${EndIf}
+      ${EndIf}
       IfSilent +2
         MessageBox MB_OK|MB_ICONEXCLAMATION "$(FileInUse)"
       Abort
@@ -60,15 +81,13 @@ LangString FileInUse ${LANG_SIMPCHINESE} "UCU 仍在使用中，无法替换。�
 
 !macro MoveAwayUninstall FILE
   ${If} ${FileExists} "${FILE}"
+    !insertmacro PickBackupPath "$TEMP" $0
     ClearErrors
-    GetTempFileName $0
-    Delete $0
-    Rename "${FILE}" "$0.ucu-old"
+    Rename "${FILE}" "$0"
     ${If} ${Errors}
+      !insertmacro PickBackupPath "$INSTDIR" $0
       ClearErrors
-      GetTempFileName $0 "$INSTDIR"
-      Delete $0
-      Rename "${FILE}" "$0.ucu-old"
+      Rename "${FILE}" "$0"
     ${EndIf}
   ${EndIf}
 !macroend
@@ -82,10 +101,11 @@ LangString FileInUse ${LANG_SIMPCHINESE} "UCU 仍在使用中，无法替换。�
 
 Section
   !insertmacro StopDaemon
-  !insertmacro MoveAwayInstall "$INSTDIR\bin\ucu.exe"
-  !insertmacro MoveAwayInstall "$INSTDIR\UCU.exe"
-  Delete "$INSTDIR\*.ucu-old"
-  Delete "$TEMP\*.ucu-old"
+  !insertmacro MoveAwayInstall "$INSTDIR\bin\ucu.exe" $R0 "" ""
+  !insertmacro MoveAwayInstall "$INSTDIR\UCU.exe" $R1 "$INSTDIR\bin\ucu.exe" "$R0"
+  Delete "$INSTDIR\ucu-replaced-*.ucu-old"
+  Delete "$TEMP\ucu-replaced-*.ucu-old"
+  Delete "$TEMP\ns*.tmp.ucu-old"
   RMDir /r "$INSTDIR\chrome-extension"
   RMDir /r "$INSTDIR\l10n"
   SetOutPath "$INSTDIR"
@@ -131,8 +151,9 @@ Section "Uninstall"
   ${EndIf}
   !insertmacro MoveAwayUninstall "$INSTDIR\bin\ucu.exe"
   !insertmacro MoveAwayUninstall "$INSTDIR\UCU.exe"
-  Delete "$INSTDIR\*.ucu-old"
-  Delete "$TEMP\*.ucu-old"
+  Delete "$INSTDIR\ucu-replaced-*.ucu-old"
+  Delete "$TEMP\ucu-replaced-*.ucu-old"
+  Delete "$TEMP\ns*.tmp.ucu-old"
   DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\${HOST}"
   DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\${HOST}"
   Delete "$SMPROGRAMS\UCU.lnk"
@@ -156,5 +177,24 @@ Section "Uninstall"
     Sleep 200
     IntOp $1 $1 + 1
   ${LoopUntil} $1 >= 40
-  Delete "$TEMP\*.ucu-old" ; what was still running above
+  Delete "$TEMP\ucu-replaced-*.ucu-old" ; what was still running above
+  Delete "$TEMP\ns*.tmp.ucu-old"
+  StrCpy $3 ""
+  ${If} ${FileExists} "$INSTDIR"
+    StrCpy $3 "$INSTDIR"
+  ${EndIf}
+  ${If} $2 == 1
+    ${If} ${FileExists} "$PROFILE\.ucu"
+      ${If} $3 != ""
+        StrCpy $3 "$3$\r$\n$PROFILE\.ucu"
+      ${Else}
+        StrCpy $3 "$PROFILE\.ucu"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ${If} $3 != ""
+    SetErrorLevel 1
+    IfSilent +2
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(UninstallIncomplete)"
+  ${EndIf}
 SectionEnd

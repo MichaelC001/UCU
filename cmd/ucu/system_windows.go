@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"ucu/internal/agents"
@@ -40,20 +39,8 @@ func leaveProgramFolder() {
 // removeReplaced deletes the programs the installer had to put aside because they were
 // running; one that still runs stays for the next time.
 func removeReplaced() {
-	dirs := []string{os.TempDir()}
-	if exe, err := fileutil.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		dirs = append(dirs, dir)
-		if strings.EqualFold(filepath.Base(dir), "bin") {
-			dirs = append(dirs, filepath.Dir(dir))
-		}
-	}
-	for _, dir := range dirs {
-		old, _ := filepath.Glob(filepath.Join(dir, "*.ucu-old"))
-		for _, f := range old {
-			_ = os.Remove(f)
-		}
-	}
+	exe, _ := fileutil.Executable()
+	removeReplacedFiles(exe, os.TempDir())
 }
 
 func setup() error {

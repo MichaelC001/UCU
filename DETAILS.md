@@ -4,6 +4,7 @@
 cmd/ucu/main.go              命令行入口：mcp、call、script、tools、doctor、setup、extension、record、replay、log、pause、resume、stop、daemon
 cmd/ucu/requests.go          ucu requests：把等用户处理的事告诉接入的程序（不写进帮助，不给智能体看）
 cmd/ucu/replay.go            record 与 replay：开始和结束录制，按角色和标签重新定位后回放
+cmd/ucu/replaced.go          Windows 覆盖安装留下的旧程序文件清理（校验安装目录与文件前缀）
 cmd/ucu/system_*.go          命令行里两个系统不同的部分：是不是从图标打开的、权限相关的帮助和 ucu setup、ucu extension 显示扩展文件夹和加载步骤
 internal/
   version/version.go         版本号，以及用来识别守护进程的“程序身份”
