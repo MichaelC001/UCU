@@ -61,4 +61,4 @@
 - [ ] 扩展的截图、键盘按键
 - [ ] 多个 Chrome 用户配置同时使用；Mac 上其他内核是 Chromium 的浏览器
 - [ ] 浏览器扩展现在用页面脚本实现；open-browser-use 走调试接口，能做网页内的悬停、截图、按键，可以备用
-- [ ] 让被遮挡的 Chromium、Electron 页面在 Mac 上保持可读（open-codex-computer-use 的遮挡通知做法）；Windows 版已有办法，见 [docs/windows.md](docs/windows.md)
+- [ ] 下一版（2026-12-18 用户定）：Mac 上被别的窗口完全盖住的 Chromium、Electron 窗口（没装扩展的浏览器、VS Code、Slack 这类）保持可读。现在系统一发“被挡住”的通知，它们就停止画网页，读不到网页部分。做法照 open-codex-computer-use 的研究：在窗口还没被挡住时，用 SkyLight 的私有调用 `SLSPackagesEnableWindowOcclusionNotifications` 停掉发给这个窗口的通知（他们在 macOS 27 上测过 Chrome 和 Electron，盖住后照样能读能点，前台不变）。已经被挡住的要等它下一次露出来；保持期间网页一直在画，多耗一点电，用完要恢复。扩展读网页不受这个影响。Windows 的做法见 [docs/windows.md](docs/windows.md)
