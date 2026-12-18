@@ -54,6 +54,7 @@ var (
 	crossChromium       = platform.Chromium
 	crossMoveCursor     = (*Engine).moveCursor
 	crossSettleDelay    = 150 * time.Millisecond
+	crossNow            = time.Now
 )
 
 func (a dragArgs) isCrossWindow() bool {
@@ -786,7 +787,12 @@ func (e *Engine) runCrossDrag(
 	e.inFront.Store(true)
 	e.cursorPress(session, p)
 	placePointer(x1, y1)
-	err = crossHIDPress(p.pts, p.up, 0, flags, func(i int) error {
+	err = crossHIDPress(p.pts, p.up, 0, flags, func(i int) (retErr error) {
+		defer func() {
+			if retErr == nil && i < len(p.pts) {
+				track.markSent(i)
+			}
+		}()
 		if userTookOver(i, i == 0) {
 			return errDragTakeover
 		}
@@ -863,6 +869,7 @@ const dragReadoutLag = 0.06
 type dragPathTracker struct {
 	pts     []platform.PathPoint
 	cumLen  []float64
+	sentAt  []time.Time
 	x1, y1  float64
 	maxProg float64
 }
@@ -872,7 +879,32 @@ func newDragPathTracker(pts []platform.PathPoint, x1, y1 float64) *dragPathTrack
 	for k := 1; k < len(pts); k++ {
 		cum[k] = cum[k-1] + math.Hypot(pts[k].X-pts[k-1].X, pts[k].Y-pts[k-1].Y)
 	}
-	return &dragPathTracker{pts: pts, cumLen: cum, x1: x1, y1: y1}
+	return &dragPathTracker{
+		pts:    pts,
+		cumLen: cum,
+		sentAt: make([]time.Time, len(pts)),
+		x1:     x1,
+		y1:     y1,
+	}
+}
+
+func (t *dragPathTracker) markSent(i int) {
+	if i >= 0 && i < len(t.sentAt) {
+		t.sentAt[i] = crossNow()
+	}
+}
+
+// elapsedSince returns how long has passed since step k was posted, using the larger of
+// actual wall time since markSent(k) and the scheduled path delta so a real system stall
+// expires older segments even when scheduled timestamps are only 10 ms apart.
+func (t *dragPathTracker) elapsedSince(k int, curAt float64, now time.Time) float64 {
+	elapsed := curAt - t.pts[k].At
+	if k >= 0 && k < len(t.sentAt) && !t.sentAt[k].IsZero() {
+		if real := now.Sub(t.sentAt[k]).Seconds(); real > elapsed {
+			elapsed = real
+		}
+	}
+	return elapsed
 }
 
 // projectOnSegment returns the Euclidean distance from (px, py) to segment (ax, ay)-(bx, by)
@@ -897,9 +929,9 @@ func projectOnSegment(px, py, ax, ay, bx, by float64) (dist, along float64) {
 // before press (i == 0), right after mouse-down (i == 1), during destination dwell
 // (repeated endpoint after resting >= 50 ms), and right before release (i >= len(pts)) —
 // compare directly to the stationary point so any movement during dwell stops immediately.
-// During active motion (2 <= i < len(pts)), it searches posted segments whose leave time
-// pts[k].At is within dragReadoutLag of pts[i].At (always including the latest posted
-// segment [pts[i-2], pts[i-1]]) and requires monotonic forward progress along the path.
+// During active motion (2 <= i < len(pts)), it searches posted segments whose elapsed time
+// (max of actual send-to-now duration and scheduled delta) is within dragReadoutLag and
+// requires monotonic forward progress along the path (reversing by >= 8 pt stops at once).
 func (t *dragPathTracker) offPath(px, py float64, i int) bool {
 	switch {
 	case i == 0 || len(t.pts) == 0:
@@ -914,10 +946,25 @@ func (t *dragPathTracker) offPath(px, py float64, i int) bool {
 	if math.Hypot(cur.X-prev.X, cur.Y-prev.Y) < 0.5 && cur.At-prev.At >= 0.05 {
 		return math.Hypot(px-prev.X, py-prev.Y) >= 8
 	}
+	now := crossNow()
+	if t.elapsedSince(i-1, cur.At, now) > dragReadoutLag+1e-9 {
+		if math.Hypot(px-prev.X, py-prev.Y) >= 8 {
+			return true
+		}
+		_, along := projectOnSegment(px, py, t.pts[i-2].X, t.pts[i-2].Y, prev.X, prev.Y)
+		prog := t.cumLen[i-2] + along
+		if t.maxProg-prog >= 8-1e-9 {
+			return true
+		}
+		if prog > t.maxProg {
+			t.maxProg = prog
+		}
+		return false
+	}
 	minDist := math.Inf(1)
 	bestProg := 0.0
 	for k := i - 1; k >= 1; k-- {
-		if k < i-1 && cur.At-t.pts[k].At > dragReadoutLag+1e-9 {
+		if t.elapsedSince(k, cur.At, now) > dragReadoutLag+1e-9 {
 			break
 		}
 		d, along := projectOnSegment(px, py, t.pts[k-1].X, t.pts[k-1].Y, t.pts[k].X, t.pts[k].Y)
@@ -926,7 +973,7 @@ func (t *dragPathTracker) offPath(px, py float64, i int) bool {
 			bestProg = t.cumLen[k-1] + along
 		}
 	}
-	if minDist >= 8 || bestProg < t.maxProg-8 {
+	if minDist >= 8 || t.maxProg-bestProg >= 8-1e-9 {
 		return true
 	}
 	if bestProg > t.maxProg {

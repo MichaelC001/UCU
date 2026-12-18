@@ -1131,11 +1131,11 @@ func TestCrossDragTakeoverDuringCursorAnimationAndWaitSwitch(t *testing.T) {
 	dst := target{app: platform.App{PID: 202, Name: "Dest"}, win: platform.Window{ID: 22, X: 500, Y: 0, W: 400, H: 400}}
 
 	origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
-	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove, origNow := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor, crossNow
 	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
 	t.Cleanup(func() {
 		crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr
-		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor, crossNow = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove, origNow
 		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
 	})
 
@@ -1228,6 +1228,7 @@ func TestCrossDragTakeoverDuringCursorAnimationAndWaitSwitch(t *testing.T) {
 		crossRestore = func(front) { restored.Add(1) }
 		crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
 		crossMoveCursor = func(*Engine, string, float64, float64, uint32) {}
+		crossNow = time.Now
 		windowThere = func(x, _ float64) uint32 {
 			if x < 450 {
 				return src.win.ID
@@ -1269,11 +1270,11 @@ func TestCrossDragClearsStaleMacInterruptFlag(t *testing.T) {
 	dst := target{app: platform.App{PID: 202, Name: "Dest"}, win: platform.Window{ID: 22, X: 500, Y: 0, W: 400, H: 400}}
 
 	origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
-	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove, origNow := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor, crossNow
 	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
 	t.Cleanup(func() {
 		crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr
-		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor, crossNow = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove, origNow
 		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
 	})
 
@@ -1578,11 +1579,11 @@ func TestCrossDragPointerLagAndLateralTakeover(t *testing.T) {
 	dst := target{app: platform.App{PID: 202, Name: "Dest"}, win: platform.Window{ID: 22, X: 500, Y: 0, W: 400, H: 400}}
 
 	origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
-	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove, origNow := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor, crossNow
 	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
 	t.Cleanup(func() {
 		crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr
-		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor, crossNow = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove, origNow
 		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
 	})
 
@@ -1611,6 +1612,7 @@ func TestCrossDragPointerLagAndLateralTakeover(t *testing.T) {
 		crossRestore = func(front) { restores.Add(1) }
 		crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
 		crossMoveCursor = func(*Engine, string, float64, float64, uint32) {}
+		crossNow = time.Now
 		placePointer = func(x, y float64) { mx, my = x, y }
 		keyboardStays = func(int, uint32) bool { return true }
 		windowThere = func(x, _ float64) uint32 {
@@ -1867,6 +1869,90 @@ func TestCrossDragPointerLagAndLateralTakeover(t *testing.T) {
 		}
 		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
 			t.Fatalf("after held-still takeover: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
+				retreated, escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
+
+	t.Run("user pulls pointer backward by exactly 8 pt along path stops immediately", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		var retreated bool
+		stoppedAt := -1
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			mid := len(pts) / 2
+			for i := range pts {
+				if i == mid {
+					// Boundary check matching the >= 8 pt lateral threshold: pulling back by
+					// exactly 8 pt along the exact drag line must stop on this step.
+					*mx, *my = pts[mid-2].X-8, pts[mid-2].Y
+				} else if i >= 1 {
+					*mx, *my = pts[i-1].X, pts[i-1].Y
+				}
+				if err := before(i); err != nil {
+					stoppedAt = i
+					retreated = platform.IsRetreat(err)
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			return before(len(pts))
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("exact 8 pt backward pull: err=%v, want errDragTakeover", err)
+		}
+		if stoppedAt != len(outPress.pts)/2 {
+			t.Fatalf("stoppedAt=%d, want immediate stop at mid=%d", stoppedAt, len(outPress.pts)/2)
+		}
+		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
+			t.Fatalf("after exact 8 pt backward pull: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
+				retreated, escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
+
+	t.Run("system stall over 60ms rejects stale pointer from before stall", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		clock := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		crossNow = func() time.Time { return clock }
+		var retreated bool
+		stoppedAt := -1
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			mid := len(pts) / 2
+			for i := range pts {
+				if i > 0 {
+					step := time.Duration((pts[i].At - pts[i-1].At) * float64(time.Second))
+					clock = clock.Add(step)
+				}
+				if i == mid {
+					// Simulate a 100 ms system stall after pts[mid-1] was posted: scheduled
+					// path timestamps still differ by only 10-20 ms, but the pointer staying
+					// at pts[mid-2] is now 100 ms stale and must trigger user takeover.
+					clock = clock.Add(100 * time.Millisecond)
+					*mx, *my = pts[mid-2].X, pts[mid-2].Y
+				} else if i >= 2 {
+					*mx, *my = pts[i-2].X, pts[i-2].Y
+				}
+				if err := before(i); err != nil {
+					stoppedAt = i
+					retreated = platform.IsRetreat(err)
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			return before(len(pts))
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("100ms stall with stale pointer: err=%v, want errDragTakeover", err)
+		}
+		if stoppedAt != len(outPress.pts)/2 {
+			t.Fatalf("stoppedAt=%d, want immediate stop at mid=%d", stoppedAt, len(outPress.pts)/2)
+		}
+		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
+			t.Fatalf("after stall takeover: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
 				retreated, escapes.Load(), warps.Load(), restores.Load())
 		}
 	})

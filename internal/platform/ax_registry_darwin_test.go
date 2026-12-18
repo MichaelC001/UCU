@@ -2,7 +2,11 @@
 
 package platform
 
-import "testing"
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+)
 
 // Chrome 154 on macOS 27 returns kAXErrorAttributeUnsupported (-25205) for
 // AXManualAccessibility and kAXErrorNotImplemented (-25208) for AXEnhancedUserInterface
@@ -77,5 +81,57 @@ func TestWebAXEnableWarmupOnNonSuccess(t *testing.T) {
 	fresh, calls = webAXEnableProbe(slowKey, true, 0, 310.0)
 	if fresh || calls != 0 {
 		t.Fatalf("slow Chromium after confirmed success: fresh=%v calls=%d, want false/0", fresh, calls)
+	}
+}
+
+// Concurrent snapshots of the same Chromium process must claim an attempt under the lock
+// before calling AXUIElementSetAttributeValue so parallel callers never breach the 2-second
+// retry gap or the 3-attempt lifetime cap.
+func TestWebAXEnableConcurrentAttemptCap(t *testing.T) {
+	const key = "test-chrome-concurrent:4.0"
+	webAXStateReset(key)
+	t.Cleanup(func() { webAXStateReset(key) })
+
+	runBurst := func(now float64) (freshCount, callCount int) {
+		const workers = 8
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var fresh, calls atomic.Int32
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				<-start
+				f, c := webAXEnableProbeDelay(key, true, -25208, now, 25)
+				if f {
+					fresh.Add(1)
+				}
+				calls.Add(int32(c))
+			}()
+		}
+		close(start)
+		wg.Wait()
+		return int(fresh.Load()), int(calls.Load())
+	}
+
+	// Burst 1 (initial enable): exactly one caller sends the AX attribute and marks warmup fresh.
+	f, c := runBurst(400.0)
+	if f != 1 || c != 1 {
+		t.Fatalf("initial concurrent burst: fresh=%d calls=%d, want 1/1", f, c)
+	}
+	// Burst 2 (past 2 s gap, attempt 2): exactly one caller retries, fresh stays 0.
+	f, c = runBurst(402.5)
+	if f != 0 || c != 1 {
+		t.Fatalf("second concurrent burst: fresh=%d calls=%d, want 0/1", f, c)
+	}
+	// Burst 3 (past 2 s gap, attempt 3): final allowed retry, exactly one caller.
+	f, c = runBurst(405.0)
+	if f != 0 || c != 1 {
+		t.Fatalf("third concurrent burst: fresh=%d calls=%d, want 0/1", f, c)
+	}
+	// Burst 4 (budget exhausted): zero callers invoke the AX attribute.
+	f, c = runBurst(408.0)
+	if f != 0 || c != 0 {
+		t.Fatalf("post-cap concurrent burst: fresh=%d calls=%d, want 0/0", f, c)
 	}
 }

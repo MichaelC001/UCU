@@ -174,6 +174,7 @@ static const double ucu_web_retry_gap = 2.0;
 @property(nonatomic) double lastTry;   // most recent AX attribute set attempt
 @property(nonatomic) int attempts;     // total AX attribute set attempts made
 @property(nonatomic) BOOL confirmed;   // YES once an attempt returned kAXErrorSuccess
+@property(nonatomic) BOOL inFlight;    // YES while an AX attribute set call is running
 @end
 @implementation UCUWebAXState
 @end
@@ -193,46 +194,63 @@ double ucu_web_warmup_age_key(const char *ckey, double now) {
 int ucu_web_enable_key(const char *ckey, int is_chromium, int (^enable_fn)(void), double now) {
     NSString *key = [NSString stringWithUTF8String:ckey];
     NSMutableDictionary *state = ucu_web_state();
+    BOOL first = NO;
     @synchronized(state) {
         id cur = state[key];
         if (cur == NSNull.null) return 0;
         if ([cur isKindOfClass:UCUWebAXState.class]) {
             UCUWebAXState *s = (UCUWebAXState *)cur;
-            if (s.confirmed || s.attempts >= ucu_web_max_attempts || now - s.lastTry < ucu_web_retry_gap) {
+            if (s.confirmed || s.inFlight || s.attempts >= ucu_web_max_attempts ||
+                now - s.lastTry < ucu_web_retry_gap) {
                 return 0;
             }
+            // Reserve the retry slot under the lock before releasing it for AX IPC so
+            // concurrent snapshots of the same browser cannot breach the gap or cap.
+            s.lastTry = now;
+            s.attempts++;
+            s.inFlight = YES;
+        } else {
+            if (!is_chromium) {
+                state[key] = NSNull.null;
+                return 0;
+            }
+            UCUWebAXState *s = [UCUWebAXState new];
+            s.firstAt = now;
+            s.lastTry = now;
+            s.attempts = 1;
+            s.inFlight = YES;
+            state[key] = s;
+            first = YES;
         }
-    }
-    if (!is_chromium) {
-        @synchronized(state) { state[key] = NSNull.null; }
-        return 0;
     }
     AXError e = (AXError)enable_fn();
     @synchronized(state) {
         id cur = state[key];
         if ([cur isKindOfClass:UCUWebAXState.class]) {
             UCUWebAXState *s = (UCUWebAXState *)cur;
-            if (now > s.lastTry) s.lastTry = now;
-            s.attempts++;
-            if (!s.confirmed && e == kAXErrorSuccess) {
+            s.inFlight = NO;
+            if (e == kAXErrorSuccess && !s.confirmed) {
                 s.confirmed = YES;
-                s.firstAt = now;
-                return 1;
+                if (!first) {
+                    s.firstAt = now;
+                    return 1;
+                }
             }
-            return 0;
         }
-        UCUWebAXState *s = [UCUWebAXState new];
-        s.firstAt = now;
-        s.lastTry = now;
-        s.attempts = 1;
-        s.confirmed = (e == kAXErrorSuccess);
-        state[key] = s;
-        return 1;
     }
+    return first ? 1 : 0;
 }
 
 int ucu_web_enable_test_probe(const char *ckey, int is_chromium, int err_code, double now, int *calls) {
     return ucu_web_enable_key(ckey, is_chromium, ^int{
+        if (calls) (*calls)++;
+        return err_code;
+    }, now);
+}
+
+int ucu_web_enable_test_probe_delay(const char *ckey, int is_chromium, int err_code, double now, int delay_ms, int *calls) {
+    return ucu_web_enable_key(ckey, is_chromium, ^int{
+        if (delay_ms > 0) usleep((useconds_t)delay_ms * 1000);
         if (calls) (*calls)++;
         return err_code;
     }, now);

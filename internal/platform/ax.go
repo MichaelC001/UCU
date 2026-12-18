@@ -6,6 +6,7 @@ package platform
 #include <stdlib.h>
 #include "bridge.h"
 int ucu_web_enable_test_probe(const char *ckey, int is_chromium, int err_code, double now, int *calls);
+int ucu_web_enable_test_probe_delay(const char *ckey, int is_chromium, int err_code, double now, int delay_ms, int *calls);
 double ucu_web_warmup_age_key(const char *ckey, double now);
 void ucu_web_state_reset_key(const char *ckey);
 */
@@ -453,6 +454,10 @@ func unanswered(err error, start time.Time) error {
 }
 
 func webAXEnableProbe(key string, isChromium bool, errCode int, now float64) (fresh bool, calls int) {
+	return webAXEnableProbeDelay(key, isChromium, errCode, now, 0)
+}
+
+func webAXEnableProbeDelay(key string, isChromium bool, errCode int, now float64, delayMS int) (fresh bool, calls int) {
 	ck, free := cstr(key)
 	defer free()
 	var c C.int
@@ -460,7 +465,7 @@ func webAXEnableProbe(key string, isChromium bool, errCode int, now float64) (fr
 	if isChromium {
 		ch = 1
 	}
-	got := C.ucu_web_enable_test_probe(ck, ch, C.int(errCode), C.double(now), &c)
+	got := C.ucu_web_enable_test_probe_delay(ck, ch, C.int(errCode), C.double(now), C.int(delayMS), &c)
 	return got != 0, int(c)
 }
 
