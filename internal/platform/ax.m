@@ -55,6 +55,110 @@ char *ucu_ax_web_url(int pid, uint32_t wid, int ident) {
     }
 }
 
+// All web page addresses along an element's ancestor chain (innermost to outermost), as a JSON array.
+char *ucu_ax_web_urls(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        NSMutableArray *urls = [NSMutableArray array];
+        id cur = (__bridge id)el;
+        for (int i = 0; cur && i < 60; i++) {
+            AXUIElementRef ref = (__bridge AXUIElementRef)cur;
+            if ([ucu_attr(ref, kAXRoleAttribute) isEqualToString:@"AXWebArea"]) {
+                id url = ucu_attr(ref, kAXURLAttribute);
+                NSString *s = [url isKindOfClass:NSURL.class] ? [url absoluteString] : ([url isKindOfClass:NSString.class] ? url : nil);
+                if (s.length && ![urls containsObject:s]) [urls addObject:s];
+            }
+            cur = ucu_attr(ref, kAXParentAttribute);
+        }
+        return urls.count ? ucu_json(urls) : NULL;
+    }
+}
+
+// The owning process id of a registered desktop item (pid 0 / wid 0), or 0 when unknown.
+int ucu_ax_desktop_owner(int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(0)) {
+        AXUIElementRef el = ucu_lookup(0, 0, ident, NULL, NULL);
+        if (!el) return 0;
+        pid_t pid = 0;
+        if (AXUIElementGetPid(el, &pid) != kAXErrorSuccess) return 0;
+        return (int)pid;
+    }
+}
+
+// Identifies a concrete desktop item (Dock item, menu bar item, or Finder desktop icon) at a
+// screen point, or returns NULL on bare desktop background or inside an ordinary app window.
+char *ucu_desktop_hit(double x, double y) {
+    UCU_POOL;
+    AXUIElementRef sys = AXUIElementCreateSystemWide();
+    if (!sys) return NULL;
+    AXUIElementSetMessagingTimeout(sys, 0.5);
+    AXUIElementRef hit = NULL;
+    AXError err = AXUIElementCopyElementAtPosition(sys, (float)x, (float)y, &hit);
+    CFRelease(sys);
+    if (err != kAXErrorSuccess || !hit) return NULL;
+    pid_t pid = 0;
+    if (AXUIElementGetPid(hit, &pid) != kAXErrorSuccess || pid <= 0) {
+        CFRelease(hit);
+        return NULL;
+    }
+    NSString *bid = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier.lowercaseString ?: @"";
+    NSString *role = ucu_attr(hit, kAXRoleAttribute) ?: @"";
+    BOOL isDock = [bid isEqualToString:@"com.apple.dock"];
+    BOOL isFinder = [bid isEqualToString:@"com.apple.finder"];
+    BOOL isMenuBar = [role isEqualToString:@"AXMenuBarItem"] || [role isEqualToString:@"AXMenuItem"];
+    if (!isDock && !isFinder && !isMenuBar) {
+        CFRelease(hit);
+        return NULL;
+    }
+    if (isFinder) {
+        // Ignore ordinary Finder windows (which have an AXWindow parent) and bare desktop container.
+        if (ucu_attr(hit, kAXWindowAttribute) != nil) {
+            CFRelease(hit);
+            return NULL;
+        }
+    }
+    id chosen = (__bridge id)hit;
+    NSString *label = ucu_label(hit, role);
+    if (!label.length) label = ucu_attr(hit, kAXHelpAttribute) ?: @"";
+    if (!label.length) {
+        id cur = ucu_attr(hit, kAXParentAttribute);
+        for (int i = 0; cur && i < 3; i++) {
+            AXUIElementRef ref = (__bridge AXUIElementRef)cur;
+            NSString *r = ucu_attr(ref, kAXRoleAttribute) ?: @"";
+            if ([r isEqualToString:@"AXList"] || [r isEqualToString:@"AXScrollArea"] || [r isEqualToString:@"AXApplication"]) break;
+            NSString *l = ucu_label(ref, r);
+            if (!l.length) l = ucu_attr(ref, kAXHelpAttribute) ?: @"";
+            if (l.length) {
+                chosen = cur;
+                role = r;
+                label = l;
+                break;
+            }
+            cur = ucu_attr(ref, kAXParentAttribute);
+        }
+    }
+    BOOL container = [role isEqualToString:@"AXScrollArea"] || [role isEqualToString:@"AXList"] ||
+                     [role isEqualToString:@"AXApplication"] || [role isEqualToString:@"AXWindow"];
+    if (!container && isFinder && [role isEqualToString:@"AXGroup"]) {
+        // Finder's desktop canvas itself is an AXGroup directly under AXScrollArea or AXApplication;
+        // desktop icons live one level below that canvas AXGroup.
+        id parent = ucu_attr((__bridge AXUIElementRef)chosen, kAXParentAttribute);
+        NSString *pr = parent ? (ucu_attr((__bridge AXUIElementRef)parent, kAXRoleAttribute) ?: @"") : @"";
+        if ([pr isEqualToString:@"AXScrollArea"] || [pr isEqualToString:@"AXApplication"] || !pr.length) {
+            container = YES;
+        }
+    }
+    if (container || !label.length) {
+        CFRelease(hit);
+        return NULL;
+    }
+    char *out = ucu_json(ucu_element_json((__bridge AXUIElementRef)chosen, 0, NO));
+    CFRelease(hit);
+    return out;
+}
+
 // The deepest element under p in el's subtree; later siblings are drawn on top.
 static id ucu_deepest_at(AXUIElementRef el, CGPoint p, int depth, int *budget) {
     if (depth > 40) return nil;

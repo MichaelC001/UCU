@@ -58,6 +58,31 @@ func AXWebURL(pid int, wid uint32, id int) string {
 	return takeString(C.ucu_ax_web_url(C.int(pid), C.uint32_t(wid), C.int(id)))
 }
 
+// AXWebURLs returns every web page address along an element's ancestor chain (innermost to outermost).
+func AXWebURLs(pid int, wid uint32, id int) []string {
+	if Quiet(pid) {
+		return nil
+	}
+	var out []string
+	_ = decode(C.ucu_ax_web_urls(C.int(pid), C.uint32_t(wid), C.int(id)), &out)
+	return out
+}
+
+// DesktopElementOwner returns the pid owning a registered desktop control (pid 0 / wid 0), or 0.
+func DesktopElementOwner(id int) int {
+	return int(C.ucu_ax_desktop_owner(C.int(id)))
+}
+
+// DesktopHit returns a concrete desktop item (Dock icon, menu bar item, or Finder desktop icon)
+// at a global point, or nil on bare desktop background or inside an ordinary app window.
+func DesktopHit(x, y float64) *Node {
+	n, err := nodeResult(C.ucu_desktop_hit(C.double(x), C.double(y)), nil, "")
+	if err != nil {
+		return nil
+	}
+	return n
+}
+
 // AXWindowDocument returns the local file represented by a window, when supplied.
 func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 	if Quiet(pid) {

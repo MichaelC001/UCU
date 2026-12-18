@@ -261,6 +261,12 @@ int ucu_launched(int pid) {
     return [NSRunningApplication runningApplicationWithProcessIdentifier:pid].finishedLaunching;
 }
 
+int ucu_is_desktop_shell(int pid) {
+    UCU_POOL;
+    NSString *bid = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier.lowercaseString;
+    return [bid isEqualToString:@"com.apple.finder"] || [bid isEqualToString:@"com.apple.dock"];
+}
+
 // The front process by the window server, asking no app: NSWorkspace.frontmostApplication
 // learns of a switch only later.
 int ucu_frontmost_pid(void) {

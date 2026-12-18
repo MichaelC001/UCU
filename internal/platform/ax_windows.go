@@ -769,38 +769,125 @@ func (w *walk) buildNode(id int, el *comObject, p uiaProps, role, label string, 
 // AXWebURL returns the address of the page an element is in, or "" outside web content: the
 // value of the nearest document above it, read now.
 func AXWebURL(pid int, wid uint32, id int) string {
+	urls := AXWebURLs(pid, wid, id)
+	if len(urls) == 0 {
+		return ""
+	}
+	return urls[0]
+}
+
+// AXWebURLs returns every web page address along an element's ancestor chain (innermost to
+// outermost), deduplicated.
+func AXWebURLs(pid int, wid uint32, id int) []string {
 	el, _, err := listedElement(pid, wid, id)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer func() { el.release() }()
 	c, err := automation()
 	if err != nil {
-		return ""
+		return nil
 	}
 	var walker *comObject
 	if failed(c.obj.call(uiaGetControlViewWalker, uintptr(unsafe.Pointer(&walker)))) || walker == nil {
-		return ""
+		return nil
 	}
 	defer walker.release()
+	var urls []string
 	for range 60 {
 		cached, err := c.cache(el, c.element)
 		if err != nil {
-			return ""
+			break
 		}
 		p := readProps(cached)
 		cached.release()
-		if roleOf(p, false) == "AXWebArea" {
-			return p.value
+		if roleOf(p, false) == "AXWebArea" && p.value != "" && !slices.Contains(urls, p.value) {
+			urls = append(urls, p.value)
 		}
 		var parent *comObject
 		if failed(walker.call(3, uintptr(unsafe.Pointer(el)), uintptr(unsafe.Pointer(&parent)))) || parent == nil { // GetParentElement
-			return ""
+			break
 		}
 		el.release()
 		el = parent
 	}
-	return ""
+	return urls
+}
+
+// DesktopElementOwner returns the pid owning a registered desktop control (pid 0 / wid 0), or 0.
+func DesktopElementOwner(id int) int {
+	el, _, err := listedElement(0, 0, id)
+	if err != nil {
+		return 0
+	}
+	defer el.release()
+	v := currentProp(el, propProcessID)
+	defer v.clear()
+	return int(v.i4())
+}
+
+// DesktopHit returns a concrete desktop item (desktop icon, taskbar item, or shell overlay item)
+// at a global point, or nil on bare desktop background or inside an ordinary app window.
+func DesktopHit(x, y float64) *Node {
+	h := windowAtPoint(point{int32(x), int32(y)}).root()
+	if h == 0 {
+		return nil
+	}
+	cls := h.class()
+	isShell := cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
+		(strings.Contains(cls, "Overflow") && isExplorer(h.pid())) ||
+		(cls == coreWindow && IsDesktopShell(h.pid()))
+	if !isShell {
+		return nil
+	}
+	c, err := automation()
+	if err != nil {
+		return nil
+	}
+	root, err := c.fromWindow(h)
+	if err != nil {
+		return nil
+	}
+	cached, err := c.cache(root, c.subtree)
+	root.release()
+	if err != nil {
+		return nil
+	}
+	defer cached.release()
+	return deepestDesktopHit(cached, x, y, 0)
+}
+
+func deepestDesktopHit(el *comObject, x, y float64, depth int) *Node {
+	if depth > 20 {
+		return nil
+	}
+	p := readProps(el)
+	if p.offscreen || p.w <= 0 || p.h <= 0 || x < p.x || y < p.y || x >= p.x+p.w || y >= p.y+p.h {
+		return nil
+	}
+	children := cachedChildren(el)
+	defer func() {
+		for _, ch := range children {
+			ch.release()
+		}
+	}()
+	for i := len(children) - 1; i >= 0; i-- {
+		if got := deepestDesktopHit(children[i], x, y, depth+1); got != nil {
+			return got
+		}
+	}
+	role := roleOf(p, false)
+	if role == "AXWindow" || role == "AXGroup" || role == "AXList" || role == "AXScrollArea" || role == "AXTable" || role == "AXToolbar" {
+		return nil
+	}
+	label := p.name
+	if label == "" {
+		label = p.help
+	}
+	if label == "" {
+		return nil
+	}
+	return &Node{Role: role, Label: label, X: p.x, Y: p.y, W: p.w, H: p.h}
 }
 
 // AXWithin is whether an element is below another, or is it, in the app's tree.

@@ -45,6 +45,13 @@ var (
 	crossUserFront      = userFront
 	crossRestore        = func(f front) { f.restore() }
 	crossLockFront      = func(e *Engine) (func(), error) { return e.lockFront() }
+	crossWindowOwnerAt  = platform.WindowOwnerAt
+	crossDesktopOwner   = platform.DesktopElementOwner
+	crossDesktopInfo    = func(id int) (*platform.Node, error) { return platform.AXInfo(0, 0, id) }
+	crossDesktopHit     = platform.DesktopHit
+	crossIsDesktopShell = platform.IsDesktopShell
+	crossChromium       = platform.Chromium
+	crossSettleDelay    = 150 * time.Millisecond
 )
 
 func (a dragArgs) isCrossWindow() bool {
@@ -209,6 +216,8 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 	var deskView View
 	var deskDisplay int
 	var dstLabel string
+	var deskItem bool
+	var deskOwnerPID int
 	if toDesktop {
 		screens, serr := crossScreens()
 		if serr != nil || a.ToDisplay < 0 || a.ToDisplay >= len(screens) {
@@ -219,11 +228,13 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 		deskView = NewView(d.X, d.Y, d.W, d.H)
 		switch {
 		case a.ToElement != 0:
-			n, derr := platform.AXInfo(0, 0, int(a.ToElement))
+			n, derr := crossDesktopInfo(int(a.ToElement))
 			if derr != nil {
 				return errorResult("drag end: %v; call get_desktop_state again", derr)
 			}
 			toNode = n
+			deskItem = true
+			deskOwnerPID = crossDesktopOwner(n.ID)
 			x2, y2 = n.X+n.W/2, n.Y+n.H/2
 			dstLabel = describe(toNode, target{view: deskView}, x2, y2) + " on Desktop"
 		case a.ToX != nil && a.ToY != nil:
@@ -233,6 +244,15 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 			}
 			x2, y2 = deskView.ToGlobal(*a.ToX, *a.ToY)
 			dstLabel = fmt.Sprintf("(%d,%d) on Desktop", int(math.Round(*a.ToX)), int(math.Round(*a.ToY)))
+			if hit := crossDesktopHit(x2, y2); hit != nil {
+				toNode = hit
+				dstLabel = describe(hit, target{view: deskView}, x2, y2) + " on Desktop"
+				if !crossPointOnDesktop(x2, y2) {
+					if owner := crossWindowOwnerAt(x2, y2); owner > 0 && crossIsDesktopShell(owner) {
+						deskOwnerPID = owner
+					}
+				}
+			}
 		default:
 			return errorResult("drag end: pass to_element or to_x and to_y for desktop")
 		}
@@ -267,44 +287,22 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 		}
 	}
 
-	// Risky action and payment page confirmations on BOTH source and destination.
-	srcDetail := fmt.Sprintf("from:%s:%d:%.0f,%.0f", srcKey, src.win.ID, x1, y1)
-	if fromNode != nil {
-		srcDetail = fmt.Sprintf("from:%s:%d:%d:%s", srcKey, src.win.ID, fromNode.ID, shownName(*fromNode))
+	// Capture source and destination element identities before confirmations so any mutation
+	// while waiting on a confirmation card is caught before pressing or dropping.
+	srcSpot := spotOf(src, fromNode, pointArgs{X: a.FromX}, x1, y1)
+	var dstSpot *spot
+	if !toDesktop {
+		dstSpot = spotOf(dst, toNode, pointArgs{X: a.ToX}, x2, y2)
 	}
-	dstDetail := fmt.Sprintf("to:%s:%d:%.0f,%.0f", dstKey, dst.win.ID, x2, y2)
-	if toNode != nil {
-		dstDetail = fmt.Sprintf("to:%s:%d:%d:%s", dstKey, dst.win.ID, toNode.ID, shownName(*toNode))
+	checkSrc := func() error { return recheckDragNode(src, srcSpot, fromNode, x1, y1) }
+	var checkDst func() error
+	if !toDesktop {
+		checkDst = func() error { return recheckDragNode(dst, dstSpot, toNode, x2, y2) }
 	}
-	if fromNode != nil {
-		if err := e.confirmRisky(session, src, "drag", shownName(*fromNode), fromNode, dstDetail); err != nil {
-			return errorResult("%v", err)
-		}
-		if err := e.confirmPayment(session, src, fromNode); err != nil {
-			return errorResult("%v", err)
-		}
-	} else if platform.Chromium(src.app.PID) {
-		if err := e.confirmPayment(session, src, pageOf(src)); err != nil {
-			return errorResult("%v", err)
-		}
-	}
-	if toDesktop {
-		if toNode != nil {
-			if err := e.confirmRisky(session, target{app: platform.App{BundleID: control.Desktop.ID, Name: "Desktop"}}, "drop", shownName(*toNode), toNode, srcDetail); err != nil {
-				return errorResult("%v", err)
-			}
-		}
-	} else if toNode != nil {
-		if err := e.confirmRisky(session, dst, "drop", shownName(*toNode), toNode, srcDetail); err != nil {
-			return errorResult("%v", err)
-		}
-		if err := e.confirmPayment(session, dst, toNode); err != nil {
-			return errorResult("%v", err)
-		}
-	} else if platform.Chromium(dst.app.PID) {
-		if err := e.confirmPayment(session, dst, pageOf(dst)); err != nil {
-			return errorResult("%v", err)
-		}
+
+	// Risky action and full-chain payment page confirmations bound to BOTH endpoints.
+	if err := e.confirmCrossDragEndpoints(session, src, dst, srcKey, dstKey, toDesktop, fromNode, toNode, x1, y1, x2, y2); err != nil {
+		return errorResult("%v", err)
 	}
 
 	// 3. Lock both apps in deterministic order to avoid deadlocks.
@@ -320,6 +318,14 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 	if dstKey != "" && dstKey != srcKey {
 		if err := e.shownKept(session, dstKey); err != nil {
 			return errorResult("%v", err)
+		}
+	}
+	if err := checkSrc(); err != nil {
+		return errorResult("drag start: %v", err)
+	}
+	if checkDst != nil {
+		if err := checkDst(); err != nil {
+			return errorResult("drag end: %v", err)
 		}
 	}
 
@@ -373,7 +379,15 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 
 	// 5. Execute the cross-window drag with the real pointer.
 	var p press
-	if err := e.runCrossDrag(session, src, dst, toDesktop, toNode != nil, x1, y1, x2, y2, o, flags, crossEnded, &p); err != nil {
+	guards := crossDragGuards{
+		toDesktop:    toDesktop,
+		deskItem:     deskItem,
+		deskOwnerPID: deskOwnerPID,
+		toNode:       toNode,
+		checkSrc:     checkSrc,
+		checkDst:     checkDst,
+	}
+	if err := e.runCrossDrag(session, src, dst, guards, x1, y1, x2, y2, o, flags, crossEnded, &p); err != nil {
 		e.cursorFail(session)
 		return errorResult("drag failed: %v", err)
 	}
@@ -383,16 +397,114 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 	return e.crossDragReport(session, a, src, dst, toDesktop, deskDisplay, deskView, srcProbe, dstProbe, beforeDeskPNG, fromNode, toNode, dstLabel, x1, y1, x2, y2, p)
 }
 
+func sameNodeIdentity(was, now *platform.Node) bool {
+	if was == nil || now == nil {
+		return was == now
+	}
+	return now.Role == was.Role && noDigits(now.Label) == noDigits(was.Label)
+}
+
+// recheckDragNode verifies that the source or destination element inspected before
+// confirmation has not moved away or been replaced by another item before pressing or dropping.
+func recheckDragNode(t target, s *spot, orig *platform.Node, x, y float64) error {
+	if s != nil {
+		now, err := seeNode(t, s.n.ID)
+		if err != nil {
+			at, hitErr := elementAt(t.app.PID, t.win.ID, x, y)
+			if hitErr != nil || !s.is(t, at) {
+				return errMoved
+			}
+			now = at
+		}
+		if !holdsPoint(now, x, y) || !s.is(t, now) {
+			return errMoved
+		}
+		return nil
+	}
+	if orig != nil {
+		at, err := elementAt(t.app.PID, t.win.ID, x, y)
+		if err != nil || !sameNodeIdentity(orig, at) {
+			return errMoved
+		}
+	}
+	return nil
+}
+
+// confirmCrossDragEndpoints runs risky and nested payment page confirmations for both source
+// and destination, binding each confirmation to BOTH endpoints' subjects and mutation places.
+func (e *Engine) confirmCrossDragEndpoints(
+	session string,
+	src, dst target,
+	srcKey, dstKey string,
+	toDesktop bool,
+	fromNode, toNode *platform.Node,
+	x1, y1, x2, y2 float64,
+) error {
+	srcSubjects := nonEmpty(appKey(src.app), srcKey)
+	srcPlaces := nonEmpty(windowPlace(src), webOf(src.app))
+	var dstSubjects, dstPlaces []string
+	if toDesktop {
+		dstSubjects = []string{control.Desktop.ID}
+		dstPlaces = []string{"app:" + control.Desktop.ID}
+	} else {
+		dstSubjects = nonEmpty(appKey(dst.app), dstKey)
+		dstPlaces = nonEmpty(windowPlace(dst), webOf(dst.app))
+	}
+
+	srcDetail := fmt.Sprintf("from:%s:%d:%.0f,%.0f", srcKey, src.win.ID, x1, y1)
+	if fromNode != nil {
+		srcDetail = fmt.Sprintf("from:%s:%d:%d:%s", srcKey, src.win.ID, fromNode.ID, shownName(*fromNode))
+	}
+	dstDetail := fmt.Sprintf("to:%s:%d:%.0f,%.0f", dstKey, dst.win.ID, x2, y2)
+	if toNode != nil {
+		dstDetail = fmt.Sprintf("to:%s:%d:%d:%s", dstKey, dst.win.ID, toNode.ID, shownName(*toNode))
+	}
+
+	if fromNode != nil {
+		if err := e.confirmRiskyWith(session, src, "drag", shownName(*fromNode), fromNode, dstDetail, dstSubjects, dstPlaces); err != nil {
+			return err
+		}
+	}
+	if err := e.confirmPaymentWith(session, src, fromNode, dstSubjects, crossChromium(src.app.PID)); err != nil {
+		return err
+	}
+	if toDesktop {
+		if toNode != nil {
+			deskTarget := target{app: platform.App{BundleID: control.Desktop.ID, Name: "Desktop"}}
+			if err := e.confirmRiskyWith(session, deskTarget, "drop", shownName(*toNode), toNode, srcDetail, srcSubjects, srcPlaces); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if toNode != nil {
+		if err := e.confirmRiskyWith(session, dst, "drop", shownName(*toNode), toNode, srcDetail, srcSubjects, srcPlaces); err != nil {
+			return err
+		}
+	}
+	return e.confirmPaymentWith(session, dst, toNode, srcSubjects, crossChromium(dst.app.PID))
+}
+
+type crossDragGuards struct {
+	toDesktop    bool
+	deskItem     bool
+	deskOwnerPID int
+	toNode       *platform.Node
+	checkSrc     func() error
+	checkDst     func() error
+}
+
 func (e *Engine) runCrossDrag(
 	session string,
 	src, dst target,
-	toDesktop, deskItem bool,
+	guards crossDragGuards,
 	x1, y1, x2, y2 float64,
 	o pathOpts,
 	flags uint64,
 	crossEnded func() error,
 	outPress *press,
 ) error {
+	toDesktop := guards.toDesktop
 	if err := crossAdminHolds(); err != nil {
 		return err
 	}
@@ -442,16 +554,33 @@ func (e *Engine) runCrossDrag(
 
 	dstVisible := func() bool {
 		if toDesktop {
-			if deskItem {
-				// A desktop control (e.g. Dock Trash) is above normal windows; accept bare
-				// desktop or any non-app overlay, refuse if covered by an unrelated window.
-				if crossPointOnDesktop(x2, y2) {
-					return true
+			if guards.deskItem {
+				// Desktop control selected by element id (e.g. Dock Trash, taskbar button):
+				// require the exact control to still be at (x2, y2) and the topmost window
+				// at that point to belong to that control's own process.
+				if guards.toNode == nil || guards.deskOwnerPID <= 0 {
+					return false
 				}
-				owner := platform.WindowOwnerAt(x2, y2)
-				return owner == 0 || !crossSameApp(src.app.PID, owner)
+				cur, err := crossDesktopInfo(guards.toNode.ID)
+				if err != nil || cur == nil || !sameNodeIdentity(guards.toNode, cur) || !holdsPoint(cur, x2, y2) {
+					return false
+				}
+				owner := crossWindowOwnerAt(x2, y2)
+				return owner > 0 && crossSameApp(guards.deskOwnerPID, owner)
 			}
-			return crossPointOnDesktop(x2, y2)
+			if guards.deskOwnerPID > 0 {
+				owner := crossWindowOwnerAt(x2, y2)
+				if owner <= 0 || !crossSameApp(guards.deskOwnerPID, owner) {
+					return false
+				}
+			} else if !crossPointOnDesktop(x2, y2) {
+				return false
+			}
+			nowHit := crossDesktopHit(x2, y2)
+			if guards.toNode == nil {
+				return nowHit == nil
+			}
+			return nowHit != nil && sameNodeIdentity(guards.toNode, nowHit)
 		}
 		return crossPointIn(dst.app.PID, dst.win.ID, x2, y2) && dst.checkWindow(x2, y2) == nil
 	}
@@ -466,19 +595,36 @@ func (e *Engine) runCrossDrag(
 		}
 		if !dstVisible() {
 			if toDesktop {
-				return fmt.Sprintf("destination point (%.0f,%.0f) on the desktop is covered by a window; move or resize windows first with manage_window", x2, y2), false
+				return fmt.Sprintf("destination point (%.0f,%.0f) on the desktop is covered or changed; move or resize windows first with manage_window", x2, y2), false
 			}
 			return fmt.Sprintf("destination point (%.0f,%.0f) on %s is covered (possibly by %s or on another desktop); move or resize windows side by side with manage_window first", x2, y2, dst.app.Name, src.app.Name), false
 		}
 		return "", true
 	}
 	why, ok := ready()
+	mouseMoved := func() bool {
+		cx, cy := crossMouseLoc()
+		return math.Hypot(cx-mx, cy-my) >= 8
+	}
 	for deadline := time.Now().Add(2500 * time.Millisecond); !ok && time.Now().Before(deadline); why, ok = ready() {
+		if interrupted() || mouseMoved() {
+			return errDragTakeover
+		}
+		if err := crossEnded(); err != nil {
+			restoreFront()
+			return fmt.Errorf("%w; nothing was sent", err)
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !ok {
+		if interrupted() || mouseMoved() {
+			return errDragTakeover
+		}
 		restoreFront()
 		return fmt.Errorf("%s; nothing was sent", why)
+	}
+	if interrupted() || mouseMoved() {
+		return errDragTakeover
 	}
 	if err := crossEnded(); err != nil {
 		restoreFront()
@@ -488,6 +634,24 @@ func (e *Engine) runCrossDrag(
 	b := allDisplaysBounds(unionBounds(windowBounds(src), bounds{x2 - 1, y2 - 1, x2 + 1, y2 + 1}))
 	p := makePress(x1, y1, x2, y2, o, b, newRand())
 	*outPress = p
+
+	frontAllowed := func() bool {
+		fp := crossFrontmostPID()
+		if fp == 0 || crossSameApp(src.app.PID, fp) {
+			return true
+		}
+		if !toDesktop {
+			return crossSameApp(dst.app.PID, fp)
+		}
+		if guards.deskOwnerPID > 0 && crossSameApp(guards.deskOwnerPID, fp) {
+			return true
+		}
+		return crossIsDesktopShell(fp)
+	}
+
+	if interrupted() || !frontAllowed() || mouseMoved() {
+		return errDragTakeover
+	}
 
 	e.moveCursor(session, x1, y1, src.win.ID)
 	endTap := crossKeysOnlyTo(src.app.PID)
@@ -499,73 +663,104 @@ func (e *Engine) runCrossDrag(
 		}
 	}
 
-	cancelActiveDrag := func() {
-		stopTap()
-		crossHIDCombo(platform.KeyEscape, 0)
-		time.Sleep(20 * time.Millisecond)
+	userTookOver := func(ex, ey float64, checkKB bool) bool {
+		if interrupted() || !frontAllowed() {
+			return true
+		}
+		if checkKB && !keyboardStays(src.app.PID, src.win.ID) {
+			return true
+		}
+		px, py := crossMouseLoc()
+		return math.Hypot(px-ex, py-ey) >= 8
 	}
 
-	frontAllowed := func() bool {
-		fp := crossFrontmostPID()
-		if fp == 0 || crossSameApp(src.app.PID, fp) {
-			return true
+	cancelProgrammatic := func(cause error, i int, ex, ey float64) error {
+		if userTookOver(ex, ey, i == 0) {
+			return errDragTakeover
 		}
-		if !toDesktop && crossSameApp(dst.app.PID, fp) {
-			return true
+		if i > 0 {
+			stopTap()
+			if userTookOver(ex, ey, false) {
+				return errDragTakeover
+			}
+			crossHIDCombo(platform.KeyEscape, 0)
+			time.Sleep(20 * time.Millisecond)
+			return platform.Retreat(cause)
 		}
-		return toDesktop
+		return cause
 	}
 
 	e.inFront.Store(true)
 	e.cursorPress(session, p)
 	placePointer(x1, y1)
 	err = crossHIDPress(p.pts, p.up, 0, flags, func(i int) error {
-		if err := crossEnded(); err != nil {
-			if i > 0 {
-				cancelActiveDrag()
-			}
-			return err
+		var ex, ey float64
+		switch {
+		case i == 0:
+			ex, ey = x1, y1
+		case i < len(p.pts):
+			ex, ey = p.pts[i-1].X, p.pts[i-1].Y
+		default:
+			last := p.pts[len(p.pts)-1]
+			ex, ey = last.X, last.Y
 		}
-		if interrupted() {
-			if i > 0 {
-				cancelActiveDrag()
-			}
-			return errLeft
+		if userTookOver(ex, ey, i == 0) {
+			return errDragTakeover
+		}
+		if err := crossEnded(); err != nil {
+			return cancelProgrammatic(err, i, ex, ey)
 		}
 		if i == 0 {
-			if !keyboardStays(src.app.PID, src.win.ID) {
-				return errLeft
-			}
 			if !crossPointIn(src.app.PID, src.win.ID, x1, y1) || src.checkWindow(x1, y1) != nil {
-				return errCovered
+				return cancelProgrammatic(errCovered, i, ex, ey)
 			}
 			if !dstVisible() {
-				return errCovered
+				return cancelProgrammatic(errCovered, i, ex, ey)
+			}
+			if guards.checkSrc != nil {
+				if err := guards.checkSrc(); err != nil {
+					return cancelProgrammatic(err, i, ex, ey)
+				}
+			}
+			if guards.checkDst != nil {
+				if err := guards.checkDst(); err != nil {
+					return cancelProgrammatic(err, i, ex, ey)
+				}
+			}
+			if userTookOver(ex, ey, true) {
+				return errDragTakeover
 			}
 			return nil
 		}
-		if !frontAllowed() {
-			cancelActiveDrag()
-			return errLeft
-		}
-		// Right before the final dwell and release at the destination, confirm the drop target
-		// is still uncovered so nothing is dropped onto a window that appeared meanwhile.
-		if (i == len(p.pts)-1 || i == len(p.pts)) && !dstVisible() {
-			cancelActiveDrag()
-			return errCovered
+		// Right before the final dwell and right before release at the destination, confirm the
+		// drop target is still uncovered and unchanged so nothing drops onto a wrong window or item.
+		if i == len(p.pts)-1 || i == len(p.pts) {
+			if !dstVisible() {
+				return cancelProgrammatic(errCovered, i, ex, ey)
+			}
+			if guards.checkDst != nil {
+				if err := guards.checkDst(); err != nil {
+					return cancelProgrammatic(err, i, ex, ey)
+				}
+			}
+			if userTookOver(ex, ey, false) {
+				return errDragTakeover
+			}
 		}
 		return nil
 	})
 	e.inFront.Store(false)
-	time.Sleep(150 * time.Millisecond)
+	if errors.Is(err, errDragTakeover) {
+		stopTap()
+		crossReleaseMods()
+		return err
+	}
+	afterX, afterY := crossMouseLoc()
+	time.Sleep(crossSettleDelay)
 	stopTap()
 	crossReleaseMods()
-
-	if errors.Is(err, errLeft) {
-		x, y := crossMouseLoc()
-		if n := len(p.pts); n > 0 && math.Hypot(x-p.pts[n-1].X, y-p.pts[n-1].Y) < 2 {
-			crossWarpMouse(mx, my)
-		}
+	nowX, nowY := crossMouseLoc()
+	if interrupted() || !frontAllowed() || math.Hypot(nowX-afterX, nowY-afterY) >= 8 {
 		return err
 	}
 	restoreFront()

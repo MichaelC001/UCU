@@ -488,6 +488,14 @@ func WindowOwnerAt(x, y float64) int {
 	return ownerPID(h)
 }
 
+// IsDesktopShell reports whether pid is a Windows desktop shell process (Explorer or ShellExperienceHost).
+func IsDesktopShell(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	return isExplorer(pid) || strings.EqualFold(filepath.Base(processPath(pid)), "ShellExperienceHost.exe")
+}
+
 // ClientName names the program a command-line call came from, starting at pid and
 // skipping shells; empty when unknown.
 func ClientName(pid int) string {

@@ -50,6 +50,7 @@ const (
 const (
 	propRuntimeID         = 30000
 	propBounds            = 30001
+	propProcessID         = 30002
 	propControlType       = 30003
 	propName              = 30005
 	propHasKeyboardFocus  = 30008

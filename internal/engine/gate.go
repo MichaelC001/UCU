@@ -318,7 +318,10 @@ func (e *Engine) aside(session string, t target) control.Aside {
 	}
 }
 
-var webURLOf = platform.AXWebURL // a variable for tests
+var (
+	webURLOf  = platform.AXWebURL  // a variable for tests
+	webURLsOf = platform.AXWebURLs // a variable for tests
+)
 
 func appPlace(app platform.App) string {
 	if id := appKey(app); id != "" {
@@ -365,6 +368,16 @@ func tabPlace(tabID int) string {
 	return fmt.Sprintf("tab:%d", tabID)
 }
 
+func webURLsFor(pid int, wid uint32, id int) []string {
+	urls := webURLsOf(pid, wid, id)
+	if len(urls) == 0 {
+		if u := webURLOf(pid, wid, id); u != "" {
+			urls = []string{u}
+		}
+	}
+	return urls
+}
+
 func riskyScope(t target, verb, label string, node *platform.Node, detail string) (string, control.RiskyScope) {
 	var subjects []string
 	if id := appKey(t.app); id != "" {
@@ -389,7 +402,7 @@ func riskyScope(t target, verb, label string, node *platform.Node, detail string
 	if node != nil {
 		page := ""
 		if node.Web {
-			page = webURLOf(t.app.PID, t.win.ID, node.ID)
+			page = strings.Join(webURLsFor(t.app.PID, t.win.ID, node.ID), "|")
 		}
 		fmt.Fprintf(&b, "\x00%d\x00%d\x00%s\x00%s\x00%s", node.ID, node.Window, node.Role, node.Sub, page)
 	}
@@ -398,8 +411,15 @@ func riskyScope(t target, verb, label string, node *platform.Node, detail string
 
 // confirmRisky asks before a click, action or menu command whose label names something
 // hard to undo (delete, send, buy); the user has 2 seconds to cancel.
-// verb is "click", "press", "perform" or "choose" (a menu item).
+// verb is "click", "press", "perform", "choose", "drag", "drag to" or "drop".
 func (e *Engine) confirmRisky(session string, t target, verb, label string, node *platform.Node, detail string) error {
+	return e.confirmRiskyWith(session, t, verb, label, node, detail, nil, nil)
+}
+
+// confirmRiskyWith is confirmRisky with additional subjects and mutation places bound to the
+// same confirmation (used by cross-window and cross-app drag so mutating or denying either
+// endpoint withdraws the card and invalidates stored approvals).
+func (e *Engine) confirmRiskyWith(session string, t target, verb, label string, node *platform.Node, detail string, extraSubjects, extraPlaces []string) error {
 	if e.ctl == nil || !control.Risky(label) {
 		return nil
 	}
@@ -424,6 +444,8 @@ func (e *Engine) confirmRisky(session string, t target, verb, label string, node
 		title = l10n.F("About to drop onto “%[2]s” in %[1]s", app, label)
 	}
 	what, scope := riskyScope(t, verb, rawLabel, node, detail)
+	scope.Subjects = nonEmpty(append(scope.Subjects, extraSubjects...)...)
+	scope.Places = nonEmpty(append(scope.Places, extraPlaces...)...)
 	return e.goAhead(session, t, time.Now(), askRisky(e.ctl, e.ctx, session, e.clientOf(session), title, what, t.app.Path, scope, e.aside(session, t)))
 }
 
@@ -435,22 +457,54 @@ func (e *Engine) goAhead(session string, t target, start time.Time, answer error
 	return e.stillAllowed(session, appKey(t.app), t.app.Name)
 }
 
-// confirmPayment asks before acting inside a web page that looks like checkout or payment.
+// confirmPayment asks before acting inside a web page (or any ancestor page in its frame
+// chain) that looks like checkout or payment.
 func (e *Engine) confirmPayment(session string, t target, n *platform.Node) error {
-	if e.ctl == nil || n == nil || !n.Web {
+	return e.confirmPaymentWith(session, t, n, nil, false)
+}
+
+// confirmPaymentWith checks every web page URL in n's ancestor chain (and, when allPages is
+// true, every AXWebArea in t's window), binding the confirmation to t and extraSubjects.
+func (e *Engine) confirmPaymentWith(session string, t target, n *platform.Node, extraSubjects []string, allPages bool) error {
+	if e.ctl == nil {
 		return nil
 	}
-	addr := webURLOf(t.app.PID, t.win.ID, n.ID)
-	if !control.PaymentPage(addr) {
+	var urls []string
+	addURLs := func(list []string) {
+		for _, u := range list {
+			if u != "" && !slices.Contains(urls, u) {
+				urls = append(urls, u)
+			}
+		}
+	}
+	if n != nil && n.Web {
+		addURLs(webURLsFor(t.app.PID, t.win.ID, n.ID))
+	}
+	if allPages {
+		for _, p := range pagesOf(t) {
+			addURLs(webURLsFor(t.app.PID, t.win.ID, p.ID))
+		}
+	}
+	if len(urls) == 0 {
 		return nil
 	}
-	page := addr
-	if u, err := url.Parse(addr); err == nil {
-		page = u.Host + u.Path
+	subjects := nonEmpty(append([]string{appKey(t.app)}, extraSubjects...)...)
+	seen := map[string]bool{}
+	for _, addr := range urls {
+		if !control.PaymentPage(addr) {
+			continue
+		}
+		page := addr
+		if u, err := url.Parse(addr); err == nil {
+			page = u.Host + u.Path
+		}
+		if seen[page] {
+			continue
+		}
+		seen[page] = true
+		if err := e.goAhead(session, t, time.Now(), e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, subjects, e.aside(session, t))); err != nil {
+			return err
+		}
 	}
-	var subjects []string
-	if id := appKey(t.app); id != "" {
-		subjects = []string{id}
-	}
-	return e.goAhead(session, t, time.Now(), e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, subjects, e.aside(session, t)))
+	return nil
 }

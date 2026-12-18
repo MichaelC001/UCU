@@ -317,16 +317,25 @@ func typedInto(t target, n *platform.Node, combos []KeyCombo) func() bool {
 	}
 }
 
-// pageOf is the web page a window shows, or nil.
-func pageOf(t target) *platform.Node {
-	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
+// pagesOf returns every web area exposed in a window's accessibility tree.
+func pagesOf(t target) []*platform.Node {
+	snap, err := treeOf(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return nil
 	}
+	var out []*platform.Node
 	for i := range snap.Nodes {
 		if snap.Nodes[i].Role == "AXWebArea" {
-			return &snap.Nodes[i]
+			out = append(out, &snap.Nodes[i])
 		}
+	}
+	return out
+}
+
+// pageOf is the web page a window shows, or nil.
+func pageOf(t target) *platform.Node {
+	if pages := pagesOf(t); len(pages) > 0 {
+		return pages[0]
 	}
 	return nil
 }

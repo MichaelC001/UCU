@@ -363,6 +363,9 @@ func AppNameForIdentity(id string) string {
 	return id
 }
 
+// IsDesktopShell reports whether pid is a macOS desktop shell process (Finder or Dock).
+func IsDesktopShell(pid int) bool { return pid > 0 && C.ucu_is_desktop_shell(C.int(pid)) != 0 }
+
 // LaunchAppWith starts a new instance of an app bundle in the background with arguments
 // and environment variables.
 func LaunchAppWith(bundle string, args []string, env map[string]string) error {
