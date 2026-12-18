@@ -25,6 +25,9 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 			return fmt.Errorf("point (%.0f,%.0f) is outside the window of %s (scroll the element into view first); nothing was sent", p[0], p[1], t.app.Name)
 		}
 	}
+	if err := platform.AdminHoldsInput(); err != nil {
+		return err
+	}
 	letGo, err := e.lockFront()
 	if err != nil {
 		return err

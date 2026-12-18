@@ -59,7 +59,19 @@ func level(pid int) (l uint32, hidden bool) {
 }
 
 // AskingAdmin reports whether the administrator prompt is up: its program runs only then.
-func AskingAdmin() bool { return len(processesOf("consent.exe")) > 0 }
+func AskingAdmin() bool { return len(consentPIDs()) > 0 }
+
+var consentPIDs = func() map[int]bool { return processesOf("consent.exe") }
+
+// newConsent reports whether an administrator prompt started since before.
+func newConsent(before map[int]bool) bool {
+	for pid := range consentPIDs() {
+		if !before[pid] {
+			return true
+		}
+	}
+	return false
+}
 
 // AdminHoldsInput is why nothing uses the real mouse and keyboard while the administrator
 // prompt is up, or nil. On the ordinary desktop the rest goes on meanwhile.
@@ -79,7 +91,12 @@ func AdminHoldsInput() error {
 // LockedOut is what calls answer while ScreenLocked.
 func LockedOut() string {
 	if AskingAdmin() {
-		return askingAdmin + "; ucu cannot see or operate apps until they do: ask them, then try again"
+		what := ""
+		if names := askedFor(); names != "" {
+			what = " to open " + names
+		}
+		return fmt.Sprintf("Windows is asking the user for administrator permission%s, and only the user can answer; "+
+			"ucu cannot see or operate apps until they do: ask them, then try again", what)
 	}
 	return "the screen is locked; ucu cannot see or operate apps until the user unlocks it"
 }

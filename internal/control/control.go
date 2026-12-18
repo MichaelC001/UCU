@@ -212,7 +212,7 @@ func (c *Controller) Approve(ctx context.Context, session, client string, s Subj
 			if c.Paused() {
 				return ErrPaused
 			}
-			return fmt.Errorf("the user did not answer the request to operate %s; ask them in the conversation, then call again", s.Name)
+			return fmt.Errorf("the user did not answer the request to operate %s; leave that app alone rather than reading it another way, ask them in the conversation, then call again", s.Name)
 		}
 		rejoined = false // the answer may not cover this session: look again
 	}
@@ -223,7 +223,7 @@ func withoutIt(s Subject) string {
 	if s.ID == WindowTitles.ID { // refused once, or it asks for every app in turn
 		return "do not ask again or go through the apps one by one; list_apps gives how many windows each has open. If it may be a web page, there are still the tab the user is looking at (browser_tabs with active=true asks for its site only), a site you can name (site=...) and an address you know (browser_open); or ask the user where it is"
 	}
-	return "do not ask again, work without it"
+	return "do not ask again or read it another way, work without it"
 }
 
 // ask opens the question about key, or joins the one already open: one question per thing

@@ -74,6 +74,25 @@ func errAsked(file string) error {
 		"if they allow it the app opens, as administrator, and UCU cannot operate it", filepath.Base(file), askingAdmin)
 }
 
+// sameAskedFile compares two targets as Windows resolves them, ignoring path
+// casing and separator differences so opening the same program twice never
+// stacks a second administrator prompt.
+func sameAskedFile(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.TrimSpace(s)
+		if filepath.IsAbs(s) {
+			s = filepath.Clean(s)
+		}
+		return s
+	}
+	return strings.EqualFold(norm(a), norm(b))
+}
+
+var (
+	shellExec            = shellExecute
+	consentCheckInterval = 300 * time.Millisecond
+)
+
 // shellOpen opens a file, program or address the way Explorer would, without activating
 // what it opens; it returns the started process, or 0 when an existing one took it over.
 // The agent is told of an administrator prompt instead of waiting for its answer, and
@@ -81,11 +100,12 @@ func errAsked(file string) error {
 func shellOpen(run command) (int, error) {
 	file := run.file
 	asked.Lock()
-	again := slices.Contains(asked.files, file)
+	again := slices.ContainsFunc(asked.files, func(f string) bool { return sameAskedFile(f, file) })
 	asked.Unlock()
 	if again {
 		return 0, errAsked(file)
 	}
+	beforeConsent := consentPIDs()
 	type opened struct {
 		pid int
 		err error
@@ -93,7 +113,7 @@ func shellOpen(run command) (int, error) {
 	done := make(chan opened, 1)
 	go func() {
 		var o opened
-		open := func() { o.pid, o.err = shellExecute(run) }
+		open := func() { o.pid, o.err = shellExec(run) }
 		if run.class != "" {
 			inApartment(open) // what opens a store app's class is a COM object
 		} else {
@@ -105,18 +125,20 @@ func shellOpen(run command) (int, error) {
 		select {
 		case o := <-done:
 			return o.pid, o.err
-		case <-time.After(300 * time.Millisecond):
-			if !AskingAdmin() {
+		case <-time.After(consentCheckInterval):
+			if !newConsent(beforeConsent) {
 				asking = 0
 			} else if asking++; asking > 3 { // not just an app that Windows starts without asking
 				asked.Lock()
-				asked.files = append(asked.files, file)
+				if !slices.ContainsFunc(asked.files, func(f string) bool { return sameAskedFile(f, file) }) {
+					asked.files = append(asked.files, file)
+				}
 				asked.Unlock()
 				go func() {
 					<-done
 					asked.Lock()
 					defer asked.Unlock()
-					asked.files = slices.DeleteFunc(asked.files, func(f string) bool { return f == file })
+					asked.files = slices.DeleteFunc(asked.files, func(f string) bool { return sameAskedFile(f, file) })
 				}()
 				return 0, errAsked(file)
 			}
