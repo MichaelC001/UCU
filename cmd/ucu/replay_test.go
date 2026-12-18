@@ -1,0 +1,35 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestReadStepsRejectsCorruptOrOutOfOrderFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	ok := write("ok.jsonl", "{\"n\":1,\"tool\":\"click\",\"args\":{}}\n{\"n\":2,\"tool\":\"type_text\",\"args\":{}}\n")
+	steps, err := readSteps(ok)
+	if err != nil || len(steps) != 2 {
+		t.Fatalf("valid file: steps=%d err=%v", len(steps), err)
+	}
+
+	trunc := write("trunc.jsonl", "{\"n\":1,\"tool\":\"click\",\"args\":{}}\n{\"n\":2,\"tool\":\n")
+	if _, err := readSteps(trunc); err == nil || !strings.Contains(err.Error(), ":2:") {
+		t.Fatalf("truncated line: err=%v, want line 2 error", err)
+	}
+
+	gap := write("gap.jsonl", "{\"n\":1,\"tool\":\"click\",\"args\":{}}\n{\"n\":3,\"tool\":\"click\",\"args\":{}}\n")
+	if _, err := readSteps(gap); err == nil || !strings.Contains(err.Error(), ":2:") {
+		t.Fatalf("non-sequential step: err=%v, want line 2 error", err)
+	}
+}

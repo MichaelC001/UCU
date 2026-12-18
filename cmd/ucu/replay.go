@@ -222,11 +222,27 @@ func readSteps(path string) ([]engine.Step, error) {
 	var steps []engine.Step
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	line := 0
 	for sc.Scan() {
-		var s engine.Step
-		if json.Unmarshal(sc.Bytes(), &s) == nil {
-			steps = append(steps, s)
+		line++
+		raw := strings.TrimSpace(sc.Text())
+		if raw == "" {
+			return nil, fmt.Errorf("%s:%d: blank or truncated step line", path, line)
 		}
+		var s engine.Step
+		if err := json.Unmarshal([]byte(raw), &s); err != nil {
+			return nil, fmt.Errorf("%s:%d: invalid step record: %w", path, line, err)
+		}
+		if s.N != line {
+			return nil, fmt.Errorf("%s:%d: step number %d out of sequence (expected %d)", path, line, s.N, line)
+		}
+		if s.Tool == "" {
+			return nil, fmt.Errorf("%s:%d: step %d has no tool name", path, line, s.N)
+		}
+		steps = append(steps, s)
 	}
-	return steps, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return steps, nil
 }

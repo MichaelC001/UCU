@@ -257,7 +257,7 @@ func (d *daemon) exitWhenIdle() {
 		if d.updateWhenIdle() {
 			return
 		}
-		if !d.resident.Load() && d.agents.Load() == 0 && d.subscribers.Load() == 0 && time.Since(time.Unix(0, d.last.Load())) > idleExit {
+		if !d.resident.Load() && d.agents.Load() == 0 && d.subscribers.Load() == 0 && (d.eng == nil || !d.eng.Recording()) && time.Since(time.Unix(0, d.last.Load())) > idleExit {
 			log.Printf("idle for %s, exiting", idleExit)
 			d.stop()
 			return

@@ -81,3 +81,24 @@ func TestUnidentifiedFieldRecording(t *testing.T) {
 		t.Error("missing handoff")
 	}
 }
+
+func TestStartRecordingRefusesOverlap(t *testing.T) {
+	e := New(nil)
+	dir := t.TempDir()
+	first, err := e.StartRecording(dir, "first")
+	if err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	if !e.Recording() {
+		t.Fatal("Recording() = false while active")
+	}
+	if _, err := e.StartRecording(dir, "second"); err == nil || !strings.Contains(err.Error(), filepath.Base(first)) {
+		t.Fatalf("second start = %v, want error naming active recording %q", err, filepath.Base(first))
+	}
+	if _, err := e.StopRecording(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if e.Recording() {
+		t.Fatal("Recording() = true after stop")
+	}
+}

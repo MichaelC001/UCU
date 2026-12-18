@@ -80,8 +80,15 @@ func RecordedTools() []string {
 	return out
 }
 
+// Recording reports whether an action recording is currently active.
+func (e *Engine) Recording() bool { return e.rec.Load() != nil }
+
 // StartRecording begins saving actions to a new folder under dir and returns its path.
+// It refuses while another recording is already active so two recordings never mix.
 func (e *Engine) StartRecording(dir, name string) (string, error) {
+	if cur := e.rec.Load(); cur != nil {
+		return "", fmt.Errorf("already recording %q; stop it before starting another", filepath.Base(cur.dir))
+	}
 	if name == "" {
 		name = "recording"
 	}
@@ -89,7 +96,14 @@ func (e *Engine) StartRecording(dir, name string) (string, error) {
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return "", err
 	}
-	e.rec.Store(&recorder{dir: path})
+	r := &recorder{dir: path}
+	if !e.rec.CompareAndSwap(nil, r) {
+		_ = os.Remove(path)
+		if cur := e.rec.Load(); cur != nil {
+			return "", fmt.Errorf("already recording %q; stop it before starting another", filepath.Base(cur.dir))
+		}
+		return "", errors.New("already recording; stop it before starting another")
+	}
 	return path, nil
 }
 
