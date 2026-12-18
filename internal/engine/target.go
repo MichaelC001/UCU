@@ -64,6 +64,7 @@ type target struct {
 	view          View
 	ended         func() error
 	beforeRelease func() error // checked right before mouse-up on a drag
+	userActive    *bool        // set by inForeground when user took over or acted during settle
 	presses       *pressGuard
 	field         *platform.Node  // the intended recipient of keys, when specified
 	others        map[uint32]bool // the app's other windows as the call began, which its keys are not for

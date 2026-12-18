@@ -95,13 +95,14 @@ func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
 		var before *browserWindows
 		letBe, before = e.guardBrowser(tab)
 		web := e.webWatching(session, before)
+		started := false
 		if w.mode == modePage {
 			pressed, hidden, err = e.webPressPage(web, session, at, tab, w, &agreed)
 			method = "events made in the page"
 		} else {
-			method, err = e.webPressWindow(web, session, at, tab, w, &agreed)
+			method, started, err = e.webPressWindow(web, session, at, tab, w, &agreed)
 		}
-		if !agreed.again(err, at.Expect, try) {
+		if started || !agreed.again(err, at.Expect, try) {
 			break
 		}
 	}
@@ -235,13 +236,16 @@ var (
 	findBrowserApps   = platform.Apps
 )
 
-func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At, tab browser.TabNow, w webPress, agreed *webAgreed) (string, error) {
+func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At, tab browser.TabNow, w webPress, agreed *webAgreed) (string, bool, error) {
 	before, err := web.Show(at)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
+	skipShowBack := false
 	defer func() {
-		_ = e.Browser.For(context.Background(), nil, nil).ShowBack([]int{at.TabID}, before)
+		if before != 0 && !skipShowBack {
+			_ = e.Browser.For(context.Background(), nil, nil).ShowBack([]int{at.TabID}, before)
+		}
 	}()
 	pid := e.Browser.PIDOf(at.TabID)
 	look := func() (browser.Spots, browserView, error) {
@@ -259,36 +263,36 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 	}
 	_, v, err := look()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	t, err := browserTarget(pid, v)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := t.yield(nil); err != nil {
-		return "", err
+		return "", false, err
 	}
 	a := appArgs{Foreground: w.mode == modeForeground}
 	beside, err := e.takeFront(t, &a, focusNeed{what: "A press through the window"})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	spots, v, err := look() // the user may have taken their time
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if w.moves() && needsDropConfirm(w, at.ExpectTo, spots.Drop) {
 		dropAgreed, err := e.webConfirmDrop(session, at, tab, spots.Drop)
 		*agreed = mergeAgreed(*agreed, dropAgreed)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	if v.win.ID != t.win.ID {
-		return "", errors.New("the tab is in another window than before, so nothing was pressed")
+		return "", false, errors.New("the tab is in another window than before, so nothing was pressed")
 	}
 	if t, err = browserTarget(pid, v); err != nil {
-		return "", err
+		return "", false, err
 	}
 	p := w.path(spots)
 	finalPage := p.pts[len(p.pts)-1]
@@ -297,6 +301,7 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 		toMid = &browser.PagePoint{X: spots.To.X - w.dx, Y: spots.To.Y - w.dy}
 	}
 	looked := false
+	started := false
 	t.ended = func() error {
 		if !looked {
 			looked = true
@@ -317,34 +322,41 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 			expectDropID = spots.Drop.DropID
 		}
 		t.beforeRelease = func() error {
+			started = true
 			now, err := web.DropCheck(at, w.from, w.to, finalPage.X, finalPage.Y, toMid, expectDropID)
 			if err != nil {
-				return err
+				// Wrap as a plain error so webPressIn never auto-retries a drag that already began.
+				return fmt.Errorf("%s; the drag had already started and was cancelled before release — check the page before retrying", err.Error())
 			}
 			if !now.Visible {
-				return errors.New("the tab is no longer showing, so the drag was cancelled before release")
+				return errors.New("the tab is no longer showing; the drag had already started and was cancelled before release — check the page before retrying")
 			}
 			nowWin := findBrowserWindow(pid, now.Window)
 			if nowWin.win.ID != t.win.ID || nowWin.win.X != t.win.X || nowWin.win.Y != t.win.Y ||
 				now.Origin != spots.Origin || now.Zoom != spots.Zoom || now.Scale != spots.Scale ||
 				!sameDrop(now.Drop, spots.Drop) {
-				return errors.New("what the drag would drop onto has changed, so the drag was cancelled before release")
+				return errors.New("what the drag would drop onto has changed; the drag had already started and was cancelled before release — check the page before retrying")
 			}
 			return web.Ready(at)
 		}
 	}
 	inner := spots.Inner
+	userActive := false
+	t.userActive = &userActive
 	method, err := e.sendPress(session, t, onScreen(p, spots, v), 0, 0, a.Foreground)
+	if userActive || errors.Is(err, errDragTakeover) || errors.Is(err, errLeft) {
+		skipShowBack = true
+	}
 	if beside != "" {
 		method += ";" + strings.TrimSuffix(beside, ".")
 	}
 	if inner {
 		method += "; a control inside the element covers all of it, so that got the press"
 	}
-	if before != 0 {
+	if before != 0 && !skipShowBack {
 		method += "; the tab was shown for the press, then the tab the window showed before"
 	}
-	return method, err
+	return method, started, err
 }
 
 func (w webPress) moves() bool { return w.to != 0 || w.dx != 0 || w.dy != 0 }

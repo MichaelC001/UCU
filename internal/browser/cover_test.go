@@ -234,8 +234,8 @@ const path = [
 ];
 const end = { drop: { name: "Archive", kind: "button", url: "https://app.example/" } };
 const res = await pressAlong("https://app.example", 1, path, 0.02, end, { call: "c1" });
-if (res.error !== "changed") {
-  console.error("EXPECTED CHANGED ERROR, GOT:", JSON.stringify(res), "EVENTS:", JSON.stringify(events));
+if (res.error !== "drag_changed") {
+  console.error("EXPECTED DRAG_CHANGED ERROR, GOT:", JSON.stringify(res), "EVENTS:", JSON.stringify(events));
   process.exit(1);
 }
 if (events.some((e) => e.el === "Delete" && (e.type === "mouseup" || e.type === "pointerup"))) {
@@ -338,8 +338,8 @@ if (sp.error || !sp.drop || sp.drop.name !== "Delete") {
 }
 const path = [{ x: 50, y: 50, at: 0 }, { x: 200, y: 50, at: 0.01 }];
 const res1 = await pressAlong("https://app.example", 1, path, 0.02, { drop: sp.drop }, { call: "c1" });
-if (res1.error !== "changed") {
-  console.error("CASE 1 SHOULD FAIL WITH CHANGED, GOT:", JSON.stringify(res1), "EVENTS:", JSON.stringify(events));
+if (res1.error !== "drag_changed") {
+  console.error("CASE 1 SHOULD FAIL WITH DRAG_CHANGED, GOT:", JSON.stringify(res1), "EVENTS:", JSON.stringify(events));
   process.exit(1);
 }
 if (events.some((e) => e.row === "Row B" && (e.type === "mouseup" || e.type === "pointerup"))) {

@@ -75,10 +75,14 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 	err = fn()
 	e.inFront.Store(false)
 	if errors.Is(err, errDragTakeover) {
+		if t.userActive != nil {
+			*t.userActive = true
+		}
 		end()
 		fgReleaseMods()
 		return err
 	}
+	afterX, afterY := pointerNow()
 	time.Sleep(fgSettleDelay)
 	end()
 	if err == nil && fgKeysKept() > 0 {
@@ -91,9 +95,21 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 		err = errors.New(strings.Replace(err.Error(), errLeft.Error(), keysKept, 1))
 	}
 	if errors.Is(err, errLeft) {
+		if t.userActive != nil {
+			*t.userActive = true
+		}
 		x, y := pointerNow()
 		if n := len(points); n > 0 && math.Hypot(x-points[n-1][0], y-points[n-1][1]) < 2 { // not moved since
 			fgWarpMouse(mx, my)
+		}
+		return err
+	}
+	// Check again after the settle delay: if the user started interacting meanwhile, leave
+	// their pointer and focus alone without turning a completed action into an error.
+	nowX, nowY := pointerNow()
+	if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || math.Hypot(nowX-afterX, nowY-afterY) >= 8 {
+		if t.userActive != nil {
+			*t.userActive = true
 		}
 		return err
 	}
@@ -192,7 +208,7 @@ var errCovered = errors.New("another window is over that place now")
 
 var errLeft = errors.New("another window came in front meanwhile, perhaps the user's, and is left there")
 
-var errDragTakeover = errors.New("the user took over the mouse or keyboard, so the drag was cancelled before completion")
+var errDragTakeover = errors.New("the user took over the mouse or keyboard, so UCU stopped controlling the drag; check the page to see whether the action took effect")
 
 // front is where the user's keyboard is: the app, and where the system goes by windows the
 // window of it. Going back to the app alone brought another of the user's terminals forward

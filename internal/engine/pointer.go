@@ -267,7 +267,13 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 			}
 			return pressForeground(p.pts, p.up, button, flags, func(i int) error {
 				if i == 0 {
-					if err := t.beforePoint(x1, y1); err != nil {
+					err := t.beforePoint(x1, y1)
+					// Re-check takeover after t.beforePoint (which may wait on browser spots):
+					// if the user moved the pointer or took focus while waiting, never press or warp back.
+					if userTookOver(x1, y1) {
+						return errDragTakeover
+					}
+					if err != nil {
 						if errors.Is(err, errLeft) {
 							return errDragTakeover
 						}
@@ -276,7 +282,13 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 					if err := t.checkWindow(x2, y2); err != nil {
 						return err
 					}
-					return t.checkWindow(x1, y1)
+					if err := t.checkWindow(x1, y1); err != nil {
+						return err
+					}
+					if userTookOver(x1, y1) {
+						return errDragTakeover
+					}
+					return nil
 				}
 				if i == len(p.pts) {
 					if userTookOver(x2, y2) {
@@ -301,12 +313,19 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 					}
 					return nil
 				}
-				pt := p.pts[i]
-				if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || t.checkWindow(pt.X, pt.Y) != nil {
+				prev, pt := p.pts[i-1], p.pts[i]
+				midTakeover := func() bool {
+					if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || !frontTakes(t, pt.X, pt.Y) || t.checkWindow(pt.X, pt.Y) != nil {
+						return true
+					}
+					mx, my := pointerNow()
+					return math.Hypot(mx-prev.X, my-prev.Y) >= 8
+				}
+				if midTakeover() {
 					return errDragTakeover
 				}
 				if err := t.beforeAction(nil); err != nil {
-					if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || t.checkWindow(pt.X, pt.Y) != nil {
+					if midTakeover() {
 						return errDragTakeover
 					}
 					return platform.Retreat(err)

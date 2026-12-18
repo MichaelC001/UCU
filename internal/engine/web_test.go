@@ -905,19 +905,25 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 
 	cases := []struct {
 		name             string
-		stage            string // "before_press", "mid_drag", "release_check"
+		stage            string // "before_press", "before_press_spots", "mid_drag", "release_check"
 		switchWin        bool
 		moveMouse        bool
 		sameBrowserCover bool
+		winPointOut      bool
 		swapTarget       bool
+		spotsErr         bool
 	}{
-		{"before_press_pointer_moved", "before_press", false, true, false, false},
-		{"mid_drag_window_switched", "mid_drag", true, false, false, false},
-		{"window_switched_drop_changed", "release_check", true, false, false, true},
-		{"window_switched_drop_unchanged", "release_check", true, false, false, false},
-		{"pointer_moved_drop_changed", "release_check", false, true, false, true},
-		{"pointer_moved_drop_unchanged", "release_check", false, true, false, false},
-		{"same_browser_other_window_covered", "release_check", false, false, true, false},
+		{"before_press_pointer_moved", "before_press", false, true, false, false, false, false},
+		{"before_press_during_spots_ok", "before_press_spots", false, true, false, false, false, false},
+		{"before_press_during_spots_error", "before_press_spots", false, true, false, false, false, true},
+		{"hold_before_first_move_pointer_moved", "mid_drag", false, true, false, false, false, false},
+		{"mid_drag_window_switched", "mid_drag", true, false, false, false, false, false},
+		{"mid_drag_other_window_same_app_windows", "mid_drag", false, false, false, true, false, false},
+		{"window_switched_drop_changed", "release_check", true, false, false, false, true, false},
+		{"window_switched_drop_unchanged", "release_check", true, false, false, false, false, false},
+		{"pointer_moved_drop_changed", "release_check", false, true, false, false, true, false},
+		{"pointer_moved_drop_unchanged", "release_check", false, true, false, false, false, false},
+		{"same_browser_other_window_covered", "release_check", false, false, true, false, false, false},
 	}
 
 	for _, tc := range cases {
@@ -930,9 +936,11 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 			var mu sync.Mutex
 			px, py := 15.0, 25.0 // user's original pointer before UCU took front
 			inFocus := true
+			pointInTarget := true
 			topWin := win.ID
+			inBeforePressSpots := false
 			inReleaseCheck := false
-			warpCalls, restoreCalls, guardCalls, relModsCalls, keysOnlyEndCalls := 0, 0, 0, 0, 0
+			warpCalls, restoreCalls, guardCalls, relModsCalls, keysOnlyEndCalls, showBackCalls := 0, 0, 0, 0, 0, 0
 
 			placePointer = func(x, y float64) {
 				mu.Lock()
@@ -957,8 +965,7 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 			frontTakes = func(target, float64, float64) bool {
 				mu.Lock()
 				defer mu.Unlock()
-				// Mirrors macOS PointIn: checks only app PID, not specific window ID.
-				return inFocus
+				return inFocus && pointInTarget
 			}
 			windowThere = func(float64, float64) uint32 {
 				mu.Lock()
@@ -966,6 +973,9 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 				return topWin
 			}
 			windowApart = func(t target, other uint32) bool {
+				if tc.winPointOut {
+					return false // mirrors Windows BelongsTo returning true
+				}
 				return other != t.win.ID
 			}
 			fgKeysOnlyTo = func(int) func() {
@@ -1004,12 +1014,26 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 				case "subject":
 					return map[string]any{"name": "Card", "url": "https://shop.example/list", "kind": "div"}
 				case "show":
-					return map[string]any{"before": 0}
+					return map[string]any{"shownBefore": 99}
 				case "showBack":
+					mu.Lock()
+					showBackCalls++
+					mu.Unlock()
 					return map[string]any{}
 				case "spots":
 					mu.Lock()
+					duringPrePress := inBeforePressSpots
 					checking := inReleaseCheck
+					if duringPrePress {
+						if tc.moveMouse {
+							px += 60
+							py += 40
+						}
+						if tc.spotsErr {
+							mu.Unlock()
+							return map[string]any{"refused": "timeout", "error": "page slow"}
+						}
+					}
 					if checking {
 						if tc.switchWin {
 							inFocus = false
@@ -1049,10 +1073,18 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 			var releaseErr error
 			var userX, userY float64
 			pressForeground = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
-				if tc.stage == "before_press" {
+				switch tc.stage {
+				case "before_press":
 					mu.Lock()
 					px += 50
 					py += 30
+					mu.Unlock()
+					releaseErr = before(0)
+					userX, userY = pointerNow()
+					return platform.UnwrapRetreat(releaseErr)
+				case "before_press_spots":
+					mu.Lock()
+					inBeforePressSpots = true
 					mu.Unlock()
 					releaseErr = before(0)
 					userX, userY = pointerNow()
@@ -1063,7 +1095,16 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 				}
 				if tc.stage == "mid_drag" {
 					mu.Lock()
-					inFocus = false
+					if tc.switchWin {
+						inFocus = false
+					}
+					if tc.moveMouse {
+						px += 60
+						py += 40
+					}
+					if tc.winPointOut {
+						pointInTarget = false
+					}
 					mu.Unlock()
 					releaseErr = before(1)
 					userX, userY = pointerNow()
@@ -1086,8 +1127,8 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 			if !errors.Is(releaseErr, errDragTakeover) {
 				t.Fatalf("expected errDragTakeover, got: %T %v", releaseErr, releaseErr)
 			}
-			if !strings.Contains(r.Text, "drag was cancelled") || strings.Contains(r.Text, keysKept) {
-				t.Fatalf("unexpected takeover report; got: %s", r.Text)
+			if strings.Contains(r.Text, keysKept) {
+				t.Fatalf("takeover error must not be rewritten as keysKept; got: %s", r.Text)
 			}
 			if releaseErr == nil || platform.IsRetreat(releaseErr) {
 				t.Fatalf("takeover must abort in place (not Retreat), got: %T %v", releaseErr, releaseErr)
@@ -1098,8 +1139,227 @@ func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
 			if restoreCalls != 0 || guardCalls != 0 {
 				t.Fatalf("inForeground touched focus after takeover: restoreCalls=%d guardCalls=%d", restoreCalls, guardCalls)
 			}
+			if showBackCalls != 0 {
+				t.Fatalf("expected no ShowBack tab switch after user takeover, got %d calls", showBackCalls)
+			}
 			if relModsCalls != 1 || keysOnlyEndCalls != 1 {
 				t.Fatalf("expected modifiers and key tap cleanup once, got relMods=%d keysOnlyEnd=%d", relModsCalls, keysOnlyEndCalls)
+			}
+		})
+	}
+}
+
+// Once a drag has started pressing, a mid-drag target movement ("changed") before release
+// must not trigger automatic retries (up to 3x) in page, window or foreground mode.
+func TestWebDragDoesNotRetryAfterPressStarted(t *testing.T) {
+	origWin, origApps := findBrowserWindow, findBrowserApps
+	origPressWin, origPressFG := pressWindow, pressForeground
+	origTakes, origThere, origApart, origOwned, origGets, origMove, origMouse, origStays, origInt := frontTakes, windowThere, windowApart, windowOwned, inputGets, placePointer, pointerNow, keyboardStays, interrupted
+	origAdmin, origFront, origAct, origKbdIn, origPtIn, origKeysOnly, origKeysKept, origRelMods, origHasKbd, origWarp, origRestore, origGuard, origIdle := fgAdminHolds, fgUserFront, fgActivate, fgKeyboardIn, fgPointIn, fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgHasKeyboard, fgWarpMouse, fgRestoreAfter, fgGuardFocus, fgWaitIdle
+	origActDelay, origSettleDelay := fgActivateDelay, fgSettleDelay
+	t.Cleanup(func() {
+		findBrowserWindow, findBrowserApps = origWin, origApps
+		pressWindow, pressForeground = origPressWin, origPressFG
+		frontTakes, windowThere, windowApart, windowOwned, inputGets, placePointer, pointerNow, keyboardStays, interrupted = origTakes, origThere, origApart, origOwned, origGets, origMove, origMouse, origStays, origInt
+		fgAdminHolds, fgUserFront, fgActivate, fgKeyboardIn, fgPointIn, fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgHasKeyboard, fgWarpMouse, fgRestoreAfter, fgGuardFocus, fgWaitIdle = origAdmin, origFront, origAct, origKbdIn, origPtIn, origKeysOnly, origKeysKept, origRelMods, origHasKbd, origWarp, origRestore, origGuard, origIdle
+		fgActivateDelay, fgSettleDelay = origActDelay, origSettleDelay
+	})
+
+	win := platform.Window{ID: 77, X: 0, Y: 0, W: 900, H: 700, Onscreen: true}
+	findBrowserWindow = func(int, browser.Rect) browserView {
+		return browserView{win: win, ext: browser.Rect{X: 0, Y: 0, W: 900, H: 700}, scale: 1}
+	}
+	findBrowserApps = func() ([]platform.App, error) {
+		return []platform.App{{PID: 0, Name: "Chrome"}}, nil
+	}
+	fgAdminHolds = func() error { return nil }
+	fgUserFront = func(int) front { return front{pid: 999, window: 0} }
+	fgActivate = func(int, uint32) error { return nil }
+	fgKeyboardIn = func(int, uint32) bool { return true }
+	fgPointIn = func(int, uint32, float64, float64) bool { return true }
+	fgKeysOnlyTo = func(int) func() { return func() {} }
+	fgKeysKept = func() int { return 0 }
+	fgReleaseMods = func() {}
+	fgHasKeyboard = func(int) bool { return true }
+	fgWarpMouse = func(float64, float64) {}
+	fgRestoreAfter = func(front, target) {}
+	fgGuardFocus = func(int, uint32, front, time.Duration, int) {}
+	fgWaitIdle = func(*Engine) error { return nil }
+	fgActivateDelay, fgSettleDelay = 0, 0
+	frontTakes = func(target, float64, float64) bool { return true }
+	windowThere = func(float64, float64) uint32 { return win.ID }
+	windowApart = func(target, uint32) bool { return false }
+	windowOwned = func(int, uint32) bool { return true }
+	inputGets = func(uint32) error { return nil }
+	keyboardStays = func(int, uint32) bool { return true }
+	interrupted = func() bool { return false }
+
+	for _, mode := range []webMode{modePage, modeWindow, modeForeground} {
+		t.Run(map[webMode]string{modePage: "page", modeWindow: "window", modeForeground: "foreground"}[mode], func(t *testing.T) {
+			ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": true}`)
+			e := New(ctl)
+			e.cursor = false
+			e.Browser = browser.NewHub()
+
+			var mu sync.Mutex
+			px, py := 10.0, 10.0
+			placePointer = func(x, y float64) { mu.Lock(); px, py = x, y; mu.Unlock() }
+			pointerNow = func() (float64, float64) { mu.Lock(); defer mu.Unlock(); return px, py }
+
+			pressAttempts := 0
+			inRelease := false
+			fakeExtension(t, e.Browser, func(command string) map[string]any {
+				switch command {
+				case "tab":
+					return map[string]any{"tabId": 3, "url": "https://shop.example/board", "origin": "https://shop.example"}
+				case "subject":
+					return map[string]any{"name": "Item", "url": "https://shop.example/board", "kind": "div"}
+				case "show":
+					mu.Lock()
+					inRelease = false
+					mu.Unlock()
+					return map[string]any{"shownBefore": 0}
+				case "showBack":
+					return map[string]any{}
+				case "press":
+					mu.Lock()
+					pressAttempts++
+					mu.Unlock()
+					// pressAlong returns "drag_changed" (not "changed") once mousedown has fired.
+					return map[string]any{"refused": "drag_changed", "error": "element 2 moved after drag started"}
+				case "spots":
+					mu.Lock()
+					rel := inRelease
+					mu.Unlock()
+					if rel {
+						return map[string]any{"refused": browser.Changed, "error": "element 2, where the drag was to end, has moved or is gone"}
+					}
+					return map[string]any{
+						"visible": true, "width": 800, "height": 600, "zoom": 1,
+						"origin": map[string]any{"x": 0, "y": 100},
+						"scale":  map[string]any{"x": 1, "y": 1},
+						"window": map[string]any{"x": 0, "y": 0, "w": 900, "h": 700},
+						"from":   map[string]any{"x": 100, "y": 100},
+						"to":     map[string]any{"x": 300, "y": 100},
+						"toMid":  map[string]any{"x": 300, "y": 100},
+						"drop":   map[string]any{"name": "Slot", "url": "https://shop.example/board", "kind": "div", "dropId": 1},
+					}
+				}
+				return map[string]any{"done": true}
+			})
+
+			pressWindow = func(target platform.Target, _ []platform.PathPoint, _ float64, _ int, _ uint64, _ bool) error {
+				mu.Lock()
+				pressAttempts++
+				inRelease = false
+				mu.Unlock()
+				if err := target.Before(); err != nil {
+					return err
+				}
+				mu.Lock()
+				inRelease = true
+				mu.Unlock()
+				return platform.UnwrapRetreat(target.BeforeRelease())
+			}
+			pressForeground = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+				mu.Lock()
+				pressAttempts++
+				inRelease = false
+				mu.Unlock()
+				if err := before(0); err != nil {
+					return err
+				}
+				last := pts[len(pts)-1]
+				placePointer(last.X, last.Y)
+				mu.Lock()
+				inRelease = true
+				mu.Unlock()
+				return platform.UnwrapRetreat(before(len(pts)))
+			}
+
+			r := e.webPressIn("s1", 3, webPress{from: 1, to: 2, mode: mode, reach: true, verb: "Dragged element 1 to element 2"})
+			if !r.IsError {
+				t.Fatalf("expected drag error when destination shifted before release; got %s", r.Text)
+			}
+			if pressAttempts != 1 {
+				t.Fatalf("drag that already started must not auto-retry; got %d attempts", pressAttempts)
+			}
+			if strings.Contains(r.Text, "nothing was done") {
+				t.Fatalf("error after drag started must not claim nothing was done: %s", r.Text)
+			}
+		})
+	}
+}
+
+// If the user begins moving the mouse or switches windows during the post-release settle
+// pause of a completed foreground drag, inForeground must skip restoring the old pointer
+// and focus without turning the completed drag into an error.
+func TestInForegroundSkipsRestoreWhenUserActsDuringSettle(t *testing.T) {
+	origTakes, origStays, origInt, origMove, origMouse := frontTakes, keyboardStays, interrupted, placePointer, pointerNow
+	origAdmin, origFront, origAct, origKbdIn, origPtIn, origKeysOnly, origKeysKept, origRelMods, origHasKbd, origWarp, origRestore, origGuard, origIdle := fgAdminHolds, fgUserFront, fgActivate, fgKeyboardIn, fgPointIn, fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgHasKeyboard, fgWarpMouse, fgRestoreAfter, fgGuardFocus, fgWaitIdle
+	origActDelay, origSettleDelay := fgActivateDelay, fgSettleDelay
+	t.Cleanup(func() {
+		frontTakes, keyboardStays, interrupted, placePointer, pointerNow = origTakes, origStays, origInt, origMove, origMouse
+		fgAdminHolds, fgUserFront, fgActivate, fgKeyboardIn, fgPointIn, fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgHasKeyboard, fgWarpMouse, fgRestoreAfter, fgGuardFocus, fgWaitIdle = origAdmin, origFront, origAct, origKbdIn, origPtIn, origKeysOnly, origKeysKept, origRelMods, origHasKbd, origWarp, origRestore, origGuard, origIdle
+		fgActivateDelay, fgSettleDelay = origActDelay, origSettleDelay
+	})
+
+	for _, kind := range []string{"pointer_moved", "window_switched"} {
+		t.Run(kind, func(t *testing.T) {
+			var mu sync.Mutex
+			px, py := 15.0, 25.0
+			inFocus := true
+			warpCalls, restoreCalls, guardCalls := 0, 0, 0
+
+			fgAdminHolds = func() error { return nil }
+			fgUserFront = func(int) front { return front{pid: 999, window: 0} }
+			fgActivate = func(int, uint32) error { return nil }
+			fgKeyboardIn = func(int, uint32) bool { return true }
+			fgPointIn = func(int, uint32, float64, float64) bool { return true }
+			fgKeysKept = func() int { return 0 }
+			fgReleaseMods = func() {}
+			fgHasKeyboard = func(int) bool { mu.Lock(); defer mu.Unlock(); return inFocus }
+			fgWaitIdle = func(*Engine) error { return nil }
+			fgActivateDelay = 0
+			fgSettleDelay = 20 * time.Millisecond
+			interrupted = func() bool { return false }
+			keyboardStays = func(int, uint32) bool { mu.Lock(); defer mu.Unlock(); return inFocus }
+			pointerNow = func() (float64, float64) { mu.Lock(); defer mu.Unlock(); return px, py }
+			fgWarpMouse = func(float64, float64) { mu.Lock(); warpCalls++; mu.Unlock() }
+			fgRestoreAfter = func(front, target) { mu.Lock(); restoreCalls++; mu.Unlock() }
+			fgGuardFocus = func(int, uint32, front, time.Duration, int) { mu.Lock(); guardCalls++; mu.Unlock() }
+			fgKeysOnlyTo = func(int) func() {
+				return func() {}
+			}
+
+			e := New(nil)
+			userActive := false
+			tgt := target{app: platform.App{PID: 10, Name: "Chrome"}, win: platform.Window{ID: 77, X: 0, Y: 0, W: 900, H: 700}, userActive: &userActive}
+			err := e.inForeground(tgt, [][2]float64{{100, 200}, {300, 200}}, func() error {
+				mu.Lock()
+				px, py = 300, 200
+				mu.Unlock()
+				// Simulate user acting during the post-release settle window.
+				go func() {
+					time.Sleep(5 * time.Millisecond)
+					mu.Lock()
+					if kind == "pointer_moved" {
+						px += 50
+					} else {
+						inFocus = false
+					}
+					mu.Unlock()
+				}()
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("completed drag must stay succeeded when user acts during settle, got: %v", err)
+			}
+			if !userActive {
+				t.Fatal("expected userActive to be set so tab restore is also skipped")
+			}
+			if warpCalls != 0 || restoreCalls != 0 || guardCalls != 0 {
+				t.Fatalf("post-release restore disturbed user during settle: warp=%d restore=%d guard=%d", warpCalls, restoreCalls, guardCalls)
 			}
 		})
 	}

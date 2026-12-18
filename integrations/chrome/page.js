@@ -713,7 +713,7 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
       if (dropErr) {
         if (over) fire(over, DragEvent, "dragleave", drag(last));
         fire(source, DragEvent, "dragend", drag(last));
-        return dropErr;
+        return { error: "drag_changed", message: `${dropErr.message}; the drag had already started and was cancelled before release — check the page before retrying` };
       }
       fire(over, DragEvent, "drop", drag(last));
     } else if (over) fire(over, DragEvent, "dragleave", drag(last));
@@ -726,7 +726,7 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
     if (dropErr) {
       fire(captor() ?? target, PointerEvent, "pointercancel", pointer(last, 0));
       fire(document, MouseEvent, "mouseup", mouse(first, 0));
-      return dropErr;
+      return { error: "drag_changed", message: `${dropErr.message}; the drag had already started and was cancelled before release — check the page before retrying` };
     }
   }
   const at = captor() ?? under(last);
