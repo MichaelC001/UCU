@@ -60,10 +60,14 @@ func (e *Engine) inForeground(t target, points [][2]float64, fn func() error) er
 		}
 		return 0, true
 	}
+	arriving := t.whileArriving
+	if arriving == nil {
+		arriving = t.beforeFront
+	}
 	at, ok := arrived()
 	for deadline := time.Now().Add(2500 * time.Millisecond); !ok && time.Now().Before(deadline); at, ok = arrived() {
-		if t.beforeFront != nil {
-			if err := t.beforeFront(); err != nil {
+		if arriving != nil {
+			if err := arriving(); err != nil {
 				fgRestoreAfter(prev, t)
 				return fmt.Errorf("%w; nothing was sent", err)
 			}
@@ -311,6 +315,9 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 	// click on the username row.
 	sent := false
 	frontDeadline := time.Now().Add(dialogFrontWait)
+	frameMatches := func(x, y, w, h, rx, ry, rw, rh float64) bool {
+		return math.Abs(x-rx) <= 0.5 && math.Abs(y-ry) <= 0.5 && math.Abs(w-rw) <= 0.5 && math.Abs(h-rh) <= 0.5
+	}
 	dialogStill := func() error {
 		if err := e.ended(); err != nil {
 			return err
@@ -319,7 +326,7 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 			return nil
 		}
 		x, y, w, h, ok := windowFrame(d.PID, d.Window)
-		if !ok || math.Abs(x-d.X) > 0.5 || math.Abs(y-d.Y) > 0.5 || math.Abs(w-d.W) > 0.5 || math.Abs(h-d.H) > 0.5 {
+		if !ok || !frameMatches(x, y, w, h, d.X, d.Y, d.W, d.H) {
 			if !sent {
 				return control.ErrDialogMoved
 			}
@@ -336,7 +343,39 @@ func (e *Engine) RealInputToDialog(d platform.SysDialog, points [][2]float64, pa
 		}
 		return nil
 	}
-	t := target{ended: dialogStill, beforeFront: beforeDialog, app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
+	// While activating a dialog on another desktop, macOS slides its window frame across the
+	// screen before it settles. Ignore changing frames during the slide, but once the frame
+	// stays settled at a shifted position (2 consecutive matching polls), report ErrDialogMoved
+	// immediately instead of waiting for the full arrival timeout.
+	var lastX, lastY, lastW, lastH float64
+	sameShift := 0
+	whileDialogArriving := func() error {
+		if err := e.ended(); err != nil {
+			return err
+		}
+		if time.Now().After(frontDeadline) {
+			return errors.New("timed out waiting for foreground input")
+		}
+		if d.Window == 0 {
+			return nil
+		}
+		x, y, w, h, ok := windowFrame(d.PID, d.Window)
+		if !ok || frameMatches(x, y, w, h, d.X, d.Y, d.W, d.H) {
+			sameShift = 0
+			return nil
+		}
+		if sameShift > 0 && frameMatches(x, y, w, h, lastX, lastY, lastW, lastH) {
+			sameShift++
+			if sameShift >= 2 {
+				return control.ErrDialogMoved
+			}
+			return nil
+		}
+		lastX, lastY, lastW, lastH = x, y, w, h
+		sameShift = 1
+		return nil
+	}
+	t := target{ended: dialogStill, beforeFront: beforeDialog, whileArriving: whileDialogArriving, app: platform.App{PID: d.PID, Name: d.Owner}, win: platform.Window{ID: d.Window, X: d.X, Y: d.Y, W: d.W, H: d.H}}
 	return e.inForeground(t, points, func() error {
 		for i, p := range points {
 			if err := dialogStill(); err != nil {

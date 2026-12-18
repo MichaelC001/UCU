@@ -63,7 +63,8 @@ type target struct {
 	win           platform.Window
 	view          View
 	ended         func() error
-	beforeFront   func() error // checked while acquiring foreground and before input begins (RealInputToDialog)
+	beforeFront   func() error // checked while acquiring foreground and once arrived before input begins (RealInputToDialog)
+	whileArriving func() error // optional check during post-activate arrival wait (tolerates space-slide animation)
 	beforeRelease func() error // checked right before mouse-up on a drag
 	userActive    *bool        // set by inForeground when user took over or acted during settle
 	presses       *pressGuard

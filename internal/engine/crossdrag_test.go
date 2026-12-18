@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1564,4 +1565,139 @@ func TestCrossDragDisappearedElementNotReplacedBySameNameControl(t *testing.T) {
 	if err := e.runCrossDrag("s1", src, dst, guards, 100, 100, 600, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress); !errors.Is(err, errMoved) || dropped || !retreated {
 		t.Fatalf("destination gone before drop: err=%v dropped=%v retreated=%v, want errMoved with Retreat and dropped=false", err, dropped, retreated)
 	}
+}
+
+// TestCrossDragPointerLagAndLateralTakeover verifies:
+// 1. When the WindowServer pointer readout lags one step behind posted drag events on a long
+//    cross-window drag (step distance > 8 pt), the pointer still lies on the recent drag
+//    segment and is NOT misclassified as user takeover.
+// 2. When the user actually pulls the pointer laterally off the drag path (>= 8 pt) or holds
+//    it back while the drag moves on, takeover IS still caught cleanly without Escape/warp/restore.
+func TestCrossDragPointerLagAndLateralTakeover(t *testing.T) {
+	src := target{app: platform.App{PID: 101, Name: "Source"}, win: platform.Window{ID: 11, X: 0, Y: 0, W: 400, H: 400}}
+	dst := target{app: platform.App{PID: 202, Name: "Dest"}, win: platform.Window{ID: 22, X: 500, Y: 0, W: 400, H: 400}}
+
+	origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr := crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens
+	origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove := crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor
+	origPlace, origStays, origThere, origApart, origInt := placePointer, keyboardStays, windowThere, windowApart, interrupted
+	t.Cleanup(func() {
+		crossActivate, crossPointIn, crossHIDPress, crossHIDCombo, crossMouseLoc, crossWarpMouse, crossReleaseMods, crossScreens = origAct, origPt, origPress, origCombo, origLoc, origWarp, origRel, origScr
+		crossKeysOnlyTo, crossAdminHolds, crossFrontmostPID, crossSameApp, crossKeyboardIn, crossUserFront, crossRestore, crossLockFront, crossSettleDelay, crossMoveCursor = origKeys, origAdm, origFr, origSame, origKB, origUF, origRest, origLock, origDelay, origMove
+		placePointer, keyboardStays, windowThere, windowApart, interrupted = origPlace, origStays, origThere, origApart, origInt
+	})
+
+	setup := func(t *testing.T) (*float64, *float64, *atomic.Int32, *atomic.Int32, *atomic.Int32) {
+		t.Helper()
+		mx, my := 100.0, 100.0
+		var escapes, warps, restores atomic.Int32
+		crossSettleDelay = 0
+		crossActivate = func(int, uint32) error { return nil }
+		crossPointIn = func(int, uint32, float64, float64) bool { return true }
+		crossHIDCombo = func(key int, _ uint64) {
+			if key == platform.KeyEscape {
+				escapes.Add(1)
+			}
+		}
+		crossMouseLoc = func() (float64, float64) { return mx, my }
+		crossWarpMouse = func(x, y float64) { warps.Add(1); mx, my = x, y }
+		crossReleaseMods = func() {}
+		crossScreens = func() ([]platform.Screen, error) { return []platform.Screen{{X: 0, Y: 0, W: 1600, H: 1000, Scale: 1}}, nil }
+		crossKeysOnlyTo = func(int) func() { return func() {} }
+		crossAdminHolds = func() error { return nil }
+		crossFrontmostPID = func() int { return src.app.PID }
+		crossSameApp = func(a, b int) bool { return a == b }
+		crossKeyboardIn = func(pid int, _ uint32) bool { return pid == src.app.PID }
+		crossUserFront = func(int) front { return front{pid: 999} }
+		crossRestore = func(front) { restores.Add(1) }
+		crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
+		crossMoveCursor = func(*Engine, string, float64, float64, uint32) {}
+		placePointer = func(x, y float64) { mx, my = x, y }
+		keyboardStays = func(int, uint32) bool { return true }
+		windowThere = func(x, _ float64) uint32 {
+			if x < 450 {
+				return src.win.ID
+			}
+			return dst.win.ID
+		}
+		windowApart = func(t target, other uint32) bool { return other != t.win.ID }
+		interrupted = func() bool { return false }
+		return &mx, &my, &escapes, &warps, &restores
+	}
+
+	t.Run("one-step WindowServer pointer lag on long drag completes", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		completed := false
+		maxLag := 0.0
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			for i := range pts {
+				// Simulate macOS WindowServer pointer location lagging one step behind the
+				// previously posted drag event (at pts[i-2] while pts[i-1] was just posted).
+				if i >= 2 {
+					*mx, *my = pts[i-2].X, pts[i-2].Y
+					if d := math.Hypot(pts[i-1].X-pts[i-2].X, pts[i-1].Y-pts[i-2].Y); d > maxLag {
+						maxLag = d
+					}
+				}
+				if err := before(i); err != nil {
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			// After dropPause dwell at the destination, the real pointer has caught up to the end.
+			*mx, *my = pts[len(pts)-1].X, pts[len(pts)-1].Y
+			if err := before(len(pts)); err != nil {
+				return platform.UnwrapRetreat(err)
+			}
+			completed = true
+			return nil
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		if err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress); err != nil {
+			t.Fatalf("lagging pointer on long drag (max step %.1f pt) falsely aborted: %v", maxLag, err)
+		}
+		if !completed || maxLag < 15 {
+			t.Fatalf("completed=%v maxLag=%.1f (expected completed=true with step > 15 pt)", completed, maxLag)
+		}
+		if escapes.Load() != 0 || warps.Load() != 1 || restores.Load() != 1 {
+			t.Fatalf("escapes=%d warps=%d restores=%d, want 0/1/1", escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
+
+	t.Run("user pulls pointer laterally off drag path stops cleanly", func(t *testing.T) {
+		mx, my, escapes, warps, restores := setup(t)
+		var retreated bool
+		stoppedAt := -1
+		crossHIDPress = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+			mid := len(pts) / 2
+			for i := range pts {
+				if i == mid {
+					// User pulls pointer 14 pt laterally off the path.
+					*mx, *my = pts[i-1].X, pts[i-1].Y+14
+				} else if i >= 2 {
+					*mx, *my = pts[i-2].X, pts[i-2].Y
+				}
+				if err := before(i); err != nil {
+					stoppedAt = i
+					retreated = platform.IsRetreat(err)
+					return platform.UnwrapRetreat(err)
+				}
+			}
+			return before(len(pts))
+		}
+		e := New(nil)
+		e.cursor = false
+		var outPress press
+		err := e.runCrossDrag("s1", src, dst, crossDragGuards{}, 100, 100, 660, 100, pathOpts{dropPause: 0.25}, 0, func() error { return nil }, &outPress)
+		if !errors.Is(err, errDragTakeover) {
+			t.Fatalf("lateral user pull: err=%v, want errDragTakeover", err)
+		}
+		if stoppedAt != len(outPress.pts)/2 {
+			t.Fatalf("stoppedAt=%d, want immediate stop at mid=%d", stoppedAt, len(outPress.pts)/2)
+		}
+		if retreated || escapes.Load() != 0 || warps.Load() != 0 || restores.Load() != 0 {
+			t.Fatalf("after takeover: retreated=%v escapes=%d warps=%d restores=%d (all must be false/0)",
+				retreated, escapes.Load(), warps.Load(), restores.Load())
+		}
+	})
 }

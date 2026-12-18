@@ -513,6 +513,101 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 			t.Fatalf("timeout result: err=%v beforeSend=%d elapsed=%v", err, beforeSends, time.Since(start))
 		}
 	})
+
+	// Switching to a dialog on another desktop slides its CGWindowBounds across the screen for
+	// ~0.5-1 s before settling at its real coordinates: sliding frames must not abort as moved,
+	// while a dialog that settles at a shifted position (e.g. +37 pt) must still return ErrDialogMoved.
+	t.Run("other-space slide animation settles back at original frame", func(t *testing.T) {
+		userIdle = func() float64 { return 2.0 }
+		slideFrames := []float64{-1200, -600, -100}
+		activated := false
+		poll := 0
+		fgActivate = func(int, uint32) error { activated = true; return nil }
+		fgKeyboardIn = func(int, uint32) bool { return activated && poll >= len(slideFrames) }
+		windowFrame = func(int, uint32) (float64, float64, float64, float64, bool) {
+			if !activated {
+				return d.X, d.Y, d.W, d.H, true
+			}
+			if poll < len(slideFrames) {
+				x := slideFrames[poll]
+				poll++
+				return x, d.Y, d.W, d.H, true
+			}
+			return d.X, d.Y, d.W, d.H, true
+		}
+		fgPointIn = func(_ int, _ uint32, _, _ float64) bool { return activated && poll >= len(slideFrames) }
+		frontTakes = func(target, float64, float64) bool { return true }
+		windowThere = func(float64, float64) uint32 { return d.Window }
+		px, py := 0.0, 0.0
+		placePointer = func(x, y float64) { px, py = x, y }
+		pointerNow = func() (float64, float64) { return px, py }
+		clicks, keys, beforeSends := 0, 0, 0
+		hidClick = func(float64, float64, int, int) { clicks++ }
+		hidCombo = func(int, uint64) { keys++ }
+
+		err := New(nil).RealInputToDialog(d, [][2]float64{{d.FieldX, d.FieldY}, submit}, "secret", func() { beforeSends++ })
+		if err != nil || clicks != 2 || keys != 7 || beforeSends != 1 {
+			t.Fatalf("cross-space slide then settle: err=%v clicks=%d keys=%d beforeSend=%d, want nil/2/7/1", err, clicks, keys, beforeSends)
+		}
+	})
+
+	t.Run("other-space slide settles shifted 37pt still reports ErrDialogMoved", func(t *testing.T) {
+		userIdle = func() float64 { return 2.0 }
+		slideFrames := []float64{-1200, -600}
+		activated := false
+		poll := 0
+		fgActivate = func(int, uint32) error { activated = true; return nil }
+		fgKeyboardIn = func(int, uint32) bool { return activated && poll >= len(slideFrames) }
+		windowFrame = func(int, uint32) (float64, float64, float64, float64, bool) {
+			if !activated {
+				return d.X, d.Y, d.W, d.H, true
+			}
+			if poll < len(slideFrames) {
+				x := slideFrames[poll]
+				poll++
+				return x, d.Y, d.W, d.H, true
+			}
+			// Settled on the other space, but 37 pt lower than recorded.
+			return d.X, d.Y + 37, d.W, d.H, true
+		}
+		fgPointIn = func(_ int, _ uint32, _, _ float64) bool { return activated && poll >= len(slideFrames) }
+		frontTakes = func(target, float64, float64) bool { return true }
+		windowThere = func(float64, float64) uint32 { return d.Window }
+		clicks, keys, beforeSends := 0, 0, 0
+		hidClick = func(float64, float64, int, int) { clicks++ }
+		hidCombo = func(int, uint64) { keys++ }
+
+		err := New(nil).RealInputToDialog(d, [][2]float64{{d.FieldX, d.FieldY}, submit}, "secret", func() { beforeSends++ })
+		if !errors.Is(err, control.ErrDialogMoved) || clicks != 0 || keys != 0 || beforeSends != 0 {
+			t.Fatalf("cross-space slide settled shifted: err=%v clicks=%d keys=%d beforeSend=%d, want ErrDialogMoved and 0/0/0", err, clicks, keys, beforeSends)
+		}
+	})
+
+	t.Run("other-space slide settles shifted outside old point aborts promptly", func(t *testing.T) {
+		userIdle = func() float64 { return 2.0 }
+		slideFrames := []float64{-1200, -600}
+		activated := false
+		poll := 0
+		fgActivate = func(int, uint32) error { activated = true; return nil }
+		fgKeyboardIn = func(int, uint32) bool { return false }
+		windowFrame = func(int, uint32) (float64, float64, float64, float64, bool) {
+			if !activated {
+				return d.X, d.Y, d.W, d.H, true
+			}
+			if poll < len(slideFrames) {
+				x := slideFrames[poll]
+				poll++
+				return x, d.Y, d.W, d.H, true
+			}
+			return d.X + 400, d.Y, d.W, d.H, true
+		}
+		fgPointIn = func(int, uint32, float64, float64) bool { return false }
+		start := time.Now()
+		err := New(nil).RealInputToDialog(d, [][2]float64{{d.FieldX, d.FieldY}, submit}, "secret", nil)
+		if !errors.Is(err, control.ErrDialogMoved) || time.Since(start) > time.Second {
+			t.Fatalf("settled shifted outside old point: err=%v elapsed=%v, want prompt ErrDialogMoved", err, time.Since(start))
+		}
+	})
 }
 
 // inForeground must not call t.ended before activating the window: webPressWindow stores

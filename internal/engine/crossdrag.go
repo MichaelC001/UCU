@@ -755,7 +755,7 @@ func (e *Engine) runCrossDrag(
 		return errDragTakeover
 	}
 
-	userTookOver := func(ex, ey float64, checkKB bool) bool {
+	userTookOver := func(i int, checkKB bool) bool {
 		if interrupted() || !frontAllowed() {
 			return true
 		}
@@ -763,16 +763,16 @@ func (e *Engine) runCrossDrag(
 			return true
 		}
 		px, py := crossMouseLoc()
-		return math.Hypot(px-ex, py-ey) >= 8
+		return pointerOffDragPath(px, py, p.pts, i, x1, y1)
 	}
 
-	cancelProgrammatic := func(cause error, i int, ex, ey float64) error {
-		if userTookOver(ex, ey, i == 0) {
+	cancelProgrammatic := func(cause error, i int) error {
+		if userTookOver(i, i == 0) {
 			return errDragTakeover
 		}
 		if i > 0 {
 			stopTap()
-			if userTookOver(ex, ey, false) {
+			if userTookOver(i, false) {
 				return errDragTakeover
 			}
 			crossHIDCombo(platform.KeyEscape, 0)
@@ -786,40 +786,30 @@ func (e *Engine) runCrossDrag(
 	e.cursorPress(session, p)
 	placePointer(x1, y1)
 	err = crossHIDPress(p.pts, p.up, 0, flags, func(i int) error {
-		var ex, ey float64
-		switch {
-		case i == 0:
-			ex, ey = x1, y1
-		case i < len(p.pts):
-			ex, ey = p.pts[i-1].X, p.pts[i-1].Y
-		default:
-			last := p.pts[len(p.pts)-1]
-			ex, ey = last.X, last.Y
-		}
-		if userTookOver(ex, ey, i == 0) {
+		if userTookOver(i, i == 0) {
 			return errDragTakeover
 		}
 		if err := crossEnded(); err != nil {
-			return cancelProgrammatic(err, i, ex, ey)
+			return cancelProgrammatic(err, i)
 		}
 		if i == 0 {
 			if !crossPointIn(src.app.PID, src.win.ID, x1, y1) || src.checkWindow(x1, y1) != nil {
-				return cancelProgrammatic(errCovered, i, ex, ey)
+				return cancelProgrammatic(errCovered, i)
 			}
 			if !dstVisible() {
-				return cancelProgrammatic(errCovered, i, ex, ey)
+				return cancelProgrammatic(errCovered, i)
 			}
 			if guards.checkSrc != nil {
 				if err := guards.checkSrc(); err != nil {
-					return cancelProgrammatic(err, i, ex, ey)
+					return cancelProgrammatic(err, i)
 				}
 			}
 			if guards.checkDst != nil {
 				if err := guards.checkDst(); err != nil {
-					return cancelProgrammatic(err, i, ex, ey)
+					return cancelProgrammatic(err, i)
 				}
 			}
-			if userTookOver(ex, ey, true) {
+			if userTookOver(i, true) {
 				return errDragTakeover
 			}
 			return nil
@@ -828,14 +818,14 @@ func (e *Engine) runCrossDrag(
 		// drop target is still uncovered and unchanged so nothing drops onto a wrong window or item.
 		if i == len(p.pts)-1 || i == len(p.pts) {
 			if !dstVisible() {
-				return cancelProgrammatic(errCovered, i, ex, ey)
+				return cancelProgrammatic(errCovered, i)
 			}
 			if guards.checkDst != nil {
 				if err := guards.checkDst(); err != nil {
-					return cancelProgrammatic(err, i, ex, ey)
+					return cancelProgrammatic(err, i)
 				}
 			}
-			if userTookOver(ex, ey, false) {
+			if userTookOver(i, false) {
 				return errDragTakeover
 			}
 		}
@@ -858,6 +848,47 @@ func (e *Engine) runCrossDrag(
 	restoreFront()
 	crossWarpMouse(mx, my)
 	return err
+}
+
+// distToSegment is the Euclidean distance from (px, py) to segment (ax, ay)-(bx, by).
+func distToSegment(px, py, ax, ay, bx, by float64) float64 {
+	dx, dy := bx-ax, by-ay
+	l2 := dx*dx + dy*dy
+	if l2 == 0 {
+		return math.Hypot(px-ax, py-ay)
+	}
+	t := ((px-ax)*dx + (py-ay)*dy) / l2
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
+}
+
+// pointerOffDragPath reports whether the real pointer (px, py) has left UCU's recent drag
+// trajectory by 8 pt or more. Stationary checkpoints (i == 0 before press, i == 1 right after
+// mouse-down, and i >= len(pts) after the final drop dwell) compare directly to the expected
+// point; mid-drag steps (2 <= i < len(pts)) compare against the last two posted segments so a
+// 1-2 step WindowServer readout lag on long drags does not trigger false user takeover while a
+// lateral pull or held-back pointer still stops cleanly.
+func pointerOffDragPath(px, py float64, pts []platform.PathPoint, i int, x1, y1 float64) bool {
+	switch {
+	case i == 0 || len(pts) == 0:
+		return math.Hypot(px-x1, py-y1) >= 8
+	case i == 1:
+		return math.Hypot(px-pts[0].X, py-pts[0].Y) >= 8
+	case i >= len(pts):
+		last := pts[len(pts)-1]
+		return math.Hypot(px-last.X, py-last.Y) >= 8
+	}
+	minDist := math.Inf(1)
+	for k := max(1, i-2); k <= i-1; k++ {
+		if d := distToSegment(px, py, pts[k-1].X, pts[k-1].Y, pts[k].X, pts[k].Y); d < minDist {
+			minDist = d
+		}
+	}
+	return minDist >= 8
 }
 
 func (e *Engine) crossDragReport(
