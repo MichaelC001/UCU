@@ -204,10 +204,10 @@ func (t Target) AXPerform(id int, action string) error {
 	c, free := cstr(action)
 	defer free()
 	var cerr *C.char
-	start := time.Now()
 	if err := t.check(); err != nil {
 		return err
 	}
+	start := time.Now()
 	if C.ucu_ax_perform(C.int(pid), C.uint32_t(wid), C.int(id), c, &cerr) == 0 {
 		return unanswered(takeError(cerr, "action failed"), start)
 	}
@@ -263,10 +263,10 @@ func (t Target) AXMenu(path []string) error {
 	c, free := cstr(string(b))
 	defer free()
 	var cerr *C.char
-	start := time.Now()
 	if err := t.check(); err != nil {
 		return err
 	}
+	start := time.Now()
 	switch C.ucu_ax_menu(C.int(pid), c, &cerr) {
 	case 0:
 		return unanswered(takeError(cerr, "menu command failed"), start)

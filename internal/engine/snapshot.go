@@ -334,10 +334,12 @@ func (o *observation) followWindows(opt stateOpts) {
 			}
 		}
 		o.t, o.closed, o.snap, o.axErr = other, true, snap, nil
+		noteRead(other)
 		o.notes = append(o.notes, fmt.Sprintf("The window worked in is closed; this is window %d %q, in front now.", front.ID, front.Title))
 	case had:
 	case snap != nil && len(snap.Nodes) > 0:
 		o.opened = &observation{t: other, snap: snap}
+		noteRead(other)
 		p.listed = front.ID
 		withoutSheet(o.snap, front)
 	default:

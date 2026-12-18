@@ -65,6 +65,7 @@
 "Deny an App" = "禁止某个应用";
 "Deny" = "禁止";
 "Choose an app no agent may see or use." = "选择一个应用，所有智能体都不能查看或操作它。";
+"Programs" = "程序";
 "Add a Website" = "添加网站";
 "Add" = "添加";
 "Website or domain" = "网址或域名";

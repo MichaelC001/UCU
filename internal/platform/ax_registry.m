@@ -172,13 +172,26 @@ BOOL ucu_enable_web_accessibility(int pid, AXUIElementRef app) {
     NSString *key = ucu_process_key(pid);
     NSMutableDictionary *state = ucu_web_state();
     @synchronized(state) {
-        if (state[key]) return NO;
-        state[key] = NSNull.null;
+        id cur = state[key];
+        if (cur == NSNull.null || [cur isKindOfClass:NSDate.class]) return NO;
+        if ([cur isKindOfClass:NSNumber.class] &&
+            CFAbsoluteTimeGetCurrent() - [cur doubleValue] < 2.0) {
+            return NO;
+        }
     }
-    if (!ucu_app_is_chromium(pid)) return NO;
-    @synchronized(state) { state[key] = [NSDate date]; }
+    if (!ucu_app_is_chromium(pid)) {
+        @synchronized(state) { state[key] = NSNull.null; }
+        return NO;
+    }
     AXError e = AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
     if (e != kAXErrorSuccess)
-        AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
-    return YES;
+        e = AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+    @synchronized(state) {
+        if (e == kAXErrorSuccess) {
+            state[key] = [NSDate date];
+        } else {
+            state[key] = @(CFAbsoluteTimeGetCurrent());
+        }
+    }
+    return e == kAXErrorSuccess;
 }

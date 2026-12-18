@@ -403,7 +403,7 @@ func denyApp() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: parent, Title: tr("Choose an app no agent may see or use."), ButtonLabel: tr("Deny"),
-			DefaultPath: `C:\Program Files`, Filters: []mygo.FileFilter{{Name: "Programs", Extensions: []string{"exe"}}},
+			DefaultPath: `C:\Program Files`, Filters: []mygo.FileFilter{{Name: tr("Programs"), Extensions: []string{"exe"}}},
 		})
 		if err != nil || len(paths) == 0 {
 			return

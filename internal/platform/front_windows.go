@@ -316,14 +316,16 @@ func shielded(h hwnd, f func() error) error {
 		return f()
 	}
 	disable := root.enabled()
+	var beforeDialogs []hwnd
 	if disable {
+		beforeDialogs = ownedModalDialogs(root)
 		procEnableWindow.Call(uintptr(root), 0)
 	}
 	debugf("call on %s begins (disabled %v)", root.class(), disable)
 	mayFlash(root)
 	err := f()
 	mayFlash(root)
-	if disable {
+	if disable && !hasNewOwnedModalDialog(root, beforeDialogs) {
 		procEnableWindow.Call(uintptr(root), 1)
 	}
 	debugf("call on %s ends: %v", root.class(), err)
@@ -335,4 +337,32 @@ func shielded(h hwnd, f func() error) error {
 		debugf("made again with %s enabled: %v", root.class(), err)
 	}
 	return err
+}
+
+// ownedModalDialogs returns visible, enabled owned dialog windows of root (e.g. Save As).
+// If f opens one while root was temporarily disabled, re-enabling root would break modality.
+func ownedModalDialogs(root hwnd) []hwnd {
+	var out []hwnd
+	for w := range topWindows() {
+		if w == root || !w.visible() || !w.enabled() || w.owner() != root {
+			continue
+		}
+		ex := w.exStyle()
+		if ex&(wsExNoActivate|wsExToolWindow) != 0 {
+			continue
+		}
+		if w.style()&wsCaption != 0 || w.class() == "#32770" {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func hasNewOwnedModalDialog(root hwnd, before []hwnd) bool {
+	for _, w := range ownedModalDialogs(root) {
+		if !slices.Contains(before, w) {
+			return true
+		}
+	}
+	return false
 }

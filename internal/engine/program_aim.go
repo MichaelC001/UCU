@@ -173,7 +173,9 @@ func (a *aim) fits(n platform.Node) bool {
 	if a.ID != 0 && a.ID != n.ID {
 		return false
 	}
-	if r := strings.ToLower(strings.TrimSpace(a.Role)); r != "" && roleName(n) != r && !(r == "row" && itemRole != "" && n.Role == itemRole) {
+	if r := strings.ToLower(strings.TrimSpace(a.Role)); r != "" && roleName(n) != r &&
+		!(r == "row" && itemRole != "" && n.Role == itemRole) &&
+		!(r == "switch" && n.Web && n.Role == "AXCheckBox") {
 		if own := strings.ToLower(n.Role); !a.native || own != r && own != "ax"+r {
 			return false
 		}

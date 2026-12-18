@@ -28,9 +28,10 @@ type webRun struct {
 	opened   int                 // of browser_open
 	window   uint32              // of browser_show
 	scrolled *browser.Scrolled
-	items    map[int]browser.Item
-	rowText  map[int]string // what the rows elements are in show
-	rows     []browser.Row
+	items     map[int]browser.Item
+	rowText   map[int]string // what the rows elements are in show
+	rows      []browser.Row
+	rowWithin map[int]int // row element id -> container id used when reading it
 }
 
 func (w *webRun) did(d webDone) { w.actedAt, w.settled, w.done = time.Now(), d.in.TabID == 0, d }
@@ -70,7 +71,16 @@ func (e *Engine) webLook(session string, a webLookArgs) Result {
 		var whole browser.Whole
 		if err == nil {
 			if rows {
-				nodes, whole, err = e.rowNodes(session, at, 0)
+				within := 0
+				if a.Aim != nil && a.Aim.ID != 0 {
+					within = p.web.rowWithin[a.Aim.ID]
+				}
+				if within != 0 {
+					at, err = e.webFrameRead(session, at, within)
+				}
+				if err == nil {
+					nodes, whole, err = e.rowNodes(session, at, within)
+				}
 				a.cells = map[int][]string{}
 				for _, r := range p.web.rows {
 					a.cells[r.ID] = r.Cells
@@ -272,8 +282,12 @@ func (e *Engine) rowNodes(session string, at browser.At, within int) ([]platform
 	}
 	e.prog.web.rows = rows
 	e.prog.web.items = nil
+	if e.prog.web.rowWithin == nil {
+		e.prog.web.rowWithin = map[int]int{}
+	}
 	nodes := make([]platform.Node, len(rows))
 	for i, r := range rows {
+		e.prog.web.rowWithin[r.ID] = within
 		nodes[i] = platform.Node{ID: r.ID, Role: "AXRow", Label: webRowName(r), X: r.X, Y: r.Y, W: 1, H: 1, Web: true, Selected: r.Selected, Actions: []string{"AXPress"}}
 	}
 	return nodes, whole, nil

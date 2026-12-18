@@ -479,6 +479,9 @@ func (r *axRegistry) idFor(key string, el *comObject, keep map[int]*comObject) i
 			r.ids[key] = id
 		}
 	}
+	if prev := keep[id]; prev != nil && prev != el {
+		prev.release()
+	}
 	keep[id] = el
 	return id
 }
@@ -556,6 +559,7 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 		// Chromium lists its own buttons at once and the page a moment later: it makes that
 		// tree only once somebody reads the window (Chrome 158: within a second, 2026-12-12).
 		first, before, visited := !reg.read[win] && !win.iconic(), len(w.nodes), w.visited
+		wasTrunc, wasDeep := w.truncated, w.tooDeep
 		page := win == h && maxDepth == 0 && (hidden || first && win.chromium() && win.owner() == 0)
 		limit := 1500 * time.Millisecond
 		if page {
@@ -575,7 +579,7 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 				break
 			}
 			w.drop(before)
-			w.visited = visited
+			w.visited, w.truncated, w.tooDeep = visited, wasTrunc, wasDeep
 			time.Sleep(150 * time.Millisecond)
 		}
 		reg.read[win] = true
@@ -1003,11 +1007,14 @@ func AXSuggestionOf(pid int, wid uint32, at, field int) int {
 	if hr := input.call(elGetCurrentControllerFor, uintptr(unsafe.Pointer(&lists))); !failed(hr) && lists != nil {
 		defer lists.release()
 		x, y := option.X+option.W/2, option.Y+option.H/2
-		for _, el := range elements(lists) {
+		all := elements(lists)
+		for i, el := range all {
 			if cached, err := c.cache(el, c.element); err == nil {
 				if p := readProps(cached); x >= p.x && x <= p.x+p.w && y >= p.y && y <= p.y+p.h {
 					cached.release()
-					el.release()
+					for _, rest := range all[i:] {
+						rest.release()
+					}
 					return 1
 				}
 				cached.release()

@@ -89,8 +89,7 @@ type mappedSubresource struct {
 
 var wgc struct {
 	sync.Mutex // the device context serves one capture at a time
-	once       sync.Once
-	err        error
+	ready      bool
 	device     *comObject // ID3D11Device
 	context    *comObject // ID3D11DeviceContext
 	rtDevice   *comObject // IDirect3DDevice
@@ -98,37 +97,60 @@ var wgc struct {
 	pools      *comObject // IDirect3D11CaptureFramePoolStatics2
 }
 
-func wgcInit() error {
-	wgc.once.Do(func() {
-		comInit()
-		for _, driver := range []uintptr{d3dDriverHardware, d3dDriverWARP} {
-			hr, _, _ := procD3D11CreateDevice.Call(0, driver, 0, d3dBGRASupport, 0, 0, d3dSDKVersion,
-				uintptr(unsafe.Pointer(&wgc.device)), 0, uintptr(unsafe.Pointer(&wgc.context)))
-			if !failed(hr) {
-				break
-			}
+func wgcResetLocked() {
+	wgc.ready = false
+	for _, o := range []*comObject{wgc.pools, wgc.interop, wgc.rtDevice, wgc.context, wgc.device} {
+		o.release()
+	}
+	wgc.pools, wgc.interop, wgc.rtDevice, wgc.context, wgc.device = nil, nil, nil, nil, nil
+}
+
+func wgcInitLocked() error {
+	if wgc.ready {
+		return nil
+	}
+	wgcResetLocked()
+	comInit()
+	for _, driver := range []uintptr{d3dDriverHardware, d3dDriverWARP} {
+		hr, _, _ := procD3D11CreateDevice.Call(0, driver, 0, d3dBGRASupport, 0, 0, d3dSDKVersion,
+			uintptr(unsafe.Pointer(&wgc.device)), 0, uintptr(unsafe.Pointer(&wgc.context)))
+		if !failed(hr) {
+			break
 		}
-		if wgc.device == nil {
-			wgc.err = errors.New("no Direct3D device for window capture")
-			return
-		}
-		dxgi := wgc.device.queryInterface(&iidDXGIDevice)
-		var insp *comObject
-		hr, _, _ := procCreateDirect3D11DeviceFromDXGIDevice.Call(uintptr(unsafe.Pointer(dxgi)), uintptr(unsafe.Pointer(&insp)))
-		dxgi.release()
-		if failed(hr) || insp == nil {
-			wgc.err = hrError("wrapping the Direct3D device", hr)
-			return
-		}
-		wgc.rtDevice = insp.queryInterface(&iidDirect3DDevice)
-		insp.release()
-		wgc.interop = activationFactory("Windows.Graphics.Capture.GraphicsCaptureItem", &iidCaptureItemInterop)
-		wgc.pools = activationFactory("Windows.Graphics.Capture.Direct3D11CaptureFramePool", &iidFramePoolStatics2)
-		if wgc.rtDevice == nil || wgc.interop == nil || wgc.pools == nil {
-			wgc.err = errors.New("window capture is not available on this Windows")
-		}
-	})
-	return wgc.err
+	}
+	if wgc.device == nil {
+		wgcResetLocked()
+		return errors.New("no Direct3D device for window capture")
+	}
+	dxgi := wgc.device.queryInterface(&iidDXGIDevice)
+	var insp *comObject
+	hr, _, _ := procCreateDirect3D11DeviceFromDXGIDevice.Call(uintptr(unsafe.Pointer(dxgi)), uintptr(unsafe.Pointer(&insp)))
+	dxgi.release()
+	if failed(hr) || insp == nil {
+		wgcResetLocked()
+		return hrError("wrapping the Direct3D device", hr)
+	}
+	wgc.rtDevice = insp.queryInterface(&iidDirect3DDevice)
+	insp.release()
+	wgc.interop = activationFactory("Windows.Graphics.Capture.GraphicsCaptureItem", &iidCaptureItemInterop)
+	wgc.pools = activationFactory("Windows.Graphics.Capture.Direct3D11CaptureFramePool", &iidFramePoolStatics2)
+	if wgc.rtDevice == nil || wgc.interop == nil || wgc.pools == nil {
+		wgcResetLocked()
+		return errors.New("window capture is not available on this Windows")
+	}
+	wgc.ready = true
+	return nil
+}
+
+func wgcDeviceLost(hr uintptr) bool {
+	switch uint32(hr) {
+	case 0x887A0005, // DXGI_ERROR_DEVICE_REMOVED
+		0x887A0006, // DXGI_ERROR_DEVICE_HUNG
+		0x887A0007, // DXGI_ERROR_DEVICE_RESET
+		0x887A0020: // DXGI_ERROR_DRIVER_INTERNAL_ERROR
+		return true
+	}
+	return false
 }
 
 func activationFactory(class string, iid *windows.GUID) *comObject {
@@ -159,37 +181,49 @@ func closeAndRelease(o *comObject) {
 
 // wgcCapture returns the window's composed picture as top-down BGRA rows, and its size.
 // The capture runs without the yellow border, so only Windows versions that allow that
-// (Windows 11) use it.
+// (Windows 11) use it. If the Direct3D device is lost (sleep/resume or driver reset), the
+// device is recreated once.
 func wgcCapture(h hwnd) ([]byte, int, int, error) {
-	if err := wgcInit(); err != nil {
-		return nil, 0, 0, err
-	}
 	wgc.Lock()
 	defer wgc.Unlock()
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := wgcInitLocked(); err != nil {
+			return nil, 0, 0, err
+		}
+		out, w, ht, hr, err := wgcCaptureOnce(h)
+		if err == nil || attempt == 1 || !wgcDeviceLost(hr) {
+			return out, w, ht, err
+		}
+		wgcResetLocked()
+	}
+	return nil, 0, 0, errors.New("window capture failed")
+}
+
+func wgcCaptureOnce(h hwnd) ([]byte, int, int, uintptr, error) {
 	var item *comObject
 	if hr := wgc.interop.call(vtCreateForWindow, uintptr(h), uintptr(unsafe.Pointer(&iidCaptureItem)), uintptr(unsafe.Pointer(&item))); failed(hr) || item == nil {
-		return nil, 0, 0, hrError("window capture", hr)
+		return nil, 0, 0, hr, hrError("window capture", hr)
 	}
 	defer item.release()
 	var size [2]int32
 	item.call(vtItemSize, uintptr(unsafe.Pointer(&size)))
 	if size[0] <= 0 || size[1] <= 0 {
-		return nil, 0, 0, errors.New("the window has no picture")
+		return nil, 0, 0, 0, errors.New("the window has no picture")
 	}
 	packed := uintptr(uint32(size[0])) | uintptr(uint32(size[1]))<<32 // SizeInt32 by value
 	var pool *comObject
 	if hr := wgc.pools.call(vtCreateFreeThread, uintptr(unsafe.Pointer(wgc.rtDevice)), pixelFormatBGRA8, 1, packed, uintptr(unsafe.Pointer(&pool))); failed(hr) || pool == nil {
-		return nil, 0, 0, hrError("window capture", hr)
+		return nil, 0, 0, hr, hrError("window capture", hr)
 	}
 	defer closeAndRelease(pool)
 	var session *comObject
 	if hr := pool.call(vtCreateSession, uintptr(unsafe.Pointer(item)), uintptr(unsafe.Pointer(&session))); failed(hr) || session == nil {
-		return nil, 0, 0, hrError("window capture", hr)
+		return nil, 0, 0, hr, hrError("window capture", hr)
 	}
 	defer closeAndRelease(session)
 	s3 := session.queryInterface(&iidCaptureSession3)
 	if s3 == nil {
-		return nil, 0, 0, errors.New("window capture would show a border on this Windows")
+		return nil, 0, 0, 0, errors.New("window capture would show a border on this Windows")
 	}
 	s3.call(vtPutBorderRequired, 0)
 	s3.release()
@@ -198,13 +232,13 @@ func wgcCapture(h hwnd) ([]byte, int, int, error) {
 		s2.release()
 	}
 	if hr := session.call(vtStartCapture); failed(hr) {
-		return nil, 0, 0, hrError("window capture", hr)
+		return nil, 0, 0, hr, hrError("window capture", hr)
 	}
 	var frame *comObject
 	for deadline := time.Now().Add(time.Second); frame == nil; time.Sleep(5 * time.Millisecond) {
 		pool.call(vtTryGetNextFrame, uintptr(unsafe.Pointer(&frame)))
 		if frame == nil && time.Now().After(deadline) {
-			return nil, 0, 0, errors.New("the window sent no picture (it may be on another desktop)")
+			return nil, 0, 0, 0, errors.New("the window sent no picture (it may be on another desktop)")
 		}
 	}
 	defer closeAndRelease(frame)
@@ -213,17 +247,17 @@ func wgcCapture(h hwnd) ([]byte, int, int, error) {
 	var surface *comObject
 	frame.call(vtFrameSurface, uintptr(unsafe.Pointer(&surface)))
 	if surface == nil {
-		return nil, 0, 0, errors.New("the window's picture has no surface")
+		return nil, 0, 0, 0, errors.New("the window's picture has no surface")
 	}
 	defer surface.release()
 	access := surface.queryInterface(&iidDxgiInterfaceAccess)
 	if access == nil {
-		return nil, 0, 0, errors.New("the window's picture cannot be read")
+		return nil, 0, 0, 0, errors.New("the window's picture cannot be read")
 	}
 	defer access.release()
 	var tex *comObject
 	if hr := access.call(vtGetInterface, uintptr(unsafe.Pointer(&iidTexture2D)), uintptr(unsafe.Pointer(&tex))); failed(hr) || tex == nil {
-		return nil, 0, 0, hrError("reading the window's picture", hr)
+		return nil, 0, 0, hr, hrError("reading the window's picture", hr)
 	}
 	defer tex.release()
 	var desc texture2DDesc
@@ -232,22 +266,22 @@ func wgcCapture(h hwnd) ([]byte, int, int, error) {
 	desc.usage, desc.bindFlags, desc.cpuAccess, desc.miscFlags = d3dUsageStaging, 0, d3dCPUAccessRead, 0
 	var staging *comObject
 	if hr := wgc.device.call(vtCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&staging))); failed(hr) || staging == nil {
-		return nil, 0, 0, hrError("reading the window's picture", hr)
+		return nil, 0, 0, hr, hrError("reading the window's picture", hr)
 	}
 	defer staging.release()
 	wgc.context.call(vtCopyResource, uintptr(unsafe.Pointer(staging)), uintptr(unsafe.Pointer(tex)))
 	var m mappedSubresource
 	if hr := wgc.context.call(vtMap, uintptr(unsafe.Pointer(staging)), 0, d3dMapRead, 0, uintptr(unsafe.Pointer(&m))); failed(hr) {
-		return nil, 0, 0, hrError("reading the window's picture", hr)
+		return nil, 0, 0, hr, hrError("reading the window's picture", hr)
 	}
 	defer wgc.context.call(vtUnmap, uintptr(unsafe.Pointer(staging)), 0)
 	w, ht := min(int(content[0]), int(desc.width)), min(int(content[1]), int(desc.height))
 	if w <= 0 || ht <= 0 {
-		return nil, 0, 0, errors.New("the window has no picture")
+		return nil, 0, 0, 0, errors.New("the window has no picture")
 	}
 	out := make([]byte, w*ht*4)
 	for y := 0; y < ht; y++ {
 		copy(out[y*w*4:(y+1)*w*4], unsafe.Slice((*byte)(unsafe.Add(m.data, y*int(m.rowPitch))), w*4))
 	}
-	return out, w, ht, nil
+	return out, w, ht, 0, nil
 }
