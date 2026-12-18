@@ -835,6 +835,8 @@ func TestWebPressWindowAndForegroundCancelBeforeReleaseWhenDropChanges(t *testin
 				if err := before(0); err != nil {
 					return err
 				}
+				last := pts[len(pts)-1]
+				placePointer(last.X, last.Y)
 				mu.Lock()
 				swapped = true
 				mu.Unlock()
@@ -851,6 +853,156 @@ func TestWebPressWindowAndForegroundCancelBeforeReleaseWhenDropChanges(t *testin
 			r := e.webPressIn("s1", 3, webPress{from: 1, dx: 200, dy: 0, mode: mode, reach: true, verb: "Dragged element 1"})
 			if !r.IsError || releaseErr == nil {
 				t.Fatalf("expected drag to be cancelled before release when drop target swapped mid-drag; isError=%v releaseErr=%v text=%s", r.IsError, releaseErr, r.Text)
+			}
+		})
+	}
+}
+
+// If the user switches windows or moves the mouse while a foreground drag waits for the
+// browser's pre-release drop check, release must report errLeft without retreating the
+// user's pointer, regardless of whether the drop check succeeded or found a changed target.
+func TestWebPressForegroundUserTakeoverDuringReleaseCheck(t *testing.T) {
+	origWin, origApps := findBrowserWindow, findBrowserApps
+	origPressFG, origRunFG := pressForeground, runInForeground
+	origTakes, origThere, origOwned, origGets, origMove, origMouse, origStays, origInt := frontTakes, windowThere, windowOwned, inputGets, placePointer, pointerNow, keyboardStays, interrupted
+	origRisky := askRisky
+	t.Cleanup(func() {
+		findBrowserWindow, findBrowserApps = origWin, origApps
+		pressForeground, runInForeground = origPressFG, origRunFG
+		frontTakes, windowThere, windowOwned, inputGets, placePointer, pointerNow, keyboardStays, interrupted = origTakes, origThere, origOwned, origGets, origMove, origMouse, origStays, origInt
+		askRisky = origRisky
+	})
+
+	win := platform.Window{ID: 77, X: 0, Y: 0, W: 900, H: 700, Onscreen: true}
+	findBrowserWindow = func(int, browser.Rect) browserView {
+		return browserView{win: win, ext: browser.Rect{X: 0, Y: 0, W: 900, H: 700}, scale: 1}
+	}
+	findBrowserApps = func() ([]platform.App, error) {
+		return []platform.App{{PID: 0, Name: "Chrome"}}, nil
+	}
+	runInForeground = func(_ *Engine, _ target, _ [][2]float64, fn func() error) error { return fn() }
+	windowThere = func(float64, float64) uint32 { return win.ID }
+	windowOwned = func(int, uint32) bool { return true }
+	inputGets = func(uint32) error { return nil }
+	interrupted = func() bool { return false }
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, _, _ string, _ control.Aside) error {
+		return nil
+	}
+
+	cases := []struct {
+		name       string
+		switchWin  bool
+		moveMouse  bool
+		swapTarget bool
+	}{
+		{"window_switched_drop_changed", true, false, true},
+		{"window_switched_drop_unchanged", true, false, false},
+		{"pointer_moved_drop_changed", false, true, true},
+		{"pointer_moved_drop_unchanged", false, true, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": true}`)
+			e := New(ctl)
+			e.cursor = false
+			e.Browser = browser.NewHub()
+
+			var mu sync.Mutex
+			px, py := 0.0, 0.0
+			inFocus := true
+			inReleaseCheck := false
+
+			placePointer = func(x, y float64) {
+				mu.Lock()
+				px, py = x, y
+				mu.Unlock()
+			}
+			pointerNow = func() (float64, float64) {
+				mu.Lock()
+				defer mu.Unlock()
+				return px, py
+			}
+			keyboardStays = func(int, uint32) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return inFocus
+			}
+			frontTakes = func(target, float64, float64) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return inFocus
+			}
+
+			fakeExtension(t, e.Browser, func(command string) map[string]any {
+				switch command {
+				case "tab":
+					return map[string]any{"tabId": 3, "url": "https://shop.example/list", "origin": "https://shop.example"}
+				case "subject":
+					return map[string]any{"name": "Card", "url": "https://shop.example/list", "kind": "div"}
+				case "show":
+					return map[string]any{"before": 0}
+				case "showBack":
+					return map[string]any{}
+				case "spots":
+					mu.Lock()
+					checking := inReleaseCheck
+					if checking {
+						if tc.switchWin {
+							inFocus = false
+						}
+						if tc.moveMouse {
+							px += 60
+							py += 40
+						}
+					}
+					mu.Unlock()
+					drop := map[string]any{
+						"name": "Delete", "url": "https://shop.example/list", "kind": "button",
+						"to": "https://shop.example/del/1", "about": "Row A", "dropId": 1,
+					}
+					if checking && tc.swapTarget {
+						drop = map[string]any{
+							"name": "Delete", "url": "https://shop.example/list", "kind": "button",
+							"to": "https://shop.example/del/2", "about": "Row B", "dropId": 2,
+						}
+					}
+					return map[string]any{
+						"visible": true, "width": 800, "height": 600, "zoom": 1,
+						"origin": map[string]any{"x": 0, "y": 100},
+						"scale":  map[string]any{"x": 1, "y": 1},
+						"window": map[string]any{"x": 0, "y": 0, "w": 900, "h": 700},
+						"from":   map[string]any{"x": 100, "y": 100},
+						"to":     map[string]any{"x": 300, "y": 100},
+						"drop":   drop,
+					}
+				}
+				return map[string]any{"done": true}
+			})
+
+			var releaseErr error
+			pressForeground = func(pts []platform.PathPoint, _ float64, _ int, _ uint64, before func(int) error) error {
+				if err := before(0); err != nil {
+					return err
+				}
+				last := pts[len(pts)-1]
+				placePointer(last.X, last.Y)
+				mu.Lock()
+				inReleaseCheck = true
+				mu.Unlock()
+				releaseErr = before(len(pts))
+				return platform.UnwrapRetreat(releaseErr)
+			}
+
+			r := e.webPressIn("s1", 3, webPress{from: 1, dx: 200, dy: 0, mode: modeForeground, reach: true, verb: "Dragged element 1"})
+			if !r.IsError {
+				t.Fatalf("expected drag error after user takeover; got success: %s", r.Text)
+			}
+			if !errors.Is(releaseErr, errLeft) {
+				t.Fatalf("expected errLeft on user takeover during drop check, got: %v", releaseErr)
+			}
+			if platform.IsRetreat(releaseErr) {
+				t.Fatalf("user takeover must release in place (not Retreat), got: %T %v", releaseErr, releaseErr)
 			}
 		})
 	}

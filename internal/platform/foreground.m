@@ -328,6 +328,12 @@ void ucu_hid_path(const double *xs, const double *ys, const double *ts, int n, d
         // Retreat to the start point before releasing so a cancelled drag never drops on the target.
         post(right ? kCGEventRightMouseDragged : kCGEventLeftMouseDragged, xs[0], ys[0]);
         post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[0], ys[0]);
+    } else if (status == 0) {
+        // The user took over focus or the pointer: release at the pointer's current real position.
+        CGEventRef cur = CGEventCreate(NULL);
+        CGPoint at = cur ? CGEventGetLocation(cur) : CGPointMake(xs[last], ys[last]);
+        if (cur) CFRelease(cur);
+        post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, at.x, at.y);
     } else {
         post(right ? kCGEventRightMouseUp : kCGEventLeftMouseUp, xs[last], ys[last]);
     }
