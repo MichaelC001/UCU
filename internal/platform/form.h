@@ -14,6 +14,7 @@ static const CGFloat kRowPad = 12, kGroupRadius = 10;
 @property(nonatomic, copy) void (^onSelect)(UCURow *row);
 @property(nonatomic) BOOL selected;
 @property(nonatomic) NSView *hoverView;
+@property(nonatomic, weak) NSImageView *checkView;
 - (void)setHovering:(BOOL)on;
 @end
 

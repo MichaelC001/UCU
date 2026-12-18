@@ -30,6 +30,7 @@ type Result struct {
 	unsent  bool
 	secure  bool   // a password field took input during the call
 	changed *bool  // whether the call visibly did something, when it tells
+	opened  []int  // windows opened during the call
 	Partial string `json:"partial,omitempty"` // what was not done, or is not known to be; a program or batch ends there
 	log     string // what the action log keeps of it, when not its gist
 }
@@ -383,7 +384,7 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	// is sent anyway, or when the action goes to bare coordinates the elements cannot confirm.
 	compare := opt.shot == shotAlways || opt.shot == shotIfUnchanged && opt.blind
 	user := userFront(t.app.PID)
-	if opt.quiet = opt.quiet && e.prog != nil && e.rec.Load() == nil; opt.quiet {
+	if opt.quiet = e.prog != nil && e.prog.quiet && e.rec.Load() == nil; opt.quiet {
 		opt.probe = &probe{pid: t.app.PID, windows: appWindows(t.app.PID, windowsBefore)}
 	} else {
 		if e.prog != nil && e.prog.early {

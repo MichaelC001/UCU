@@ -71,9 +71,10 @@ static NSView *ucu_approval_icon(NSString *key) {
     for (UCUApproval *a in approvals) {
         NSView *leading = ucu_approval_icon(a.key), *trailing;
         UCUButton *hover = nil;
+        NSImageView *circle = nil;
         if (self.managing) {
             // A check circle before the icon; the decision shows as text, the row's click checks it.
-            NSImageView *circle = [NSImageView imageViewWithImage:[self circle:[self.checked containsObject:a.key]]];
+            circle = [NSImageView imageViewWithImage:[self circle:[self.checked containsObject:a.key]]];
             circle.imageAlignment = NSImageAlignLeft;
             circle.imageScaling = NSImageScaleNone;
             circle.wantsLayer = YES;
@@ -101,6 +102,7 @@ static NSView *ucu_approval_icon(NSString *key) {
         UCURow *row = ucu_row(leading, a.label, a.wholeDomain ? NSLocalizedString(@"Including subdomains", nil) : nil, trailing);
         row.key = a.key;
         row.hoverView = hover;
+        row.checkView = circle;
         row.selected = !self.managing && [row.key isEqual:self.selected];
         selectedExists |= row.selected;
         row.onSelect = ^(UCURow *r) { [weakSelf select:r]; };
@@ -357,7 +359,7 @@ static NSView *ucu_approval_icon(NSString *key) {
 
 - (void)showChecked:(UCURow *)row {
     BOOL on = [self.checked containsObject:row.key];
-    NSImageView *circle = (NSImageView *)((NSStackView *)row.arrangedSubviews.firstObject).arrangedSubviews.firstObject;
+    NSImageView *circle = row.checkView;
     circle.image = [self circle:on];
     circle.contentTintColor = on ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor;
 }

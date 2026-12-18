@@ -18,6 +18,45 @@ import (
 // Finding the app and the window of it a call means: by name, bundle id or pid, and by
 // window id or title, else the window an agent means by default.
 
+// What an observation sees; variables for tests.
+var (
+	windowsOf = platform.Windows
+	treeOf    = platform.AXSnapshot
+	appRuns   = func(pid int) bool { _, ok := platform.AppByPID(pid); return ok }
+)
+
+// windowsBefore is windowsOf for what comes ahead of an action, where the same question is asked
+// several times in a row and takes 6 ms each (macOS 27.2, 2026-12-14). After one it would miss
+// a window that has just closed: Escape in a save panel was not seen to close anything.
+// An action about to go out ends what is kept (forgetWindows).
+var windowsBefore, forgetWindows = keptBriefly(func(pid int) ([]platform.Window, error) { return windowsOf(pid) })
+
+// keptBriefly answers the same question asked again within 20 ms.
+func keptBriefly(list func(int) ([]platform.Window, error)) (ask func(int) ([]platform.Window, error), forget func()) {
+	var mu sync.Mutex
+	var pid int
+	var at time.Time
+	var kept []platform.Window
+	ask = func(of int) ([]platform.Window, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if of == pid && time.Since(at) < 20*time.Millisecond {
+			return slices.Clone(kept), nil
+		}
+		wins, err := list(of)
+		if err == nil {
+			pid, at, kept = of, time.Now(), slices.Clone(wins)
+		}
+		return wins, err
+	}
+	forget = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		at = time.Time{}
+	}
+	return ask, forget
+}
+
 // target is a resolved app window.
 type target struct {
 	app     platform.App

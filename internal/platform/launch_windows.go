@@ -355,21 +355,29 @@ func LaunchApp(target string) (pid int, window uint32, err error) {
 	return launch(info, run)
 }
 
-func launch(info AppInfo, run command) (pid int, window uint32, err error) {
-	// A document is open once a window names it. Another window of the app may hold what the
-	// user has open: Notepad's came back by itself, and its tabs were read to the agent in
-	// place of the file's (2026-12-12).
+// launchWatch holds the pre-launch desktop snapshot and window ownership rules used while
+// waiting for a newly started app or opened document to present its window.
+type launchWatch struct {
+	info     AppInfo
+	run      command
+	document string
+	folderAs string // lowercase Explorer display name when opening a folder
+	exe      string
+	before   map[hwnd]bool
+	front    hwnd
+	had      map[int]bool
+	frames   map[hwnd]bool
+	ran      map[int]bool
+}
+
+func newLaunchWatch(info AppInfo, run command) *launchWatch {
 	document := ""
 	if info.Document != "" && info.Document != info.Path {
 		document = filepath.Base(info.Document)
 	}
-	names := func(h hwnd) bool { return namesFile(h.title(), filepath.Base(info.Document)) }
-	if run.minimized { // a folder, which Explorer may show under another name, and with "and 1 more tab"
-		shown := strings.ToLower(shellDisplayName(info.Document))
-		names = func(h hwnd) bool {
-			title := strings.ToLower(h.title())
-			return strings.Contains(title, strings.ToLower(document)) || shown != "" && strings.Contains(title, shown)
-		}
+	folderAs := ""
+	if run.minimized {
+		folderAs = strings.ToLower(shellDisplayName(info.Document))
 	}
 	before, front := shownWindows(), settledForeground()
 	had := map[int]bool{}
@@ -380,45 +388,127 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 			frames[h] = h.class() == storeFrame
 		}
 	}
-	// A store app shows in a window of the frame host, not of its own process.
-	theirs := func(h hwnd) bool {
-		if h.class() == storeFrame && !before[h] || info.Document != "" && names(h) {
-			return true
-		}
-		a := appFor(ownerPID(h), 0)
-		return a.BundleID == info.BundleID || strings.EqualFold(a.Name, info.Name)
+	exe := filepath.Base(info.Path)
+	return &launchWatch{
+		info:     info,
+		run:      run,
+		document: document,
+		folderAs: folderAs,
+		exe:      exe,
+		before:   before,
+		front:    front,
+		had:      had,
+		frames:   frames,
+		ran:      processesOf(exe),
 	}
+}
+
+func (w *launchWatch) matchesDocument(h hwnd) bool {
+	if w.run.minimized { // a folder, which Explorer may show under another name, and with "and 1 more tab"
+		title := strings.ToLower(h.title())
+		return strings.Contains(title, strings.ToLower(w.document)) || w.folderAs != "" && strings.Contains(title, w.folderAs)
+	}
+	return namesFile(h.title(), filepath.Base(w.info.Document))
+}
+
+// belongsToApp reports whether h is a window that belongs to the launched app or document.
+// A store app shows in a window of ApplicationFrameHost rather than its own process.
+func (w *launchWatch) belongsToApp(h hwnd) bool {
+	if h.class() == storeFrame && !w.before[h] || w.info.Document != "" && w.matchesDocument(h) {
+		return true
+	}
+	a := appFor(ownerPID(h), 0)
+	return a.BundleID == w.info.BundleID || strings.EqualFold(a.Name, w.info.Name)
+}
+
+func (w *launchWatch) finishWindow(h hwnd) (int, uint32, error) {
+	if w.run.minimized && h.iconic() {
+		procShowWindow.Call(uintptr(h), swShowNoActivate)
+		if user := w.front.rootOwner(); user != 0 && user.exStyle()&wsExTopmost == 0 { // behind what the user works in
+			procSetWindowPos.Call(uintptr(h), uintptr(user), 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+		}
+	}
+	if pid := ownerPID(h); !w.had[pid] && w.document == "" {
+		return pid, 0, nil
+	}
+	return ownerPID(h), uint32(h), nil
+}
+
+// newProcess returns the PID of a newly spawned process for the target executable, or 0.
+func (w *launchWatch) newProcess() int {
+	for pid := range processesOf(w.exe) {
+		if !w.ran[pid] {
+			return pid
+		}
+	}
+	return 0
+}
+
+func (w *launchWatch) keepWaiting(start time.Time, stuck bool) bool {
+	switch since := time.Since(start); {
+	case since < 5*time.Second || stuck && since < 12*time.Second:
+		return true
+	case since < 8*time.Second: // with none of its processes running nothing is to come: a file whose type has no working app took 8.6 s (2026-12-12)
+		return w.document == "" || !strings.EqualFold(filepath.Ext(w.exe), ".exe") || len(processesOf(w.exe)) > 0
+	case since < 20*time.Second:
+		return w.document != "" && w.newProcess() != 0
+	}
+	return false
+}
+
+// findNewStoreFrame checks newly created ApplicationFrameHost windows for a launched store app.
+func (w *launchWatch) findNewStoreFrame() (pid int, stuck bool) {
+	for _, h := range storeFrames() {
+		if w.frames[h] {
+			continue
+		}
+		if ownerPID(h) == h.pid() {
+			stuck = true
+		} else if w.document == "" {
+			return ownerPID(h), false
+		}
+	}
+	return 0, stuck
+}
+
+func (w *launchWatch) scanWindows(behind *launchFront, start time.Time, unnamed *hwnd, came *time.Time) (int, uint32, bool) {
+	for _, h := range enumWindows() {
+		isNew := !w.before[h] || behind.took(h)
+		switch {
+		case !appWindow(h):
+		case h.class() == storeFrame && ownerPID(h) == h.pid(): // the app is not in it yet
+		case w.info.Document == "":
+			if isNew && w.belongsToApp(h) {
+				pid, win, _ := w.finishWindow(h)
+				return pid, win, true
+			}
+		case w.matchesDocument(h):
+			// One that was there has it open already once the app shows no other for it.
+			if isNew || w.belongsToApp(h) && time.Since(start) > 1200*time.Millisecond {
+				pid, win, _ := w.finishWindow(h)
+				return pid, win, true
+			}
+		case isNew && w.belongsToApp(h) && *unnamed == 0:
+			*unnamed, *came = h, time.Now()
+		}
+	}
+	return 0, 0, false
+}
+
+func launch(info AppInfo, run command) (pid int, window uint32, err error) {
+	// A document is open once a window names it. Another window of the app may hold what the
+	// user has open: Notepad's came back by itself, and its tabs were read to the agent in
+	// place of the file's (2026-12-12).
+	w := newLaunchWatch(info, run)
 	store := strings.HasPrefix(run.file, appsFolder)
 	var behind *launchFront
-	if store && front != 0 {
+	if store && w.front != 0 {
 		var end func()
-		behind, end = keepStoreAppBehind(front, theirs)
+		behind, end = keepStoreAppBehind(w.front, w.belongsToApp)
 		defer end()
 	} else {
-		behind = keepBehind(front, theirs)
+		behind = keepBehind(w.front, w.belongsToApp)
 		defer behind.end()
-	}
-	opened := func(h hwnd) (int, uint32, error) {
-		if run.minimized && h.iconic() {
-			procShowWindow.Call(uintptr(h), swShowNoActivate)
-			if user := front.rootOwner(); user != 0 && user.exStyle()&wsExTopmost == 0 { // behind what the user works in
-				procSetWindowPos.Call(uintptr(h), uintptr(user), 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
-			}
-		}
-		if pid := ownerPID(h); !had[pid] && document == "" {
-			return pid, 0, nil
-		}
-		return ownerPID(h), uint32(h), nil
-	}
-	exe := filepath.Base(info.Path)
-	ran := processesOf(exe)
-	starting := func() int { // a process of the app's since, or 0
-		for pid := range processesOf(exe) {
-			if !ran[pid] {
-				return pid
-			}
-		}
-		return 0
 	}
 	unasked := everyWindow()
 	if pid, err = shellOpen(run); err != nil {
@@ -428,68 +518,37 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 	stuck := false     // a new store app frame without the app in it
 	var unnamed hwnd   // a window of the app that came, and does not name the document
 	var came time.Time // and when
-	waiting := func() bool {
-		switch since := time.Since(start); {
-		case since < 5*time.Second || stuck && since < 12*time.Second:
-			return true
-		case since < 8*time.Second: // with none of its processes running nothing is to come: a file whose type has no working app took 8.6 s (2026-12-12)
-			return document == "" || !strings.EqualFold(filepath.Ext(exe), ".exe") || len(processesOf(exe)) > 0
-		case since < 20*time.Second:
-			return document != "" && starting() != 0
-		}
-		return false
-	}
-	for ; waiting(); time.Sleep(150 * time.Millisecond) {
+	for ; w.keepWaiting(start, stuck); time.Sleep(150 * time.Millisecond) {
 		stuck = false
-		if pid != 0 && !had[pid] && document == "" && len(appWindows(pid)) > 0 {
+		if pid != 0 && !w.had[pid] && w.document == "" && len(appWindows(pid)) > 0 {
 			return pid, 0, nil
 		}
 		// A store app shows in a new frame of ApplicationFrameHost, which names the app's
 		// process once its content is in (calc.exe starts the store Calculator).
-		for _, h := range storeFrames() {
-			if frames[h] {
-				continue
-			}
-			if ownerPID(h) == h.pid() {
-				stuck = true
-			} else if document == "" {
-				return ownerPID(h), 0, nil
-			}
+		if storePID, frameStuck := w.findNewStoreFrame(); storePID != 0 {
+			return storePID, 0, nil
+		} else {
+			stuck = frameStuck
 		}
 		if info.Document != "" {
 			if h := askedWhichApp(unasked); h != 0 {
 				closeQuestion(h)
-				if now := foregroundWindow(); front != 0 && now != front {
-					forceForeground(front)
+				if now := foregroundWindow(); w.front != 0 && now != w.front {
+					forceForeground(w.front)
 				}
 				return 0, 0, fmt.Errorf("Windows asked which app should open %s, which is the user's choice; the question was closed. "+
 					"Ask them to open the file once themselves, or work on it another way", filepath.Base(info.Document))
 			}
 		}
-		for _, h := range enumWindows() {
-			isNew := !before[h] || behind.took(h)
-			switch {
-			case !appWindow(h):
-			case h.class() == storeFrame && ownerPID(h) == h.pid(): // the app is not in it yet
-			case info.Document == "":
-				if isNew && theirs(h) {
-					return opened(h)
-				}
-			case names(h):
-				// One that was there has it open already once the app shows no other for it.
-				if isNew || theirs(h) && time.Since(start) > 1200*time.Millisecond {
-					return opened(h)
-				}
-			case isNew && theirs(h) && unnamed == 0:
-				unnamed, came = h, time.Now()
-			}
+		if gotPID, gotWin, ok := w.scanWindows(behind, start, &unnamed, &came); ok {
+			return gotPID, gotWin, nil
 		}
 		if unnamed != 0 && time.Since(came) > 4*time.Second {
 			break
 		}
 	}
 	if unnamed != 0 {
-		_, _, _ = opened(unnamed) // a folder's, still minimized
+		_, _, _ = w.finishWindow(unnamed) // a folder's, still minimized
 		return 0, 0, fmt.Errorf("%s was told to open %s, and a window of it came that does not name the file, "+
 			"so whether it is open is not known. list_windows tells the titles of its windows", info.Name, filepath.Base(info.Document))
 	}
@@ -502,12 +561,12 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 		return 0, 0, fmt.Errorf("Windows showed %s's frame but kept the app suspended at its splash screen. It may go on once the user moves the mouse: "+
 			"look for its window with list_windows before opening it again", info.Name)
 	}
-	if document != "" {
-		if pid := starting(); pid != 0 {
+	if w.document != "" {
+		if pid := w.newProcess(); pid != 0 {
 			return 0, 0, fmt.Errorf("%s (pid %d) started to open %s and has not shown its window yet. "+
-				"Opening it again would open it twice: look for its window in a few seconds with list_windows", info.Name, pid, document)
+				"Opening it again would open it twice: look for its window in a few seconds with list_windows", info.Name, pid, w.document)
 		}
-		return 0, 0, fmt.Errorf("%s was told to open %s, but showed no window for it", info.Name, document)
+		return 0, 0, fmt.Errorf("%s was told to open %s, but showed no window for it", info.Name, w.document)
 	}
 	if pid != 0 {
 		return pid, 0, nil
