@@ -695,7 +695,7 @@ func AXInfo(pid int, wid uint32, id int) (*Node, error) {
 
 // buildNode constructs a Node from cached UI Automation properties, including password
 // masking so both tree walks and single-element re-reads classify fields identically.
-func (w *walk) buildNode(id int, el *comObject, p props, role, label string, value any, actions []string, depth int, textInput bool) Node {
+func (w *walk) buildNode(id int, el *comObject, p uiaProps, role, label string, value any, actions []string, depth int, textInput bool) Node {
 	n := Node{
 		ID: id, Role: w.reg.roleFor(id, role), Label: label, Value: value, X: p.x, Y: p.y, W: p.w, H: p.h,
 		Actions: actions, Depth: depth, TextInput: textInput, Focused: p.focused,

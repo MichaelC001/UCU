@@ -189,3 +189,15 @@ func (v *variant) doubles() []float64 {
 	}
 	return append([]float64(nil), unsafe.Slice((*float64)(sa.data), sa.count)...)
 }
+
+// ints reads a VT_ARRAY|VT_I4 value, such as a runtime id.
+func (v *variant) ints() []int32 {
+	if v.vt != vtArray|vtI4 || v.ptr == nil {
+		return nil
+	}
+	sa := (*safeArray)(v.ptr)
+	if sa.dims != 1 || sa.data == nil {
+		return nil
+	}
+	return append([]int32(nil), unsafe.Slice((*int32)(sa.data), sa.count)...)
+}

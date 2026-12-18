@@ -343,7 +343,7 @@ func shielded(h hwnd, f func() error) error {
 // If f opens one while root was temporarily disabled, re-enabling root would break modality.
 func ownedModalDialogs(root hwnd) []hwnd {
 	var out []hwnd
-	for w := range topWindows() {
+	for _, w := range enumWindows() {
 		if w == root || !w.visible() || !w.enabled() || w.owner() != root {
 			continue
 		}

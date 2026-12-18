@@ -430,7 +430,7 @@ func (p *program) chooseItem(a programArgs, n platform.Node) (any, error) {
 	what := fmt.Sprintf("select %q in %s", clip(a.Value, 40), named(n))
 	prevChoose := p.chooseOption
 	p.chooseOption = true
-	_, err = p.callQuiet("set_value", a.with(map[string]any{"element": n.ID, "value": want}), what)
+	_, err := p.callQuiet("set_value", a.with(map[string]any{"element": n.ID, "value": want}), what)
 	p.chooseOption = prevChoose
 	if err != nil {
 		return nil, err

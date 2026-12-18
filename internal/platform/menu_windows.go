@@ -388,7 +388,7 @@ func releaseItems(items []drawnItem) {
 }
 
 type drawnMenuState struct {
-	c       *comObject
+	c       *uiaClient
 	h       hwnd
 	pid     int
 	opened  []*comObject // expanded items, closed in reverse at the end

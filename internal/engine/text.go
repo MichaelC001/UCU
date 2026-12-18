@@ -323,7 +323,7 @@ func describeTarget(n *platform.Node, t target) string {
 // false when the field showed nothing of what it was sent, which is no sign that the text
 // did not arrive.
 func insertText(t target, n *platform.Node, text string) (how string, shown bool, err error) {
-	pid, wid := t.app.PID, t.win.ID
+	pid := t.app.PID
 	if n == nil && platform.Quiet(pid) && platform.InputMethodEnabled() {
 		// No accessibility to write through, and key codes would be composed (WeChat in
 		// front with Pinyin on took "UCU名单测试abc" as "UCU'abc"): whole strings get past it.
