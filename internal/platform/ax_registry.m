@@ -160,38 +160,101 @@ BOOL ucu_web_settled(int pid, BOOL settle) {
     }
 }
 
+// Track each Chromium/Electron process's web accessibility enablement so snapshots wait
+// for its asynchronous web tree even when macOS returns a non-zero AXError (Chrome 154 on
+// macOS 27 returns -25205 for AXManualAccessibility and -25208 for AXEnhancedUserInterface
+// while still enabling its web tree asynchronously, 2026-12-18). Retries stay bounded so
+// an app that genuinely cannot enable web accessibility never loops forever or keeps
+// extending the 4-second warmup window in ax_tree.m.
+static const int ucu_web_max_attempts = 3;
+static const double ucu_web_retry_gap = 2.0;
+
+@interface UCUWebAXState : NSObject
+@property(nonatomic) double firstAt;   // initial enable attempt, or first confirmed success
+@property(nonatomic) double lastTry;   // most recent AX attribute set attempt
+@property(nonatomic) int attempts;     // total AX attribute set attempts made
+@property(nonatomic) BOOL confirmed;   // YES once an attempt returned kAXErrorSuccess
+@end
+@implementation UCUWebAXState
+@end
+
+// Testable core for web accessibility enablement & warmup age (used directly by
+// ucu_enable_web_accessibility and ucu_web_warmup_age, and exercised by darwin unit tests).
+double ucu_web_warmup_age_key(const char *ckey, double now) {
+    NSString *key = [NSString stringWithUTF8String:ckey];
+    NSMutableDictionary *state = ucu_web_state();
+    @synchronized(state) {
+        id cur = state[key];
+        if (![cur isKindOfClass:UCUWebAXState.class]) return -1;
+        return now - ((UCUWebAXState *)cur).firstAt;
+    }
+}
+
+int ucu_web_enable_key(const char *ckey, int is_chromium, int (^enable_fn)(void), double now) {
+    NSString *key = [NSString stringWithUTF8String:ckey];
+    NSMutableDictionary *state = ucu_web_state();
+    @synchronized(state) {
+        id cur = state[key];
+        if (cur == NSNull.null) return 0;
+        if ([cur isKindOfClass:UCUWebAXState.class]) {
+            UCUWebAXState *s = (UCUWebAXState *)cur;
+            if (s.confirmed || s.attempts >= ucu_web_max_attempts || now - s.lastTry < ucu_web_retry_gap) {
+                return 0;
+            }
+        }
+    }
+    if (!is_chromium) {
+        @synchronized(state) { state[key] = NSNull.null; }
+        return 0;
+    }
+    AXError e = (AXError)enable_fn();
+    @synchronized(state) {
+        id cur = state[key];
+        if ([cur isKindOfClass:UCUWebAXState.class]) {
+            UCUWebAXState *s = (UCUWebAXState *)cur;
+            if (now > s.lastTry) s.lastTry = now;
+            s.attempts++;
+            if (!s.confirmed && e == kAXErrorSuccess) {
+                s.confirmed = YES;
+                s.firstAt = now;
+                return 1;
+            }
+            return 0;
+        }
+        UCUWebAXState *s = [UCUWebAXState new];
+        s.firstAt = now;
+        s.lastTry = now;
+        s.attempts = 1;
+        s.confirmed = (e == kAXErrorSuccess);
+        state[key] = s;
+        return 1;
+    }
+}
+
+int ucu_web_enable_test_probe(const char *ckey, int is_chromium, int err_code, double now, int *calls) {
+    return ucu_web_enable_key(ckey, is_chromium, ^int{
+        if (calls) (*calls)++;
+        return err_code;
+    }, now);
+}
+
+void ucu_web_state_reset_key(const char *ckey) {
+    NSString *key = [NSString stringWithUTF8String:ckey];
+    NSMutableDictionary *state = ucu_web_state();
+    @synchronized(state) { [state removeObjectForKey:key]; }
+}
+
 double ucu_web_warmup_age(int pid) {
     NSString *key = ucu_process_key(pid);
-    NSMutableDictionary *state = ucu_web_state();
-    id at;
-    @synchronized(state) { at = state[key]; }
-    return [at isKindOfClass:NSDate.class] ? -[at timeIntervalSinceNow] : -1;
+    return ucu_web_warmup_age_key(key.UTF8String, CFAbsoluteTimeGetCurrent());
 }
 
 BOOL ucu_enable_web_accessibility(int pid, AXUIElementRef app) {
     NSString *key = ucu_process_key(pid);
-    NSMutableDictionary *state = ucu_web_state();
-    @synchronized(state) {
-        id cur = state[key];
-        if (cur == NSNull.null || [cur isKindOfClass:NSDate.class]) return NO;
-        if ([cur isKindOfClass:NSNumber.class] &&
-            CFAbsoluteTimeGetCurrent() - [cur doubleValue] < 2.0) {
-            return NO;
-        }
-    }
-    if (!ucu_app_is_chromium(pid)) {
-        @synchronized(state) { state[key] = NSNull.null; }
-        return NO;
-    }
-    AXError e = AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
-    if (e != kAXErrorSuccess)
-        e = AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
-    @synchronized(state) {
-        if (e == kAXErrorSuccess) {
-            state[key] = [NSDate date];
-        } else {
-            state[key] = @(CFAbsoluteTimeGetCurrent());
-        }
-    }
-    return e == kAXErrorSuccess;
+    return ucu_web_enable_key(key.UTF8String, ucu_app_is_chromium(pid) ? 1 : 0, ^int{
+        AXError e = AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+        if (e != kAXErrorSuccess)
+            e = AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+        return (int)e;
+    }, CFAbsoluteTimeGetCurrent()) != 0;
 }

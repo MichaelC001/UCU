@@ -5,6 +5,9 @@ package platform
 /*
 #include <stdlib.h>
 #include "bridge.h"
+int ucu_web_enable_test_probe(const char *ckey, int is_chromium, int err_code, double now, int *calls);
+double ucu_web_warmup_age_key(const char *ckey, double now);
+void ucu_web_state_reset_key(const char *ckey);
 */
 import "C"
 
@@ -447,6 +450,30 @@ func unanswered(err error, start time.Time) error {
 		return ErrNoAnswer
 	}
 	return err
+}
+
+func webAXEnableProbe(key string, isChromium bool, errCode int, now float64) (fresh bool, calls int) {
+	ck, free := cstr(key)
+	defer free()
+	var c C.int
+	ch := C.int(0)
+	if isChromium {
+		ch = 1
+	}
+	got := C.ucu_web_enable_test_probe(ck, ch, C.int(errCode), C.double(now), &c)
+	return got != 0, int(c)
+}
+
+func webAXWarmupAge(key string, now float64) float64 {
+	ck, free := cstr(key)
+	defer free()
+	return float64(C.ucu_web_warmup_age_key(ck, C.double(now)))
+}
+
+func webAXStateReset(key string) {
+	ck, free := cstr(key)
+	defer free()
+	C.ucu_web_state_reset_key(ck)
 }
 
 // StandsAlone reports whether a window is one an app works in, as a document's, and not a
