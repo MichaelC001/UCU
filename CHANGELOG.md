@@ -2,6 +2,38 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.0
+
+Windows updates are installed by hand: download and run the new installer from the releases page.
+
+- Added dragging between windows and between apps on Mac and Windows, such as a file from Finder or File Explorer into another app. UCU checks the target right before letting go and stops if you take over the mouse.
+- Added pictures of web pages and real key presses in the agent's tabs, for charts, maps, online documents and pages that respond to keys. The tab is shown in a window of the agent's own behind yours.
+- Added the names you gave your Chrome profiles. A new page opens in the profile you name, else in the one already open on that site.
+- Added the browser extension's status to the UCU window, with a button that has your connected agent install or refresh it.
+- Improved saving passwords from system password prompts: a password is kept only when the system clearly accepted it. When the result is unclear, nothing is saved or removed and you are asked to check the prompt.
+- Improved one-time approvals: an approval covers only the action it was given for, and refusing an app or site withdraws its open requests.
+- Fixed a password being filled in again after reconnecting to a system password prompt.
+- Fixed opening a page that was already open in the tab you were looking at, which let the agent work in your tab.
+- Fixed recordings being cut off by an update or by starting a second recording.
+- Fixed the agent's browser window coming in front of yours when pressing keys on Windows, and Edge windows staying raised.
+- Fixed File Explorer, the taskbar, Paint and system flyouts on Windows, and typing into Chrome with an input method.
+- Fixed the Windows installer leaving UCU half replaced when a step failed, and uninstalling reporting success while folders were still left.
+
+Windows 版需要手动更新，请从发布页下载并运行新版安装包。
+
+- 添加了 Mac 和 Windows 上在窗口之间、应用之间拖动，例如把访达或资源管理器里的文件拖进另一个应用。松开前 UCU 会再核对一次目标，你接过鼠标时就停下。
+- 添加了智能体标签页里的网页截图和真实按键，适用于图表、地图、在线文档和靠按键操作的网页。这个标签页放在你窗口后面、智能体自己的窗口里。
+- 添加了 Chrome 用户资料的名字，就是你自己起的名字。新网页在你点名的资料里打开，没点名时在已经打开那个网站的资料里打开。
+- 添加了 UCU 窗口里的浏览器扩展状态，以及让已接入的智能体安装或刷新扩展的按钮。
+- 提升了系统密码框的密码保存：只有系统明确接受了密码才保存。结果不明时不保存也不删除，并请你核对弹框。
+- 提升了一次性的同意：只对当时同意的那个操作有效；拒绝某个应用或网站时，它还没回答的请求一并撤回。
+- 修复了重新连接后系统密码框被再次填入密码的问题。
+- 修复了打开的网页正好是你正在看的标签页时，智能体在你的标签页里操作的问题。
+- 修复了录制被更新或第二次录制打断的问题。
+- 修复了 Windows 上按键时智能体的浏览器窗口跑到你窗口前面，以及 Edge 窗口一直留在前面的问题。
+- 修复了 Windows 上资源管理器、任务栏、画图和系统弹出面板里的操作问题，以及用输入法在 Chrome 里打字的问题。
+- 修复了 Windows 安装中途失败时 UCU 只换了一半，以及卸载后仍有文件夹没删掉却报告成功的问题。
+
 ## 0.3.1
 
 Windows updates are installed by hand: download and run the new installer from the releases page.
