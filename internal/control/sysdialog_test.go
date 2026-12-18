@@ -476,8 +476,12 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 		req := nextEventOf(t, sub, "request.opened").Request
 
 		start := time.Now()
-		if err := c.Respond(Answer{ID: req.ID, Action: "always", Password: "wrong-password"}); err != nil {
+		res, err := c.RespondDetail(Answer{ID: req.ID, Action: "always", Password: "wrong-password"})
+		if err != nil {
 			t.Fatalf("respond: %v", err)
+		}
+		if res.Action != "password" || res.SaveError == "" {
+			t.Fatalf("rejected always direct reply = %+v, want downgraded Action=password and non-empty SaveError", res)
 		}
 		if elapsed := time.Since(start); elapsed > time.Second {
 			t.Errorf("cleared field took %v to detect rejection (should be immediate)", elapsed)

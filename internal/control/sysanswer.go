@@ -105,6 +105,12 @@ func (c *Controller) answerSystem(r *pending, a Answer) (AnswerResult, error) {
 		if !r.ended {
 			c.refreshCard(r, true)
 		}
+		if a.Action == "always" {
+			return AnswerResult{
+				Action:    "password",
+				SaveError: "password was rejected by the dialog, so it was not saved",
+			}, nil
+		}
 		return AnswerResult{Action: a.Action}, nil
 	case fillCancelled: // user cancelled or interacted with the dialog: never save or delete rules
 		r.answered = ""
