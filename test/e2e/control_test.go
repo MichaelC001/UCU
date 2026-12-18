@@ -269,6 +269,9 @@ func TestRelayHandOff(t *testing.T) {
 }
 
 func TestConfirmAndHandOff(t *testing.T) {
+	// Pre-build UcuPress before starting the 2-second countdown banner so cold swiftc
+	// compilation does not outlast the countdown when TestConfirmAndHandOff runs first.
+	fixtureApp("UcuPress", "press.swift")
 	statePath, pid, _ := launchNotes(t)
 	since := time.Now()
 	app := strconv.Itoa(pid)

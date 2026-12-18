@@ -448,38 +448,31 @@ func TestSystemDialogsReal(t *testing.T) {
 	if req.Kind != "system_biometric" {
 		t.Fatalf("Touch ID: %+v", req)
 	}
-	initialPwdLabel := ""
-	for _, a := range req.Actions {
-		if a.Password && a.ID != "always" {
-			initialPwdLabel = a.Label
-			break
-		}
-	}
 	if r := p.answer(t, req.ID, req.passwordAction(t), "ucu-wrong"); !r.OK || r.Notice == "" {
 		t.Fatalf("wrong password: %+v (want ok=true with non-empty notice)", r)
 	}
+	// answerSystem refreshes the card right before sending the reply, so the reopened
+	// request.updated may already be in p.queue (possibly after an earlier screenshot update)
+	// or arrive right after. Take the latest update for req.ID without filtering by label change.
 	var upTouch *relayRequest
-	for {
+	for len(p.queue) > 0 {
+		ev := p.next(t)
+		if ev.Type == "request.updated" && ev.Request != nil && ev.Request.ID == req.ID {
+			upTouch = ev.Request
+		}
+	}
+	for upTouch == nil {
 		cand := p.nextOf(t, "request.updated").Request
 		if cand.ID != req.ID {
 			continue
 		}
-		// Skip any earlier update from before the Touch ID face switched to its password face.
-		pwdLabel := ""
-		for _, a := range cand.Actions {
-			if a.Password && a.ID != "always" {
-				pwdLabel = a.Label
-				break
-			}
-		}
-		if initialPwdLabel != "" && pwdLabel == initialPwdLabel {
-			continue
-		}
 		upTouch = cand
-		break
 	}
 	if upTouch.PasswordRejected {
 		t.Fatalf("Touch ID unknown outcome unexpectedly marked PasswordRejected: %+v", upTouch)
+	}
+	if upTouch.passwordAction(t) != "password" {
+		t.Fatalf("Touch ID reopened card missing password action: %+v", upTouch.Actions)
 	}
 	if r := p.answer(t, req.ID, upTouch.action(t, "cancel"), ""); !r.OK {
 		t.Fatalf("cancel: %+v", r)
