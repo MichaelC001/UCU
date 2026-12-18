@@ -247,3 +247,12 @@ func TestLinuxInterruptedWrite(t *testing.T) {
 		t.Error("incomplete settings")
 	}
 }
+
+func TestLinuxCodexDisabledSeat(t *testing.T) {
+	l := newFakeLinux(t)
+	l.put(filepath.Join(l.home, ".codex/config.toml"), "[mcp_servers.ucu]\ncommand = \"/mnt/c/ucu.exe\"\nargs = [\"mcp\"]\nenabled = false\n", 0o600)
+	seat := l.read().seats(`C:\Users\x\.codex`)["codex"]
+	if seat.Connected || !seat.Disabled {
+		t.Fatalf("disabled WSL codex seat = %+v, want Connected=false Disabled=true", seat)
+	}
+}

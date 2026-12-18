@@ -119,6 +119,7 @@ func (e *Engine) closeSessionTabs(session string) {
 	if e.Browser.Connected() {
 		e.unshow(shownBy(session, false), 0)
 		e.unshow(shownBy(session, true), 0)
+		e.unstageSession(session)
 		_ = e.Browser.For(context.Background(), nil, nil).EndSession(session, opened)
 	}
 }

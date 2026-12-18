@@ -80,14 +80,34 @@ func RecordedTools() []string {
 	return out
 }
 
+// Recording reports whether an action recording is currently active.
+func (e *Engine) Recording() bool { return e.rec.Load() != nil }
+
 // StartRecording begins saving actions to a new folder under dir and returns its path.
+// It refuses while another recording is already active so two recordings never mix.
 func (e *Engine) StartRecording(dir, name string) (string, error) {
+	e.recMu.Lock()
+	defer e.recMu.Unlock()
+	if cur := e.rec.Load(); cur != nil {
+		return "", fmt.Errorf("already recording %q; stop it before starting another", filepath.Base(cur.dir))
+	}
 	if name == "" {
 		name = "recording"
 	}
-	path := filepath.Join(dir, name+"-"+time.Now().Format("20060102-150405"))
-	if err := os.MkdirAll(path, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
+	}
+	base := filepath.Join(dir, name+"-"+time.Now().Format("20060102-150405"))
+	path := base
+	for i := 2; ; i++ {
+		err := os.Mkdir(path, 0o700)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return "", err
+		}
+		path = fmt.Sprintf("%s-%d", base, i)
 	}
 	e.rec.Store(&recorder{dir: path})
 	return path, nil
@@ -96,7 +116,9 @@ func (e *Engine) StartRecording(dir, name string) (string, error) {
 // StopRecording ends the recording and reports where it is and how many steps it has.
 // A step being saved is waited for; actions still running are not saved.
 func (e *Engine) StopRecording() (string, error) {
+	e.recMu.Lock()
 	r := e.rec.Swap(nil)
+	e.recMu.Unlock()
 	if r == nil {
 		return "", errors.New("not recording")
 	}

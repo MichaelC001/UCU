@@ -133,9 +133,7 @@ files|archive)
 		# its code signature, where certificate names and entitlements are.
 		find "$path" -type f -exec cat {} + | LC_ALL=C tr -c '[:print:]' '\n' | grep -E '.{4}' > "$work/strings" || true
 		# Windows executable resources can store build paths as UTF-16LE.
-		if [ "$mode" = archive ]; then
-			find "$path" -type f -exec perl -0777 -ne 'while (/(?:[\x20-\x7e]\x00){4,}/g) { ($line = $&) =~ tr/\x00//d; print "$line\n" }' {} + >> "$work/strings"
-		fi
+		find "$path" -type f -exec perl -0777 -ne 'while (/(?:[\x20-\x7e]\x00){4,}/g) { ($line = $&) =~ tr/\x00//d; print "$line\n" }' {} + >> "$work/strings"
 		scan "$path" "$work/strings" || failed=1
 	done
 	[ $failed = 0 ] || { echo "check-public: refused" >&2; exit 1; }

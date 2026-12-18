@@ -142,7 +142,12 @@ func Install(home, bundled, host string, registerWithChrome bool) (string, error
 	if !registerWithChrome {
 		return dir, nil
 	}
-	return dir, register(home, host)
+	return dir, register(home, host, false)
+}
+
+// PrepareHost also registers for a browser whose first launch has yet to create its profile.
+func PrepareHost(home, host string) error {
+	return register(home, host, true)
 }
 
 // WriteHostManifest registers host as the extension's native messaging host in dir.

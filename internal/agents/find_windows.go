@@ -1,12 +1,14 @@
 package agents
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -78,8 +80,19 @@ func findCodexDesktop() bool {
 	return slices.ContainsFunc(packages, func(name string) bool { return strings.HasPrefix(name, "OpenAI.Codex_") })
 }
 
-func runClaude(claude string, args ...string) *exec.Cmd {
-	cmd := exec.Command(claude, args...)
+func runClaude(ctx context.Context, claude string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, claude, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+func findSetupCodex() string {
+	return findProgram("codex")
+}
+
+func setupCommand(ctx context.Context, executable string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	return cmd
 }

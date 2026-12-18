@@ -214,7 +214,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "type_text",
-		Description: "Type text at the cursor of an element (it gets the focus first) or, without one, of the app's focused element. \\n presses Return, which sends the message in many chat boxes; shift+Return (press_key) usually breaks the line there.",
+		Description: "Type text at the cursor of an element (it gets the focus first) or, without one, of the app's focused element. \\n usually presses Return (which sends the message in many chat boxes, where shift+Return via press_key breaks the line); with foreground=true on Mac while an input method is enabled, text is pasted instead of pressing Return.",
 		InputSchema: schema([]string{"app", "text"}, with(acting, map[string]any{"element": pElement, "target": pTarget, "text": prop("string", "Text to type."), "foreground": pFore})),
 		run:         bind((*Engine).typeText),
 		record:      true,
@@ -344,7 +344,8 @@ var Tools = []ToolSpec{
 			"The tab the user is looking at is left to them here, and a tab of your own opens; when they ask you to go on in it, find it with browser_tabs. " +
 			"The user is asked once per site; your tabs close when you disconnect.",
 		InputSchema: schema([]string{"url"}, map[string]any{"url": pWebURL, "new_tab": prop("boolean", "Open a tab of your own even when the user has the address open."),
-			"browser": prop("string", "When several are connected: the one to use, as browser_tabs names it; else the one the user used last.")}),
+			"browser": prop("string", "When several browsers or profiles are connected: the one to use, as browser_tabs names it, such as the name the user gave a profile. "+
+				"Without it the page opens where the user has its site open, likely signed in, or else in the one they used last.")}),
 		run:     bind((*Engine).webOpen),
 		admitBy: bySelf,
 	},
@@ -355,6 +356,9 @@ var Tools = []ToolSpec{
 		InputSchema: schema([]string{"tab_id"}, map[string]any{
 			"tab_id":    pTab,
 			"max_chars": prop("integer", "Default 12000."),
+			"screenshot": prop("boolean", "Also a picture of the page as the browser draws it, for what its text does not carry: charts, maps, "+
+				"canvases, online documents, images. A tab of your own shows in a window of its own behind the user's for it, until you leave it "+
+				"alone for a minute; one of the user's is pictured only while its window shows it."),
 		}),
 		Annotations: readOnly,
 		run:         bind((*Engine).webRead),
@@ -433,6 +437,20 @@ var Tools = []ToolSpec{
 		admitBy: bySelf,
 	},
 	{
+		Name: "browser_key",
+		Description: "Press keys in a tab of your own as a person would, for what a page does on keys: shortcuts such as j and k, Escape to close, " +
+			"arrows on a slider, ctrl+Return to send. The browser takes them as real keys, with what it does itself on them (scrolling, sending a form). " +
+			"The tab shows in a window of its own behind the user's for it. Returns what changed on the page.",
+		InputSchema: schema([]string{"tab_id", "key"}, map[string]any{
+			"tab_id": pTab,
+			"key":    prop("string", "As in press_key: a key or combination, several separated by spaces."),
+			"element": prop("integer", "Where the keys go: the element gets the keyboard first. Without it they go where the page has it, "+
+				"often a search box or nothing that scrolls; give the region to scroll or the map, board or editor the keys are for."),
+		}),
+		run:     bind((*Engine).webKey),
+		admitBy: bySelf,
+	},
+	{
 		Name: "browser_show",
 		Description: "Show a tab in its window, which stays behind the user's, to work in it with the app tools: for what the page tools cannot read or do, " +
 			"such as a canvas, a file panel or an embedded page they do not reach.",
@@ -449,7 +467,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "ask_user",
-		Description: "Hand a step to the user and wait until they finish, up to 10 minutes: passwords, two-factor codes, CAPTCHAs, payments, anything they should do themselves. Returns the app's state afterwards.",
+		Description: "Hand a step to the user and wait for them to finish: passwords, two-factor codes, CAPTCHAs, payments, anything they should do themselves. Each call waits up to 4 minutes while the panel stays open up to 10 minutes; call again with the same app and message to keep waiting. Returns the app's state afterwards.",
 		InputSchema: schema([]string{"message"}, map[string]any{
 			"message": prop("string", "What the user should do, in their language."),
 			"app":     pApp, "window": pWindow, "screenshot": pShot,

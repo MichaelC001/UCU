@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"ucu/internal/platform"
@@ -30,45 +29,6 @@ var (
 		return platform.AXInfo(t.app.PID, t.win.ID, id)
 	}
 )
-
-// What an observation sees; variables for tests.
-var (
-	windowsOf = platform.Windows
-	treeOf    = platform.AXSnapshot
-	appRuns   = func(pid int) bool { _, ok := platform.AppByPID(pid); return ok }
-)
-
-// windowsBefore is windowsOf for what comes ahead of an action, where the same question is asked
-// several times in a row and takes 6 ms each (macOS 27.2, 2026-12-14). After one it would miss
-// a window that has just closed: Escape in a save panel was not seen to close anything.
-// An action about to go out ends what is kept (forgetWindows).
-var windowsBefore, forgetWindows = keptBriefly(func(pid int) ([]platform.Window, error) { return windowsOf(pid) })
-
-// keptBriefly answers the same question asked again within 20 ms.
-func keptBriefly(list func(int) ([]platform.Window, error)) (ask func(int) ([]platform.Window, error), forget func()) {
-	var mu sync.Mutex
-	var pid int
-	var at time.Time
-	var kept []platform.Window
-	ask = func(of int) ([]platform.Window, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if of == pid && time.Since(at) < 20*time.Millisecond {
-			return slices.Clone(kept), nil
-		}
-		wins, err := list(of)
-		if err == nil {
-			pid, at, kept = of, time.Now(), slices.Clone(wins)
-		}
-		return wins, err
-	}
-	forget = func() {
-		mu.Lock()
-		defer mu.Unlock()
-		at = time.Time{}
-	}
-	return ask, forget
-}
 
 // How a program names the element it acts on (see aim in internal/script/api.js), and the
 // look for it: anew each time, waiting for it to come, and never guessing among several.
@@ -173,7 +133,9 @@ func (a *aim) fits(n platform.Node) bool {
 	if a.ID != 0 && a.ID != n.ID {
 		return false
 	}
-	if r := strings.ToLower(strings.TrimSpace(a.Role)); r != "" && roleName(n) != r && !(r == "row" && itemRole != "" && n.Role == itemRole) {
+	if r := strings.ToLower(strings.TrimSpace(a.Role)); r != "" && roleName(n) != r &&
+		!(r == "row" && itemRole != "" && n.Role == itemRole) &&
+		!(r == "switch" && n.Web && n.Role == "AXCheckBox") {
 		if own := strings.ToLower(n.Role); !a.native || own != r && own != "ax"+r {
 			return false
 		}

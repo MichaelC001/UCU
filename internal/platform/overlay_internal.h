@@ -48,7 +48,6 @@ static const NSWindowCollectionBehavior kUCUPanelBehavior = NSWindowCollectionBe
     NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
 UCUPanel *ucu_make_panel(CGFloat side);               // side x side points, not yet on screen
 void ucu_panel_move(UCUPanel *panel, CGPoint origin); // its top-left corner, global points
-NSColor *ucu_wallpaper_color(void);
 // The Spaces a window is on: empty for a window on none (minimized, hidden, closed), nil
 // when the system calls for Spaces are unavailable.
 NSArray<NSNumber *> *ucu_window_spaces(uint32_t wid);

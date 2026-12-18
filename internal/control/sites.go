@@ -25,11 +25,14 @@ func siteHost(id string) string {
 	if !ok {
 		return ""
 	}
+	if _, host, ok := SiteOrigin(origin); ok {
+		return host
+	}
 	u, err := url.Parse(origin)
 	if err != nil {
 		return ""
 	}
-	return u.Hostname()
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // registrable is the domain one owner registered, by the public suffix list: docs.github.com
@@ -51,10 +54,31 @@ func registrable(host string) string {
 // written by hand for a public suffix ("site:*.github.io") covers nothing.
 func wholeDomain(id string) string {
 	d, ok := strings.CutPrefix(id, domainPrefix)
-	if !ok || registrable(d) != d {
+	if !ok {
+		return ""
+	}
+	if _, host, ok := SiteOrigin("https://" + d); ok {
+		d = host
+	}
+	if registrable(d) != d {
 		return ""
 	}
 	return d
+}
+
+// canonicalID normalizes site entries (stripping trailing host dots, lowercasing, normalizing
+// IDN and default ports) so stored rules and incoming browser origins always compare equal.
+func canonicalID(id string) string {
+	if !strings.HasPrefix(id, SitePrefix) || id == AllSites {
+		return id
+	}
+	if d := wholeDomain(id); d != "" {
+		return domainPrefix + d
+	}
+	if origin, _, ok := SiteOrigin(strings.TrimPrefix(id, SitePrefix)); ok {
+		return SitePrefix + origin
+	}
+	return id
 }
 
 // under reports whether site id is in domain d: d itself or a name ending in ".d", so
@@ -66,15 +90,16 @@ func under(id, d string) bool {
 
 // covers reports whether list decides id: id itself, or for a site, its whole domain.
 func covers(list []string, id string) bool {
-	if slices.Contains(list, id) {
+	want := canonicalID(id)
+	if slices.ContainsFunc(list, func(e string) bool { return canonicalID(e) == want }) {
 		return true
 	}
-	if !strings.HasPrefix(id, SitePrefix) || wholeDomain(id) != "" {
+	if !strings.HasPrefix(want, SitePrefix) || wholeDomain(want) != "" {
 		return false
 	}
 	return slices.ContainsFunc(list, func(e string) bool {
 		d := wholeDomain(e)
-		return d != "" && under(id, d)
+		return d != "" && under(want, d)
 	})
 }
 
@@ -87,7 +112,10 @@ func (c *Config) toggleDomain(id string) {
 	}
 	if d := wholeDomain(id); d != "" {
 		c.forget(id)
-		c.decide(SitePrefix+"https://"+d, allow)
+		main := SitePrefix + "https://" + d
+		if !(allow && slices.ContainsFunc(c.Deny, func(x string) bool { return canonicalID(x) == main })) {
+			c.decide(main, allow)
+		}
 		return
 	}
 	if d := registrable(siteHost(id)); d != "" {
@@ -112,6 +140,10 @@ func (c *Config) addSite(id string) {
 	if d := wholeDomain(id); d != "" {
 		c.decideDomain(d, true)
 	} else if strings.HasPrefix(id, SitePrefix) {
+		want := canonicalID(id)
+		if slices.ContainsFunc(c.Deny, func(x string) bool { return canonicalID(x) == want }) {
+			return
+		}
 		c.decide(id, true)
 	}
 }
@@ -142,10 +174,17 @@ func (c *Config) siteInput(text string) (id string, existing bool) {
 		}
 		id = SitePrefix + origin
 	}
-	for _, list := range [][]string{c.Allow, c.Deny} {
-		if slices.Contains(list, id) {
-			return id, true
+	// Check exact matches before whole-domain entries, with denials taking precedence over
+	// allowances so legacy trailing-dot denials are recognized and selected rather than
+	// treated as new entries and overwritten.
+	for _, list := range [][]string{c.Deny, c.Allow} {
+		for _, e := range list {
+			if canonicalID(e) == id {
+				return e, true
+			}
 		}
+	}
+	for _, list := range [][]string{c.Deny, c.Allow} {
 		for _, e := range list {
 			if d := wholeDomain(e); d != "" && under(id, d) {
 				return e, true

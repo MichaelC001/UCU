@@ -167,6 +167,28 @@ func TestSiteInput(t *testing.T) {
 	}
 }
 
+func TestSiteInputFindsLegacyTrailingDotDenialAndPrefersDeny(t *testing.T) {
+	c := Config{
+		Allow: []string{"site:*.example.org", "site:https://both.example.net"},
+		Deny:  []string{"site:https://bank.example.org.", "site:https://both.example.net.", "site:https://solo.example."},
+	}
+	// A legacy trailing-dot denial (alone or under an allowed whole domain) must be recognized
+	// as existing and selected with denials taking precedence, never treated as new.
+	if id, existing := c.siteInput("solo.example"); !existing || id != "site:https://solo.example." {
+		t.Fatalf("solo legacy dotted denial: got (%q, %v), want (%q, true)", id, existing, "site:https://solo.example.")
+	}
+	if id, existing := c.siteInput("bank.example.org"); !existing || id != "site:https://bank.example.org." {
+		t.Fatalf("legacy dotted denial: got (%q, %v), want (%q, true)", id, existing, "site:https://bank.example.org.")
+	}
+	if id, existing := c.siteInput("both.example.net"); !existing || id != "site:https://both.example.net." {
+		t.Fatalf("denial vs allow precedence: got (%q, %v), want (%q, true)", id, existing, "site:https://both.example.net.")
+	}
+	c.addSite("site:https://solo.example")
+	if !c.denied("site:https://solo.example") || c.allowed("site:https://solo.example") {
+		t.Fatalf("addSite must not overwrite an existing legacy trailing-dot denial: %+v", c)
+	}
+}
+
 func TestDenyAllOverridesExistingGrants(t *testing.T) {
 	c := Config{Allow: []string{"app", AllSites}}
 	c.decide("*", false)
@@ -178,5 +200,38 @@ func TestDenyAllOverridesExistingGrants(t *testing.T) {
 	c.forget("*")
 	if !c.allowed("app") || c.allowed("other") {
 		t.Fatal("lost individual grants")
+	}
+}
+
+func TestSiteOriginCanonicalAndDomainToggle(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://mail.example.com./":         "https://mail.example.com",
+		"https://mail.example.com:0443/path": "https://mail.example.com",
+		"http://mail.example.com:0080/":      "http://mail.example.com",
+		"https://mail.example.com:08443/":    "https://mail.example.com:8443",
+		"https://例子.example.com./":           "https://xn--fsqu00a.example.com",
+		"https://[2001:db8:0:0::1]:0443/":    "https://[2001:db8::1]",
+		"https://mail.example.com:0/":        "",
+		"https://mail.example.com:99999/":    "",
+		"https://mail.example.com../":        "",
+	} {
+		got, _, ok := SiteOrigin(raw)
+		if want == "" {
+			if ok {
+				t.Errorf("SiteOrigin(%q) = %q, want invalid", raw, got)
+			}
+			continue
+		}
+		if !ok || got != want {
+			t.Errorf("SiteOrigin(%q) = (%q, %v), want %q", raw, got, ok, want)
+		}
+	}
+
+	var c Config
+	c.decide("site:*.example.com", true)
+	c.decide("site:https://example.com", false)
+	c.toggleDomain("site:*.example.com")
+	if !c.denied("site:https://example.com") || c.allowed("site:https://example.com") {
+		t.Fatalf("narrowing whole domain flipped main site denial: %+v", c)
 	}
 }

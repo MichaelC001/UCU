@@ -5,14 +5,23 @@ import AppKit
 let args = CommandLine.arguments
 final class Dialog: NSObject {
     let field = NSSecureTextField(frame: NSRect(x: 20, y: 60, width: 260, height: 24))
+    var okButton: NSButton!
+    var cancelButton: NSButton!
     var refusals = 0
     @objc func ok() {
-        if field.stringValue == args[1] { end("accepted") }
-        field.stringValue = ""
-        refusals += 1
-        try? "refused \(refusals)".write(toFile: args[2], atomically: true, encoding: .utf8)
-        // With UCU_TEST_STUCK=<s> it answers nothing for s seconds after a wrong password.
-        if let s = ProcessInfo.processInfo.environment["UCU_TEST_STUCK"], let secs = Double(s) { Thread.sleep(forTimeInterval: secs) }
+        let entered = field.stringValue
+        okButton.isEnabled = false
+        cancelButton.isEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if entered == args[1] { self.end("accepted") }
+            self.field.stringValue = ""
+            self.refusals += 1
+            try? "refused \(self.refusals)".write(toFile: args[2], atomically: true, encoding: .utf8)
+            // With UCU_TEST_STUCK=<s> it answers nothing for s seconds after a wrong password.
+            if let s = ProcessInfo.processInfo.environment["UCU_TEST_STUCK"], let secs = Double(s) { Thread.sleep(forTimeInterval: secs) }
+            self.okButton.isEnabled = true
+            self.cancelButton.isEnabled = true
+        }
     }
     @objc func cancel() { end("cancelled") }
     func end(_ how: String) {
@@ -39,6 +48,8 @@ let cancel = NSButton(title: "取消", target: dialog, action: #selector(Dialog.
 cancel.frame = NSRect(x: 120, y: 16, width: 70, height: 28)
 let ok = NSButton(title: "好", target: dialog, action: #selector(Dialog.ok))
 ok.frame = NSRect(x: 200, y: 16, width: 70, height: 28)
+dialog.cancelButton = cancel
+dialog.okButton = ok
 for v in [text, detail, dialog.field, cancel, ok] { window.contentView!.addSubview(v) }
 // With UCU_TEST_USE_PASSWORD it first asks for Touch ID: the field comes after "使用密码…".
 final class UsePassword: NSObject {

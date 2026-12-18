@@ -75,6 +75,8 @@ func (e *Engine) unanswered(at browser.At, command string, waited time.Duration,
 		inside, _ := dialogsInside(pid, main.win.ID)
 		opened = len(inside) > 0
 	}
+	// Probe twice back-to-back: a single probe can time out during brief script GC or a
+	// navigation transition, whereas two consecutive timeouts confirm the page is blocked.
 	if !opened && (waited < busyPageWait || tab.Loading) || !e.heldUp(at) || !e.heldUp(at) {
 		return nil
 	}

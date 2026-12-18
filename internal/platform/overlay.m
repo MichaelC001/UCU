@@ -58,7 +58,7 @@ static NSColor *ucu_wallpaper_color_of(NSURL *url, NSColor *fallback) {
     return (total > 0 ? ucu_vivid(r / total, g / total, b / total) : nil) ?: fallback;
 }
 
-NSColor *ucu_wallpaper_color(void) {
+static NSColor *ucu_wallpaper_color(void) {
     return ucu_wallpaper_color_of([NSWorkspace.sharedWorkspace desktopImageURLForScreen:NSScreen.mainScreen],
                                   [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace]);
 }

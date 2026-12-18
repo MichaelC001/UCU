@@ -15,8 +15,9 @@ import { CommandError, frameOfElement, frameTree, linesOf, originOf, readDocumen
 import { listing } from "./listing.js";
 import { cancelCall, changesSince } from "./collect.js";
 import { instance } from "./numbers.js";
-import { clickElement, coverOf, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
+import { clickElement, coverOf, focusElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
 import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
+import { capture, stage, unstage } from "./stage.js";
 
 const NATIVE_HOST = "UCU_BROWSER_HOST";
 
@@ -287,22 +288,22 @@ async function watchingDialogs(args, act) {
  * Refuses a press that something on the page keeps from the element (coverOf in page.js), and
  * returns where in the element to press. real is for input that goes to whatever is there.
  */
-async function requireReachable(args, real = false) {
+async function requireReachable(args, real = false, iframesOnly = false) {
   const middle = { x: 0.5, y: 0.5 };
-  if (args.force) return middle;
+  if (args.force && !iframesOnly) return middle;
   // With a control inside it taking every spot, the middle is pressed as ever, and said so.
   const refuse = ({ state, cover, other }) => {
     if (state) throw new CommandError(state, `element ${args.element} is ${state} now, so nothing was clicked`);
-    if (cover ?? (real && other)) throw new CommandError("covered", `${cover ?? other} lies over element ${args.element}, so nothing was clicked`);
+    if (cover ?? (!iframesOnly && real && other)) throw new CommandError("covered", `${cover ?? other} lies over element ${args.element}, so nothing was clicked`);
   };
-  const on = await runInPage(args, coverOf, [args.element, 0, null]);
+  const on = await runInPage(args, coverOf, [args.element, 0, null, iframesOnly]);
   refuse(on);
   const spot = { ...on.spot, inner: on.inner };
   if (!args.documentId) return spot;
   const ask = { call: "", expect: undefined };
   const { from } = await runInPage(args, spotsOf, [args.element, 0, 0, 0, on.spot, ask]);
   await throughParents(args, from, async (where, index, point) => {
-    const around = await runInPage(where, coverOf, [0, index, point]);
+    const around = await runInPage(where, coverOf, [0, index, point, iframesOnly]);
     refuse(around);
     return { x: around.x, y: around.y };
   });
@@ -375,7 +376,7 @@ const handlers = {
   async frame(args) {
     await requireOrigin(args);
     const frame = await frameOfElement(args.tabId, args.element, await frameTree(args.tabId));
-    return frame ? { documentId: frame.documentId, url: frame.url, origin: frame.origin ?? "", chain: frame.chain.map((site) => site ?? "") } : {};
+    return frame ? { documentId: frame.documentId, url: frame.url, origin: frame.origin ?? "", chain: frame.chain.map((site) => site ?? ""), urls: frame.urls } : {};
   },
 
   /**
@@ -525,8 +526,17 @@ const handlers = {
    */
   async spots(args) {
     const tab = await requireOrigin(args);
-    const part = args.reach ? await requireReachable(args, args.real) : { x: 0.5, y: 0.5 };
-    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect }]);
+    let part = { x: 0.5, y: 0.5 };
+    if (!args.dropCheck) {
+      if (args.reach) {
+        part = await requireReachable(args, args.real);
+      } else if (args.real) {
+        // Real window/foreground input must never click blindly into an overlapping iframe,
+        // even when force skipped ordinary cover checks.
+        part = await requireReachable(args, true, true);
+      }
+    }
+    const spots = await runInPage(args, spotsOf, [args.element, args.to ?? 0, Number(args.dx) || 0, Number(args.dy) || 0, part, { call: "", expect: args.expect, expectTo: args.expectTo }, args.dropCheck ?? null]);
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { ...spots, visible: false };
     const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);
@@ -583,6 +593,30 @@ const handlers = {
   },
 
   /**
+   * Shows the session's tab in a window of its own behind the user's (stage.js), for a picture
+   * or keys: windowId and where that window is; fresh when it was just made.
+   */
+  async stage(args, job) {
+    const tab = await requireOrigin(args);
+    job.go();
+    const staged = await stage(tab, args.group?.id);
+    if (staged.fresh) await sleep(300); // the page is laid out and drawn anew in the window
+    const win = await chrome.windows.get(staged.windowId);
+    return { ...staged, window: frameOf(win, await getTab(tab.id)) };
+  },
+
+  /** The staged tab goes back to the window it came from, into the session's group again. */
+  async unstage(args) {
+    const back = await unstage(args.tabId);
+    return back ? { done: true, ...(await grouped(args.tabId, args.group)) } : { done: true };
+  },
+
+  /** A picture of the page the tab shows in its window (stage.js). */
+  async capture(args) {
+    return capture(await requireOrigin(args));
+  },
+
+  /**
    * Shows tab tabId again in its window, while that shows one of `shown`, which show turned it
    * to: the user may have turned to another tab meanwhile.
    */
@@ -628,6 +662,12 @@ const handlers = {
       });
     });
     return { ...result, opened, ...did };
+  },
+
+  /** Gives an element the keyboard, for keys pressed from outside the page. */
+  async focus(args) {
+    await requireOrigin(args);
+    return runInPage(args, focusElement, [args.element]);
   },
 
   async scroll(args, job) {

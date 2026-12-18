@@ -135,6 +135,7 @@ icon:
 		packaging/make_icon.m internal/platform/cursor_art.m -framework AppKit -framework QuartzCore -o bin/make-icon
 	rm -rf bin/AppIcon.iconset
 	bin/make-icon bin/AppIcon.iconset integrations/chrome
+	cp integrations/chrome/icon128.png internal/platform/ucu_icon.png
 	iconutil -c icns bin/AppIcon.iconset -o packaging/AppIcon.icns
 	sips -c 848 848 bin/AppIcon.iconset/icon_512x512@2x.png --out bin/icon.png > /dev/null
 	for n in 16 24 32 48 64 128 256; do sips -z $$n $$n bin/icon.png --out bin/icon-$$n.png > /dev/null; done

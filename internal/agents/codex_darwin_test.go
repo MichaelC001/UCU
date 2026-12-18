@@ -179,3 +179,28 @@ func TestCodexReplacementRefused(t *testing.T) {
 	}
 	checkMacCodexSettings(t, path, before)
 }
+
+func TestMacCodexProfileSwitchAfterManualRemovalAndDisabledStatus(t *testing.T) {
+	first := macCodexTestProfile(t)
+	putMacCodexSettings(t, first, "model = 'a'\n")
+	if err := Connect("codex", func() {}); err != nil {
+		t.Fatalf("connect first: %v", err)
+	}
+	// Manually disable UCU in Codex settings: must report Disabled, not Connected.
+	putMacCodexSettings(t, first, "model = 'a'\n"+codexEntry(ucuCommand())+"enabled = false\n")
+	if st := codexFileStatus(first); st != codexDisabled {
+		t.Fatalf("disabled entry status = %v, want codexDisabled", st)
+	}
+	// Manually remove UCU entry from first profile, then switch CODEX_HOME to a second profile.
+	putMacCodexSettings(t, first, "model = 'a'\n")
+	secondHome := t.TempDir()
+	t.Setenv("CODEX_HOME", secondHome)
+	second := filepath.Join(secondHome, "config.toml")
+	putMacCodexSettings(t, second, "model = 'b'\n")
+	if err := Connect("codex", func() {}); err != nil {
+		t.Fatalf("connect second profile after manual removal from first: %v", err)
+	}
+	if st := codexFileStatus(second); st != codexConnectedState {
+		t.Fatalf("second profile status = %v, want codexConnectedState", st)
+	}
+}

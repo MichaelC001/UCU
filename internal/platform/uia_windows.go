@@ -50,7 +50,6 @@ const (
 const (
 	propRuntimeID         = 30000
 	propBounds            = 30001
-	propProcessID         = 30002
 	propControlType       = 30003
 	propName              = 30005
 	propHasKeyboardFocus  = 30008
@@ -102,7 +101,6 @@ const (
 	patSelectionItem  = 10010
 	patText           = 10014
 	patToggle         = 10015
-	patWindow         = 10009
 	patTextEdit       = 10032
 
 	treeScopeElement = 1

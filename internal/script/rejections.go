@@ -16,9 +16,12 @@ import (
 // The engine reports these to its host, but modernc.org/quickjs (0.28) passes that on to
 // nobody, so this reaches into its VM for the runtime.
 func trackRejections(vm *quickjs.VM) func() error {
-	type value struct { // the layout of quickjs.Value
+	type value struct { // must match quickjs.Value's layout in modernc.org/quickjs
 		vm *quickjs.VM
 		v  lib.TJSValue
+	}
+	if unsafe.Sizeof(quickjs.Value{}) != unsafe.Sizeof(value{}) {
+		panic("modernc.org/quickjs Value layout changed; update trackRejections")
 	}
 	key := func(promise lib.TJSValue) uint64 { return *(*uint64)(unsafe.Pointer(&promise.Fu)) }
 	var order []uint64
@@ -34,7 +37,15 @@ func trackRejections(vm *quickjs.VM) func() error {
 		order = append(order, key(promise))
 		failed[key(promise)] = *(*quickjs.Value)(unsafe.Pointer(&v))
 	}
-	runtime := reflect.ValueOf(vm).Elem().FieldByName("runtime").Elem().FieldByName("cRuntime").Uint()
+	rtField := reflect.ValueOf(vm).Elem().FieldByName("runtime")
+	if !rtField.IsValid() || rtField.IsNil() {
+		panic("modernc.org/quickjs VM.runtime field changed; update trackRejections")
+	}
+	cRtField := rtField.Elem().FieldByName("cRuntime")
+	if !cRtField.IsValid() || cRtField.Kind() != reflect.Uintptr {
+		panic("modernc.org/quickjs runtime.cRuntime field changed; update trackRejections")
+	}
+	runtime := cRtField.Uint()
 	tracker = track
 	lib.XJS_SetHostPromiseRejectionTracker(nil, uintptr(runtime), cFunc(tracker), 0)
 	return func() error {

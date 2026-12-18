@@ -177,8 +177,15 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		d.resident.Store(true)
 		platform.ShowMainWindow(false)
 	case "record_start":
+		d.updateMu.Lock()
+		if d.updating.Load() {
+			d.updateMu.Unlock()
+			resp.Error = "an update is being installed; start the recording again once it finishes"
+			break
+		}
 		var err error
 		resp.Info, err = d.eng.StartRecording(recordings(), req.Name)
+		d.updateMu.Unlock()
 		fail(err)
 	case "record_stop":
 		var err error
@@ -200,7 +207,9 @@ func (d *daemon) answer(req Request, conn net.Conn) Response {
 		// Who answered what, never the password: an answer nobody gave has to be traceable.
 		a := *req.Answer
 		log.Printf("answer to %s: %s, password %v, from pid %d", a.ID, a.Action, a.Password != "", peerPID(conn))
-		fail(d.ctl.Respond(a))
+		out, err := d.ctl.RespondDetail(a)
+		resp.Action, resp.SaveError, resp.Notice = out.Action, out.SaveError, out.Notice
+		fail(err)
 	case "requests.screenshot":
 		var err error
 		resp.PNG, err = d.ctl.RequestScreenshot(req.ID)

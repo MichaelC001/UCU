@@ -22,6 +22,9 @@ import (
 
 // Config is the settings file.
 type Config struct {
+	// Windows only: disable Codex Desktop's built-in computer-use plugin while Codex is
+	// connected; setting this to false also restores UCU's managed Codex entries (including
+	// default approval rules).
 	DisableCodexDesktopComputerUse *bool  `json:"disable_codex_desktop_computer_use,omitempty"`
 	PauseShortcut                  string `json:"pause_shortcut"`          // esc3, esc2, ctrl+opt+cmd+p, off
 	ConfirmRisky                   *bool  `json:"confirm_risky,omitempty"` // default true
@@ -152,6 +155,7 @@ func (c Config) denied(id string) bool { return slices.Contains(c.Deny, "*") || 
 
 // decide sets what every agent may do with id from now on.
 func (c *Config) decide(id string, allow bool) {
+	id = canonicalID(id)
 	c.forget(id)
 	if allow {
 		c.Allow = append(c.Allow, id)
@@ -162,6 +166,9 @@ func (c *Config) decide(id string, allow bool) {
 
 // forget drops the decision about id, so agents ask again.
 func (c *Config) forget(id string) {
-	drop := func(ids []string) []string { return slices.DeleteFunc(ids, func(x string) bool { return x == id }) }
+	want := canonicalID(id)
+	drop := func(ids []string) []string {
+		return slices.DeleteFunc(ids, func(x string) bool { return canonicalID(x) == want })
+	}
 	c.Allow, c.Deny = drop(c.Allow), drop(c.Deny)
 }

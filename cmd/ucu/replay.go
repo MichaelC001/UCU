@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -50,25 +49,41 @@ func record(args []string) int {
 }
 
 // findRecording accepts a folder, or the name of a recording (the latest one wins). A
-// recording's folder is <name>-<date>-<time>, so "a" does not find "ab-...".
+// recording's folder is <name>-<date>-<time> or <name>-<date>-<time>-<n> when two start in
+// the same second, so "a" does not find "ab-...".
 func findRecording(arg string) (string, error) {
 	if info, err := os.Stat(arg); err == nil && info.IsDir() {
 		return arg, nil
 	}
 	dir := filepath.Join(control.Home(), "recordings")
 	entries, _ := os.ReadDir(dir)
-	named := regexp.MustCompile(`^` + regexp.QuoteMeta(arg) + `-[0-9]{8}-[0-9]{6}$`)
-	var matches []string
+	named := regexp.MustCompile(`^` + regexp.QuoteMeta(arg) + `-([0-9]{8}-[0-9]{6})(?:-([1-9][0-9]*))?$`)
+	var bestName, bestStamp string
+	bestSeq := 0
 	for _, e := range entries {
-		if e.IsDir() && named.MatchString(e.Name()) {
-			matches = append(matches, e.Name())
+		if !e.IsDir() {
+			continue
+		}
+		m := named.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		seq := 1
+		if m[2] != "" {
+			n, err := strconv.Atoi(m[2])
+			if err != nil {
+				continue
+			}
+			seq = n
+		}
+		if bestName == "" || m[1] > bestStamp || (m[1] == bestStamp && seq > bestSeq) {
+			bestName, bestStamp, bestSeq = e.Name(), m[1], seq
 		}
 	}
-	if len(matches) == 0 {
+	if bestName == "" {
 		return "", fmt.Errorf("no recording named %q in %s", arg, dir)
 	}
-	sort.Strings(matches)
-	return filepath.Join(dir, matches[len(matches)-1]), nil
+	return filepath.Join(dir, bestName), nil
 }
 
 // replay runs a recording's steps again, finding each element anew by role and label.
@@ -222,11 +237,31 @@ func readSteps(path string) ([]engine.Step, error) {
 	var steps []engine.Step
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	line := 0
 	for sc.Scan() {
-		var s engine.Step
-		if json.Unmarshal(sc.Bytes(), &s) == nil {
-			steps = append(steps, s)
+		line++
+		raw := strings.TrimSpace(sc.Text())
+		if raw == "" {
+			return nil, fmt.Errorf("%s:%d: blank or truncated step line", path, line)
 		}
+		var s engine.Step
+		if err := json.Unmarshal([]byte(raw), &s); err != nil {
+			return nil, fmt.Errorf("%s:%d: invalid step record: %w", path, line, err)
+		}
+		if s.N != line {
+			return nil, fmt.Errorf("%s:%d: step number %d out of sequence (expected %d)", path, line, s.N, line)
+		}
+		if s.Tool == "" {
+			return nil, fmt.Errorf("%s:%d: step %d has no tool name", path, line, s.N)
+		}
+		var stepArgs map[string]any
+		if err := json.Unmarshal(s.Args, &stepArgs); err != nil || stepArgs == nil {
+			return nil, fmt.Errorf("%s:%d: step %d has invalid args (expected JSON object)", path, line, s.N)
+		}
+		steps = append(steps, s)
 	}
-	return steps, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return steps, nil
 }

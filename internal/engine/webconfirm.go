@@ -56,7 +56,8 @@ func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, 
 	}
 	scopeKey := fmt.Sprintf("tab:%d\x00%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
 		at.TabID, element, kind, at.DocumentID, name, is.URL, about, is.To, is.SubmitTo, detail)
-	agreed, err = e.webAsk(session, *at, name, what, scopeKey, tab.URL, is.URL)
+	addresses := append([]string{tab.URL, is.URL}, at.FrameURLs...)
+	agreed, err = e.webAskVerb(session, *at, "click", name, what, scopeKey, addresses...)
 	if !agreed.asked {
 		is.About = nil
 	}
@@ -81,6 +82,90 @@ func webSubjects(at browser.At) []string {
 	return out
 }
 
+// webConfirmDrag confirms both the dragged element and, when given, the drop target.
+// at.Expect binds from and at.ExpectTo binds to, so the extension rejects stale/renamed targets.
+func (e *Engine) webConfirmDrag(session string, at *browser.At, tab browser.TabNow, from, to int, detail string) (agreed webAgreed, err error) {
+	fromSub, err := e.web(session).Subject(*at, from)
+	if err != nil {
+		return agreed, err
+	}
+	fromAbout := ""
+	if fromSub.About != nil {
+		fromAbout = *fromSub.About
+	}
+	what := fmt.Sprintf("drag %q, element %d of tab %d, on %s", clip(fromSub.Name, 40), from, at.TabID, fromSub.URL)
+	if fromAbout != "" {
+		what += fmt.Sprintf(" in %q", clip(fromAbout, 120))
+	}
+	fromKey := fmt.Sprintf("drag:%d\x00%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
+		at.TabID, from, to, at.DocumentID, fromSub.Name, fromSub.URL, fromAbout, fromSub.To, fromSub.SubmitTo, detail)
+	addresses := append([]string{tab.URL, fromSub.URL}, at.FrameURLs...)
+	agreed, err = e.webAskVerb(session, *at, "drag", fromSub.Name, what, fromKey, addresses...)
+	if !agreed.asked {
+		fromSub.About = nil
+	}
+	at.Expect = &fromSub
+	at.ExpectTo = nil
+	if err != nil || to == 0 {
+		return agreed, err
+	}
+	toSub, err := e.web(session).Subject(*at, to)
+	if err != nil {
+		return agreed, err
+	}
+	toAbout := ""
+	if toSub.About != nil {
+		toAbout = *toSub.About
+	}
+	toWhat := fmt.Sprintf("drag to %q, element %d of tab %d, on %s", clip(toSub.Name, 40), to, at.TabID, toSub.URL)
+	if toAbout != "" {
+		toWhat += fmt.Sprintf(" in %q", clip(toAbout, 120))
+	}
+	toKey := fmt.Sprintf("dragto:%d\x00%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
+		at.TabID, from, to, at.DocumentID, toSub.Name, toSub.URL, toAbout, toSub.To, toSub.SubmitTo, detail)
+	toAgreed, err := e.webAskVerb(session, *at, "drag to", toSub.Name, toWhat, toKey, toSub.URL)
+	if !toAgreed.asked {
+		toSub.About = nil
+	}
+	at.ExpectTo = &toSub
+	agreed = mergeAgreed(agreed, toAgreed)
+	return agreed, err
+}
+
+// webConfirmDrop confirms the actual element lying under the resolved drop point (for drags
+// with dx/dy offsets, or where another element sits at the drop coordinates).
+func (e *Engine) webConfirmDrop(session string, at browser.At, tab browser.TabNow, drop *browser.Subject, detail string) (webAgreed, error) {
+	if drop == nil {
+		return webAgreed{}, nil
+	}
+	dropAbout := ""
+	if drop.About != nil {
+		dropAbout = *drop.About
+	}
+	what := fmt.Sprintf("drag to %q on %s", clip(drop.Name, 40), drop.URL)
+	if dropAbout != "" {
+		what += fmt.Sprintf(" in %q", clip(dropAbout, 120))
+	}
+	dropKey := fmt.Sprintf("drop:%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
+		at.TabID, drop.DropID, at.DocumentID, drop.Name, drop.URL, dropAbout, drop.To, drop.SubmitTo, detail)
+	return e.webAskVerb(session, at, "drag to", drop.Name, what, dropKey, drop.URL)
+}
+
+func mergeAgreed(a, b webAgreed) webAgreed {
+	if !b.asked {
+		return a
+	}
+	a.asked = true
+	if b.label != "" {
+		if a.label != "" {
+			a.label += " " + b.label
+		} else {
+			a.label = b.label
+		}
+	}
+	return a
+}
+
 // again is whether an action that failed as its element had turned into something else is
 // judged anew: not often, not once the user was asked, and not with a password that may show in
 // what its field has become.
@@ -93,6 +178,10 @@ var askRisky = (*control.Controller).ConfirmRisky // a variable for tests
 // webAsk asks for what is known: the name of what is to be clicked, "" for none, what that is
 // in the agent's words, and the addresses of the tab and of the document that is in.
 func (e *Engine) webAsk(session string, at browser.At, name, what, scopeKey string, addresses ...string) (agreed webAgreed, err error) {
+	return e.webAskVerb(session, at, "click", name, what, scopeKey, addresses...)
+}
+
+func (e *Engine) webAskVerb(session string, at browser.At, verb, name, what, scopeKey string, addresses ...string) (agreed webAgreed, err error) {
 	if e.ctl == nil {
 		return agreed, nil
 	}
@@ -102,16 +191,28 @@ func (e *Engine) webAsk(session string, at browser.At, name, what, scopeKey stri
 	client, badge := e.clientOf(session), bapp.Path
 	if label, _ := webRisk(name, ""); label != "" {
 		agreed = webAgreed{true, name}
-		title := l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
+		var title string
+		switch verb {
+		case "drag":
+			title = l10n.F("About to drag “%[2]s” in %[1]s", s.name(), label)
+		case "drag to":
+			title = l10n.F("About to drag to “%[2]s” in %[1]s", s.name(), label)
+		default:
+			title = l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
+		}
 		scope := control.RiskyScope{Subjects: subjects, Key: scopeKey, Places: nonEmpty(tabPlace(at.TabID), desktopOf(bapp))}
 		if err := e.heard(time.Now(), askRisky(e.ctl, e.ctx, session, client, title, what, badge, scope, nil)); err != nil {
 			return agreed, err
 		}
 	}
+	seen := map[string]bool{}
 	for _, address := range addresses {
-		if _, page := webRisk("", address); page != "" {
+		if _, page := webRisk("", address); page != "" && !seen[page] {
+			seen[page] = true
 			agreed.asked = true
-			return agreed, e.heard(time.Now(), e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, subjects, nil))
+			if err := e.heard(time.Now(), e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, subjects, nil)); err != nil {
+				return agreed, err
+			}
 		}
 	}
 	return agreed, nil

@@ -29,7 +29,7 @@
 
 ## 会察觉电脑操作的应用（名单）
 
-有的应用会察觉电脑操作并采取措施。曾有用户反映，用 Codex 自带的电脑操作控制微信后被退出登录，重新登录后截图软件截不到微信窗口；同一时期用 UCU 操作微信没有出现。名单在 `internal/engine/hints.go` 的 `quietApps`，目前只有微信（`com.tencent.xinWeChat`，它的辅助进程如小程序 `com.tencent.xinWeChat.WeChatAppEx` 也算在内）。
+有的应用会察觉电脑操作并采取措施。曾有用户反映，用 Codex 自带的电脑操作控制微信后被退出登录，重新登录后截图软件截不到微信窗口；同一时期用 UCU 操作微信没有出现。名单在 `internal/engine/engine.go` 的 `QuietApps`，目前只有微信（`com.tencent.xinWeChat`，它的辅助进程如小程序 `com.tencent.xinWeChat.WeChatAppEx` 也算在内）。
 
 ### 微信能察觉什么（微信 4.1.13，2026-11-29 静态分析加实测）
 

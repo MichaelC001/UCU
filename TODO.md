@@ -51,8 +51,6 @@
 ## Mac
 
 - [ ] 接入 Codex 时也和 Windows 一样：停用 ChatGPT 桌面版自带的电脑操作和浏览器插件（`internal/agents/codex_edit.go` 里那四个），给智能体的开头说明写明用 UCU 代替自带的（`internal/mcp/instructions_darwin.go`）；窗口里不加开关，停用接入或卸载时恢复原值。现在装了桌面版时 Codex 优先用自带的，用户接入了也用不到 UCU。会改用户的 Codex 设置，要写测试、在 Mac 上实际演练，再请另一家模型看一次
-- [ ] 后台菜单打开的面板偶尔拿不到键盘：选菜单前 UCU 先让程序把主窗口当成当前窗口（`invokeMenu` 里的 `platform.KeyWindow`），只等 12 毫秒。负载高（约 150）时这个通知会比菜单晚到 46 到 76 毫秒：面板已经打开，键盘又被带回主窗口，接着读到的是主窗口而不是面板。0.2.2 就有；连续 350 次里 4 次（`TestOtherSpacePanel` 的做法）。要查：程序什么时候算已经收到通知，能不能等到那时再选菜单；不能的话，菜单打开了能拿键盘的新窗口、键盘却在旧窗口时，把键盘交给新窗口（`platform.AXKeysTo`）
-- [ ] 抢焦点的三项（`TestChrome`、`TestBrowser`、`TestBrowserCursor`）各启动一次 Chrome，每次都会自己切到前台；合成一次启动，下次跑发布前的完整测试时一起验证
 - [ ] Mac 上没有单独实测过：授权横幅排队、同名应用的横幅、窗口数目和标题的横幅、接入一栏四行的截图
 - [ ] 拖进另一个应用或窗口（比如从访达拖文件到别的应用）：现在的拖动只在一个窗口里。要做的话终点要能指定另一个应用的窗口，前台方式要确认路径上每段都在这两个窗口上；先确认要不要做
 - [ ] 微信这类会察觉电脑操作的应用：真人硬件事件的字段 87 是多少还没量到（要在被动记录期间真人动鼠标）
@@ -63,4 +61,4 @@
 - [ ] 扩展的截图、键盘按键
 - [ ] 多个 Chrome 用户配置同时使用；Mac 上其他内核是 Chromium 的浏览器
 - [ ] 浏览器扩展现在用页面脚本实现；open-browser-use 走调试接口，能做网页内的悬停、截图、按键，可以备用
-- [ ] 让被遮挡的 Chromium、Electron 页面在 Mac 上保持可读（open-codex-computer-use 的遮挡通知做法）；Windows 版已有办法，见 [docs/windows.md](docs/windows.md)
+- [ ] 下一版（2026-12-18 用户定）：Mac 上被别的窗口完全盖住的 Chromium、Electron 窗口（没装扩展的浏览器、VS Code、Slack 这类）保持可读。现在系统一发“被挡住”的通知，它们就停止画网页，读不到网页部分。做法照 open-codex-computer-use 的研究：在窗口还没被挡住时，用 SkyLight 的私有调用 `SLSPackagesEnableWindowOcclusionNotifications` 停掉发给这个窗口的通知（他们在 macOS 27 上测过 Chrome 和 Electron，盖住后照样能读能点，前台不变）。已经被挡住的要等它下一次露出来；保持期间网页一直在画，多耗一点电，用完要恢复。扩展读网页不受这个影响。Windows 的做法见 [docs/windows.md](docs/windows.md)

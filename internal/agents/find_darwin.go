@@ -1,10 +1,13 @@
 package agents
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"ucu/internal/fileutil"
 	"ucu/internal/identity"
@@ -46,9 +49,10 @@ func findCodex() bool {
 	return path != "" && exists(filepath.Dir(path))
 }
 
-func runClaude(claude string, args ...string) *exec.Cmd {
-	cmd := exec.Command(claude, args...)
+func runClaude(ctx context.Context, claude string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, claude, args...)
 	cmd.Env = append(os.Environ(), "PATH="+searchPath())
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 
@@ -56,3 +60,34 @@ func runClaude(claude string, args ...string) *exec.Cmd {
 func elsewhere(a Agent) Agent       { return a }
 func connectElsewhere(string) error { return nil }
 func lookElsewhere()                {}
+
+func findSetupCodex() string {
+	for _, dir := range filepath.SplitList(searchPath()) {
+		if p := filepath.Join(dir, "codex"); exists(p) {
+			return p
+		}
+	}
+	if path := codexOnPath(); path != "" {
+		return path
+	}
+	const desktopCLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+	if exists(desktopCLI) {
+		return desktopCLI
+	}
+	return ""
+}
+
+func setupCommand(ctx context.Context, executable string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, executable, args...)
+	// npm's Codex launcher leaves the actual CLI running when only the launcher is killed.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if err == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.Env = append(os.Environ(), "PATH="+searchPath())
+	return cmd
+}

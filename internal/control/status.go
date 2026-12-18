@@ -17,20 +17,21 @@ import (
 // status is what the menu bar item, its panel and the window show. The native side reads
 // it in one place (internal/platform/ui_state.m), by these JSON names.
 type status struct {
-	Paused               bool           `json:"paused"`
-	Shortcut             string         `json:"shortcut"`
-	Shortcuts            [][2]string    `json:"shortcuts"` // the choices: value, title
-	Confirm              bool           `json:"confirm"`
-	Approvals            []approval     `json:"approvals"`
-	AllSites             bool           `json:"all_sites"` // every site allowed without asking
-	Activity             []activity     `json:"activity"`
-	Rules                []ruleRow      `json:"rules"`
-	NeedsInputMonitoring bool           `json:"needs_input_monitoring"`
-	Integrations         []agents.Agent `json:"integrations"`
-	Version              string         `json:"version"`
-	ExtensionOutdated    bool           `json:"extensionOutdated"`
-	ManualUpdate         string         `json:"manualUpdate"`
-	Update               string         `json:"update"` // a newer version ready to install
+	Paused               bool                   `json:"paused"`
+	Shortcut             string                 `json:"shortcut"`
+	Shortcuts            [][2]string            `json:"shortcuts"` // the choices: value, title
+	Confirm              bool                   `json:"confirm"`
+	Approvals            []approval             `json:"approvals"`
+	AllSites             bool                   `json:"all_sites"` // every site allowed without asking
+	Activity             []activity             `json:"activity"`
+	Rules                []ruleRow              `json:"rules"`
+	NeedsInputMonitoring bool                   `json:"needs_input_monitoring"`
+	Integrations         []agents.Agent         `json:"integrations"`
+	Version              string                 `json:"version"`
+	Extension            platform.ExtensionView `json:"extension"`
+	ExtensionOutdated    bool                   `json:"extensionOutdated"`
+	ManualUpdate         string                 `json:"manualUpdate"`
+	Update               string                 `json:"update"` // a newer version ready to install
 }
 
 // approval is an app, site, whole domain, the screen or window titles, always or never allowed.
@@ -47,15 +48,15 @@ type ruleRow struct {
 	Key   string `json:"key"`
 }
 
-// push sends the current state to the menu bar item. Only copying the state holds c.mu:
-// naming apps, reading the keychain and the agents' settings can be slow, and pausing,
-// answers and approvals wait for c.mu. Pushes take turns, so the last state shown is the
-// latest.
+// push sends the current state to the menu bar item. Copying the state holds c.mu briefly
+// (c.ruleRows reads the keychain only on first load); naming apps and reading agents'
+// settings happen outside c.mu so pausing, answers and approvals are not delayed. Pushes
+// take turns, so the last state shown is the latest.
 func (c *Controller) push() {
 	c.pushMu.Lock()
 	defer c.pushMu.Unlock()
 	c.mu.Lock()
-	stale := c.extensionOutdated
+	stale, extension := c.extensionOutdated, c.extensionView
 	cfg, paused, activities, names, rules, update, manual := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows(), c.update, c.manualUpdate
 	c.mu.Unlock()
 	approvals := []approval{} // an empty list, never null
@@ -88,7 +89,7 @@ func (c *Controller) push() {
 		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
 		Approvals: approvals, AllSites: slices.Contains(cfg.Allow, AllSites), Activity: activities, Rules: rules,
 		NeedsInputMonitoring: !platform.InputMonitoringGranted(), Integrations: agents.List(), Version: version.Version,
-		Update: update, ManualUpdate: manual, ExtensionOutdated: stale,
+		Update: update, ManualUpdate: manual, ExtensionOutdated: stale, Extension: extension,
 	})
 }
 
@@ -131,6 +132,11 @@ func (c *Controller) statusAction(action, arg string) {
 	case "update_now":
 		if c.hooks.UpdateNow != nil {
 			go c.hooks.UpdateNow()
+		}
+		return
+	case "extension_setup":
+		if c.hooks.ExtensionSetup != nil {
+			go c.hooks.ExtensionSetup(arg)
 		}
 		return
 	case "connect": // may wait seconds on another agent's command line: not ahead of a pause
@@ -233,4 +239,14 @@ func (c *Controller) siteInput(text string) (id string, existing bool) {
 	defer c.mu.Unlock()
 	c.reload()
 	return c.cfg.siteInput(text)
+}
+
+func (c *Controller) SetExtensionView(view platform.ExtensionView) {
+	c.mu.Lock()
+	changed := c.extensionView != view
+	c.extensionView = view
+	c.mu.Unlock()
+	if changed {
+		c.push()
+	}
 }

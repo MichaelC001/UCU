@@ -539,26 +539,29 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 
 	t.Run("real macOS dialogs require confirmed acceptance and active watches before saving", func(t *testing.T) {
 		for _, tc := range []struct {
-			name      string
-			owner     string
-			auth      authOutcome
-			watchOK   bool
-			authOK    bool
-			ambiguous bool
-			setErr    error
-			wantErr   error
-			wantSave  bool
+			name        string
+			owner       string
+			auth        authOutcome
+			watchOK     bool
+			authOK      bool
+			ambiguous   bool
+			setErr      error
+			wantErr     error
+			wantAction  string
+			wantSaveErr bool
+			wantNotice  bool
+			wantSave    bool
 		}{
-			{"SecurityAgent denied then closed", "SecurityAgent", authDenied, true, true, false, nil, ErrDialogGone, false},
-			{"SecurityAgent cancelled", "SecurityAgent", authCancelled, true, true, false, nil, ErrDialogGone, false},
-			{"SecurityAgent unknown does not save", "SecurityAgent", authUnknown, true, true, false, nil, ErrNotSaved, false},
-			{"SecurityAgent watch failed does not save", "SecurityAgent", authAccepted, false, true, false, nil, ErrNotSaved, false},
-			{"SecurityAgent auth stream failed does not save", "SecurityAgent", authAccepted, true, false, false, nil, ErrNotSaved, false},
-			{"SecurityAgent concurrent dialog ambiguous does not save", "SecurityAgent", authAccepted, true, true, true, nil, ErrNotSaved, false},
-			{"SecurityAgent keychain write failure reports ErrNotSaved", "SecurityAgent", authAccepted, true, true, false, errors.New("keychain locked"), ErrNotSaved, false},
-			{"SecurityAgent accepted saves", "SecurityAgent", authAccepted, true, true, false, nil, nil, true},
-			{"coreautha unknown does not save", "coreautha", authUnknown, true, true, false, nil, ErrNotSaved, false},
-			{"coreautha accepted saves", "coreautha", authAccepted, true, true, false, nil, nil, true},
+			{"SecurityAgent denied then closed", "SecurityAgent", authDenied, true, true, false, nil, ErrDialogGone, "", false, false, false},
+			{"SecurityAgent cancelled", "SecurityAgent", authCancelled, true, true, false, nil, ErrDialogGone, "", false, false, false},
+			{"SecurityAgent unknown does not save", "SecurityAgent", authUnknown, true, true, false, nil, nil, "password", true, true, false},
+			{"SecurityAgent watch failed does not save", "SecurityAgent", authAccepted, false, true, false, nil, nil, "password", true, true, false},
+			{"SecurityAgent auth stream failed does not save", "SecurityAgent", authAccepted, true, false, false, nil, nil, "password", true, true, false},
+			{"SecurityAgent concurrent dialog ambiguous does not save", "SecurityAgent", authAccepted, true, true, true, nil, nil, "password", true, true, false},
+			{"SecurityAgent keychain write failure reports SaveError", "SecurityAgent", authAccepted, true, true, false, errors.New("keychain locked"), nil, "password", true, false, false},
+			{"SecurityAgent accepted saves", "SecurityAgent", authAccepted, true, true, false, nil, nil, "always", false, false, true},
+			{"coreautha unknown does not save", "coreautha", authUnknown, true, true, false, nil, nil, "password", true, true, false},
+			{"coreautha accepted saves", "coreautha", authAccepted, true, true, false, nil, nil, "always", false, false, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				v := useFakeVault(t)
@@ -603,14 +606,53 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 				reqID := s.req.req.ID
 				c.mu.Unlock()
 
-				err := c.Respond(Answer{ID: reqID, Action: "always", Password: "secret"})
+				res, err := c.RespondDetail(Answer{ID: reqID, Action: "always", Password: "secret"})
 				if !errors.Is(err, tc.wantErr) {
-					t.Fatalf("err=%v, want %v", err, tc.wantErr)
+					t.Fatalf("err=%v, want %v (res=%+v)", err, tc.wantErr, res)
+				}
+				if tc.wantErr == nil {
+					if res.Action != tc.wantAction || (res.SaveError != "") != tc.wantSaveErr || (res.Notice != "") != tc.wantNotice {
+						t.Fatalf("res=%+v, want Action=%q saveErr=%v notice=%v", res, tc.wantAction, tc.wantSaveErr, tc.wantNotice)
+					}
 				}
 				if got := v.has("password"); got != tc.wantSave {
 					t.Fatalf("saved=%v, want %v", got, tc.wantSave)
 				}
 			})
+		}
+	})
+
+	t.Run("coreautha unknown while dialog stays open returns notice and reopens card unrejected", func(t *testing.T) {
+		oldStart := fillStartTimeout
+		fillStartTimeout = 80 * time.Millisecond
+		t.Cleanup(func() { fillStartTimeout = oldStart })
+		_ = useFakeVault(t)
+		stubSysDialogHooks(t)
+
+		dlg := makeDlg("coreautha", 7022)
+		sysDialogs = func([]string) []platform.SysDialog { return []platform.SysDialog{dlg} }
+		fillSysDialog = func(platform.SysDialog, string) error { return nil }
+		pressSysDialog = func(platform.SysDialog, string) error { return nil }
+
+		c := New()
+		sub := c.Subscribe(nil)
+		defer c.Unsubscribe(sub)
+		nextEventOf(t, sub, "snapshot")
+		s := &sysSeen{first: time.Now(), dialog: dlg, path: appPath, origin: Origin{PID: 777}}
+		c.mu.Lock()
+		c.dialogs[dlg.Window] = s
+		c.openSystem(s, false)
+		reqID := s.req.req.ID
+		c.mu.Unlock()
+		nextEventOf(t, sub, "request.opened")
+
+		res, err := c.RespondDetail(Answer{ID: reqID, Action: "password", Password: "wrong"})
+		if err != nil || res.Action != "password" || res.Notice == "" || res.SaveError != "" {
+			t.Fatalf("coreautha unknown = (%+v, %v), want Action=password, non-empty Notice, empty SaveError", res, err)
+		}
+		up := nextEventOf(t, sub, "request.updated").Request
+		if up.ID != reqID || up.PasswordRejected {
+			t.Fatalf("reopened card = %+v, want same ID with PasswordRejected=false", up)
 		}
 	})
 
@@ -696,10 +738,10 @@ func TestAlwaysAllowDoesNotSaveWrongPasswordWhenCancelled(t *testing.T) {
 	})
 
 	t.Run("timeouts without explicit rejection return fillUnknown and keep existing rules", func(t *testing.T) {
-		oldNative, oldHosted := nativeWaitLimit, hostedOutcomeWait
-		nativeWaitLimit = 150 * time.Millisecond
+		oldNative, oldHosted := fillStartTimeout, hostedOutcomeWait
+		fillStartTimeout = 150 * time.Millisecond
 		hostedOutcomeWait = 200 * time.Millisecond
-		t.Cleanup(func() { nativeWaitLimit, hostedOutcomeWait = oldNative, oldHosted })
+		t.Cleanup(func() { fillStartTimeout, hostedOutcomeWait = oldNative, oldHosted })
 
 		t.Run("native dialog readable past wait without busy or clear", func(t *testing.T) {
 			v := useFakeVault(t)

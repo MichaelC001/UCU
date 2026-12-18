@@ -24,9 +24,9 @@ UCU 不依赖接入方：没有接入方时，UCU 的卡片照常显示在 Mac �
 {"type":"snapshot","requests":[Request]}
 {"type":"request.opened","request":Request}
 {"type":"request.updated","request":Request}
-{"type":"request.closed","id":"…","reason":"answered|answered_on_mac|dismissed|expired|withdrawn","action":"<按下的按钮>","callWaiting":true}
+{"type":"request.closed","id":"…","reason":"answered|answered_on_mac|dismissed|expired|withdrawn","action":"<实际生效的按钮>","saveError":"<保存失败原因，可选>","callWaiting":true}
 {"type":"request.auto","title":"…","origin":Origin,"rule":"<程序名>","at":"…"}
-{"type":"reply","id":<命令的 id>,"ok":true}
+{"type":"reply","id":<命令的 id>,"ok":true,"action":"<实际生效的按钮，可选>","saveError":"<保存失败原因，可选>","notice":"<需要提醒用户核对的说明，可选>"}
 {"type":"reply","id":<命令的 id>,"error":"expired|invalid|busy|dialog_gone|no_screenshot|unavailable"}
 ```
 
@@ -92,7 +92,7 @@ Windows 上只有一种：`system_password`，`CredentialUIBroker` 的凭据框�
 
 ## 密码
 
-需要密码时，按钮带 `"password": true`，回答时带 `password`（只显示详细信息的按钮不带）。UCU 填入，按下按钮，看框的结果：框消失算通过；还在就发 `request.updated`，`passwordRejected` 为真，这个标记在框内容变化后的更新里也保留，直到下一次回答。不会自动重试，连续填错可能锁定账户。
+需要密码时，按钮带 `"password": true`，回答时带 `password`（只显示详细信息的按钮不带）。UCU 填入，按下按钮，看框的四种结果：明确通过、明确被拒、用户取消、结果未知。明确被拒时发 `request.updated` 且 `passwordRejected` 为真，这个标记在框内容变化后的更新里也保留，直到下一次回答；用户取消时回复 `dialog_gone`；结果未知（例如触控 ID 切换出来的密码框或系统设置框看不到核对迹象、或者超时未见到明确结果）时在回复里带 `notice` 提醒用户查看弹框，若框还在则重新发 `request.updated`（`passwordRejected` 为假）供再次操作。不会自动重试，连续填错可能锁定账户。
 
 密码经过本机的标准输入和 UCU 的套接字（只有这个用户能连），UCU 不记录、不写日志。在接入方那一侧怎么保存、怎么传输、要不要 Face ID，由接入方决定。
 
@@ -104,7 +104,7 @@ Windows 上只有一种：`system_password`，`CredentialUIBroker` 的凭据框�
 
 密码框有 `id` 为 `always` 的按钮（认不出请求者时没有）：
 
-- 只有明确确认系统验证通过后，UCU 才把密码和规则存进钥匙串；只有明确确认被系统拒绝时，自动填入才删除已有规则。用户取消、或者结果无法确认（含仅超时未拿到明确拒绝信号）时不保存也不删除，并在选了 `always` 时回复 `not_saved` 告知未保存。系统设置里无界面元素的密码框无法可靠归属验证结果，不提供 `always` 按钮。保存规则列表失败时，刚写入的密码会还原为原来的密码（原本没有则删除）。
+- 只有明确确认系统验证通过后，UCU 才把密码和规则存进钥匙串；只有明确确认被系统拒绝时，自动填入才删除已有规则。用户取消、或者结果无法确认（含仅超时未拿到明确拒绝信号）时不保存也不删除；选了 `always` 但未能保存时，回复里实际生效的 `action` 降为 `password` 并带 `saveError`（结果未知时同时带 `notice` 提醒核对弹框）。系统设置里无界面元素的密码框和已连续拒绝两次的密码框不提供 `always` 按钮。读取旧规则失败时中止保存，不覆盖已有规则；保存规则列表失败时，刚写入的密码会还原为原来的密码（原本没有则删除）。
 - 规则按“请求者程序路径加框里的文字”匹配。以后同样的框 UCU 直接填入，发 `request.auto`。认不出请求者的不自动填。
 - 对 `osascript`、`sudo`、`python`、`node` 这类程序，按钮文字写明“包括它运行的任何脚本”。
 - 自动填入被系统拒绝（密码改了），就删除这份密码和所有规则（所有规则共用一份密码），重新发出请求（`passwordRejected` 为真）。没能填写（用户正在操作电脑、框没能调到前面），规则保留，这一次照常询问。

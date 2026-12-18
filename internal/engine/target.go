@@ -18,25 +18,81 @@ import (
 // Finding the app and the window of it a call means: by name, bundle id or pid, and by
 // window id or title, else the window an agent means by default.
 
+// What an observation sees; variables for tests.
+var (
+	windowsOf = platform.Windows
+	treeOf    = platform.AXSnapshot
+	appRuns   = func(pid int) bool { _, ok := platform.AppByPID(pid); return ok }
+)
+
+// windowsBefore is windowsOf for what comes ahead of an action, where the same question is asked
+// several times in a row and takes 6 ms each (macOS 27.2, 2026-12-14). After one it would miss
+// a window that has just closed: Escape in a save panel was not seen to close anything.
+// An action about to go out ends what is kept (forgetWindows).
+var windowsBefore, forgetWindows = keptBriefly(func(pid int) ([]platform.Window, error) { return windowsOf(pid) })
+
+// keptBriefly answers the same question asked again within 20 ms.
+func keptBriefly(list func(int) ([]platform.Window, error)) (ask func(int) ([]platform.Window, error), forget func()) {
+	var mu sync.Mutex
+	var pid int
+	var at time.Time
+	var kept []platform.Window
+	ask = func(of int) ([]platform.Window, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if of == pid && time.Since(at) < 20*time.Millisecond {
+			return slices.Clone(kept), nil
+		}
+		wins, err := list(of)
+		if err == nil {
+			pid, at, kept = of, time.Now(), slices.Clone(wins)
+		}
+		return wins, err
+	}
+	forget = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		at = time.Time{}
+	}
+	return ask, forget
+}
+
 // target is a resolved app window.
 type target struct {
-	app     platform.App
-	win     platform.Window
-	view        View
-	ended       func() error
-	beforeFront func() error // checked while acquiring foreground and before input begins (RealInputToDialog)
-	presses     *pressGuard
-	field   *platform.Node  // the intended recipient of keys, when specified
-	others  map[uint32]bool // the app's other windows as the call began, which its keys are not for
-	stays   func() error    // extra evidence for a protected field
-	spots   []*spot         // the elements a press is for, while it is made (spot.go)
+	app           platform.App
+	win           platform.Window
+	view          View
+	ended         func() error
+	beforeFront   func() error // checked while acquiring foreground and before input begins (RealInputToDialog)
+	beforeRelease func() error // checked right before mouse-up on a drag
+	userActive    *bool        // set by inForeground when user took over or acted during settle
+	presses       *pressGuard
+	field         *platform.Node  // the intended recipient of keys, when specified
+	others        map[uint32]bool // the app's other windows as the call began, which its keys are not for
+	stays         func() error    // extra evidence for a protected field
+	spots         []*spot         // the elements a press is for, while it is made (spot.go)
 }
 
 func (t target) key() string { return windowKey(t.app.PID, t.win.ID) }
 
 func (t target) input() platform.Target { return t.inputFor(nil) }
 func (t target) inputFor(n *platform.Node) platform.Target {
-	return platform.Target{PID: t.app.PID, Window: t.win.ID, OriginX: t.win.X, OriginY: t.win.Y, Before: func() error { return t.beforeAction(n) }}
+	pt := platform.Target{
+		PID:     t.app.PID,
+		Window:  t.win.ID,
+		OriginX: t.win.X,
+		OriginY: t.win.Y,
+		Before:  func() error { return t.beforeAction(n) },
+	}
+	if t.beforeRelease != nil {
+		pt.BeforeRelease = func() error {
+			if err := t.beforeAction(n); err != nil {
+				return err
+			}
+			return t.beforeRelease()
+		}
+	}
+	return pt
 }
 
 // resolveTarget finds the app and the window of it to act on, and unlike targetNoReopen

@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
+#import "bridge.h"
 #import "ui_internal.h"
 #import "ui_state.h"
 
@@ -17,9 +18,9 @@ NSArray<NSDictionary *> *ucu_permissions(void) {
 }
 
 BOOL ucu_permission_granted(NSString *key) {
-    if ([key isEqual:@"accessibility"]) return AXIsProcessTrusted();
-    if ([key isEqual:@"screen"]) return CGPreflightScreenCaptureAccess();
-    return IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted;
+    if ([key isEqual:@"accessibility"]) return ucu_ax_trusted(0) != 0;
+    if ([key isEqual:@"screen"]) return ucu_screen_access(0) != 0;
+    return ucu_listen_access() != 0;
 }
 
 // The first request shows macOS's own prompt; later ones open the System Settings pane,

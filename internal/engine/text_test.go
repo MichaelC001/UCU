@@ -175,3 +175,54 @@ func TestKeysGo(t *testing.T) {
 		}
 	}
 }
+
+// Appending to a field with >300 characters must confirm once without rewriting, and an
+// accepted write whose field cannot be read back must stop rather than retry and duplicate.
+func TestLongFieldAppendWrittenOnce(t *testing.T) {
+	origSee := seeNode
+	t.Cleanup(func() { seeNode = origSee })
+
+	longPrefix := strings.Repeat("a", 340)
+	value := longPrefix
+	unreadable := false
+	seeNode = func(target, int) (*platform.Node, error) {
+		if unreadable {
+			return nil, errors.New("cannot read")
+		}
+		return &platform.Node{ID: 1, Role: "AXTextArea", TextInput: true, Value: value}, nil
+	}
+
+	field := &fakeField{}
+	// Record insert by appending to value directly.
+	appending := &appendField{fakeField: field, val: &value}
+	node := &platform.Node{ID: 1, Role: "AXTextArea", TextInput: true, Value: value}
+	if _, _, err := writePlainLines(appending, target{}, node, "tail"); err != nil {
+		t.Fatalf("long append failed: %v", err)
+	}
+	if !slices.Equal(field.writes, []string{"insert:tail"}) || !strings.HasSuffix(value, "tail") {
+		t.Fatalf("long append writes=%v suffix=%q", field.writes, value[len(value)-10:])
+	}
+
+	// If the write succeeds but reading back fails, stop with an uncertain error instead of rewriting.
+	field2 := &fakeField{}
+	unreadable = true
+	if _, _, err := writePlainLines(field2, target{}, node, "more"); err == nil {
+		t.Fatal("expected uncertain error when field cannot be read back")
+	}
+	if !slices.Equal(field2.writes, []string{"insert:more"}) {
+		t.Fatalf("unreadable field retried writes: %v", field2.writes)
+	}
+}
+
+type appendField struct {
+	*fakeField
+	val *string
+}
+
+func (a *appendField) insert(line string) error {
+	if err := a.fakeField.insert(line); err != nil {
+		return err
+	}
+	*a.val += line
+	return nil
+}

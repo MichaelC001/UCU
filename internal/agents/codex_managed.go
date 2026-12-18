@@ -57,7 +57,14 @@ func connectCodex(statePath, configPath, command string) error {
 		return err
 	}
 	if state.Path != "" && state.Path != configPath {
-		return fmt.Errorf("restore the previous Codex settings before connecting a different installation")
+		if len(state.Plugins) == 0 && codexEntryGone(state.Path) {
+			state = codexState{}
+			if err := state.save(statePath); err != nil {
+				return err
+			}
+		} else {
+			return fmt.Errorf("restore the previous Codex settings before connecting a different installation")
+		}
 	}
 	data, err := readCodexSettings(configPath)
 	if err != nil {
@@ -149,8 +156,8 @@ func reconcileCodex(statePath, configPath string, enabled, desktop bool) error {
 		if change == (codexChange{}) {
 			continue
 		}
-		previous, tracked := state.Plugins[name]
-		if !tracked || previous.Inserted != "" && change.Inserted != "" {
+		prevPlugin, tracked := state.Plugins[name]
+		if !tracked || prevPlugin.Inserted != "" && change.Inserted != "" {
 			if state.Plugins == nil {
 				state.Plugins = make(map[string]codexChange)
 			}

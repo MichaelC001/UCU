@@ -29,14 +29,21 @@ func vaultName(item string) string {
 	return identity.KeychainItem(item, os.Getenv("UCU_HOME"))
 }
 
+// Test hooks for keychain operations; defaults use platform.Keychain*.
+var (
+	keychainGet    = platform.KeychainGet
+	keychainSet    = platform.KeychainSet
+	keychainDelete = platform.KeychainDelete
+)
+
 // loadRules reads the rules and the password they fill. c.mu is held.
-func (c *Controller) loadRules() {
+func (c *Controller) loadRules() error {
 	if c.rulesLoaded {
-		return
+		return nil
 	}
 	text, found, err := keychainGet(vaultName("rules"))
 	if err != nil {
-		return // this build may not read them yet; dialogs are asked about meanwhile
+		return err // this build may not read them yet; dialogs are asked about meanwhile
 	}
 	c.rulesLoaded = true
 	c.rules = nil
@@ -48,6 +55,7 @@ func (c *Controller) loadRules() {
 			_ = keychainDelete(vaultName("rules"))
 		}
 	}
+	return nil
 }
 
 // setRules stores the rules, and holds them only once stored, so the window lists what the
@@ -70,11 +78,15 @@ func (c *Controller) setRules(rules []Rule) error {
 }
 
 // addRule remembers a dialog after the system accepted its password. Every rule fills the
-// one password, which this one replaces: it is the one the system takes now. If saving the
+// one password, which this one replaces: it is the one the system takes now. If reading
+// existing rules fails, saving stops so existing rules are never overwritten. If saving the
 // rules list fails after writing the password, the previous password is restored (or the new
 // one deleted if none existed). c.mu is held.
 func (c *Controller) addRule(r Rule, password string) error {
-	c.loadRules()
+	if err := c.loadRules(); err != nil {
+		log.Printf("reading existing rules before save: %v", err)
+		return err
+	}
 	prevPass, hadPrev, err := keychainGet(vaultName("password"))
 	if err != nil {
 		log.Printf("reading previous password: %v", err)
@@ -87,15 +99,15 @@ func (c *Controller) addRule(r Rule, password string) error {
 	rules := append(slices.DeleteFunc(slices.Clone(c.rules), func(x Rule) bool { return x.key() == r.key() }), r)
 	if err := c.setRules(rules); err != nil {
 		log.Printf("saving rules: %v", err)
-		var rbErr error
+		var rollbackErr error
 		if hadPrev {
-			rbErr = keychainSet(vaultName("password"), prevPass)
+			rollbackErr = keychainSet(vaultName("password"), prevPass)
 		} else {
-			rbErr = keychainDelete(vaultName("password"))
+			rollbackErr = keychainDelete(vaultName("password"))
 		}
-		if rbErr != nil {
-			log.Printf("restoring previous password: %v", rbErr)
-			return errors.Join(err, rbErr)
+		if rollbackErr != nil {
+			log.Printf("restoring password after rule save failed: %v", rollbackErr)
+			return errors.Join(err, rollbackErr)
 		}
 		return err
 	}
@@ -221,8 +233,8 @@ func (c *Controller) autoFill(s *sysSeen) {
 	case fillCancelled:
 		// The user cancelled the dialog on the Mac: keep existing rules and do not refill.
 	case fillUnknown:
-		// Outcome unconfirmed: keep existing rules, do not claim request.auto, and if the
-		// dialog is still there offer it to the user.
+		// Outcome unconfirmed (e.g. read timeout or hosted dialog): keep existing rules,
+		// do not claim request.auto, and if the dialog is still there offer it to the user.
 		if stillThere && cur != nil && !cur.gone {
 			cur.dialog = now
 			if cur.req == nil {

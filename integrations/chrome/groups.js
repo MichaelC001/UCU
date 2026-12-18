@@ -51,22 +51,29 @@ export function addToGroup(tabId, { session, title, color, id }) {
  * The session ended: the tabs it opened (own, their ids) that are still in its group are
  * closed, and any other tab in the group leaves it, so the group goes away.
  */
-export function closeGroup(session, known, own) {
-  return inTurn(async () => {
+export async function closeGroup(session, known, own) {
+  const closing = await inTurn(async () => {
     const group = await liveGroup(session, known);
     groups.delete(session);
-    if (!group) return;
+    if (!group) return [];
     const mine = new Set(own);
     const tabs = await chrome.tabs.query({ groupId: group.id });
-    const closing = tabs.filter((tab) => mine.has(tab.id)).map((tab) => tab.id);
+    const toClose = tabs.filter((tab) => mine.has(tab.id)).map((tab) => tab.id);
     const staying = tabs.filter((tab) => !mine.has(tab.id)).map((tab) => tab.id);
     if (staying.length > 0) await chrome.tabs.ungroup(staying);
-    if (closing.length === 0) return;
+    if (toClose.length === 0) return [];
     // Chrome closes a window with its last tab: a new tab keeps the user's window open.
     const left = await chrome.tabs.query({ windowId: group.windowId });
-    if (left.every((tab) => closing.includes(tab.id))) await chrome.tabs.create({ windowId: group.windowId, active: false });
-    await chrome.tabs.remove(closing);
+    if (left.every((tab) => toClose.includes(tab.id))) await chrome.tabs.create({ windowId: group.windowId, active: false });
+    return toClose;
   });
+  if (closing.length === 0) return;
+  // chrome.tabs.remove never resolves when a page keeps a beforeunload prompt open
+  // (Chrome 154, 2026-12-14), so closing runs outside the serial group queue.
+  await Promise.race([
+    chrome.tabs.remove(closing).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 2000)),
+  ]);
 }
 
 /** The group id of the session, or undefined. */

@@ -66,6 +66,15 @@ func requests(args []string) int {
 					reply["error"] = resp.Error
 				default:
 					reply["ok"] = true
+					if resp.Action != "" {
+						reply["action"] = resp.Action
+					}
+					if resp.SaveError != "" {
+						reply["saveError"] = resp.SaveError
+					}
+					if resp.Notice != "" {
+						reply["notice"] = resp.Notice
+					}
 					if resp.PNG != nil {
 						reply["png"] = resp.PNG
 					}

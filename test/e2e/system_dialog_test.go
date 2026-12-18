@@ -380,11 +380,22 @@ func TestHostedDialog(t *testing.T) {
 		if r := p.send(t, map[string]any{"screenshot": req.ID}); !r.OK || len(r.PNG) < 1000 {
 			t.Errorf("%v screenshot: ok=%v %d bytes", env, r.OK, len(r.PNG))
 		}
-		if r := p.answer(t, req.ID, req.passwordAction(t), "wrong"); !r.OK {
-			t.Fatalf("%v wrong password: %+v", env, r)
+		if r := p.answer(t, req.ID, req.passwordAction(t), "wrong"); !r.OK || r.Notice == "" {
+			t.Fatalf("%v wrong password: %+v (want ok=true with notice)", env, r)
 		}
 		endedAs(t, result, "refused 1")
-		up := p.nextOf(t, "request.updated").Request
+		// Hosted dialogs expose no explicit rejection signal, so a visible timeout reopens the
+		// same card as unknown (PasswordRejected=false) rather than claiming rejection.
+		var up *relayRequest
+		for {
+			if cand := p.nextOf(t, "request.updated").Request; cand.ID == req.ID {
+				up = cand
+				break
+			}
+		}
+		if up.PasswordRejected {
+			t.Fatalf("%v hosted timeout unexpectedly marked PasswordRejected: %+v", env, up)
+		}
 		if r := p.answer(t, req.ID, up.passwordAction(t), "right"); !r.OK {
 			t.Fatalf("%v right password: %+v", env, r)
 		}
@@ -427,18 +438,50 @@ func TestSystemDialogsReal(t *testing.T) {
 	}
 	p.nextOf(t, "request.closed")
 
-	// Touch ID: "Use Password" comes first.
+	// Touch ID: "Use Password" comes first. macOS 27.2's coreautha password face does not
+	// expose a button-disable or field-clear rejection signal, so a wrong password resolves
+	// as fillUnknown: the reply warns the caller to check the dialog and the card reopens
+	// without marking PasswordRejected.
 	bin := filepath.Join(fixtureApp("UcuAuthPrompt", "authprompt.swift"), "Contents/MacOS/UcuAuthPrompt")
 	out = startDialog(t, "conversation-la", bin)
 	req = p.nextRequest(t, func(r *relayRequest) bool { return r.Origin.Env["UCU_TEST_TAG"] == "conversation-la" })
 	if req.Kind != "system_biometric" {
 		t.Fatalf("Touch ID: %+v", req)
 	}
-	if r := p.answer(t, req.ID, req.passwordAction(t), "ucu-wrong"); !r.OK {
-		t.Fatalf("wrong password: %+v", r)
+	initialPwdLabel := ""
+	for _, a := range req.Actions {
+		if a.Password && a.ID != "always" {
+			initialPwdLabel = a.Label
+			break
+		}
 	}
-	up = p.refused(t)
-	if r := p.answer(t, req.ID, up.action(t, "cancel"), ""); !r.OK {
+	if r := p.answer(t, req.ID, req.passwordAction(t), "ucu-wrong"); !r.OK || r.Notice == "" {
+		t.Fatalf("wrong password: %+v (want ok=true with non-empty notice)", r)
+	}
+	var upTouch *relayRequest
+	for {
+		cand := p.nextOf(t, "request.updated").Request
+		if cand.ID != req.ID {
+			continue
+		}
+		// Skip any earlier update from before the Touch ID face switched to its password face.
+		pwdLabel := ""
+		for _, a := range cand.Actions {
+			if a.Password && a.ID != "always" {
+				pwdLabel = a.Label
+				break
+			}
+		}
+		if initialPwdLabel != "" && pwdLabel == initialPwdLabel {
+			continue
+		}
+		upTouch = cand
+		break
+	}
+	if upTouch.PasswordRejected {
+		t.Fatalf("Touch ID unknown outcome unexpectedly marked PasswordRejected: %+v", upTouch)
+	}
+	if r := p.answer(t, req.ID, upTouch.action(t, "cancel"), ""); !r.OK {
 		t.Fatalf("cancel: %+v", r)
 	}
 	if r := <-out; !strings.Contains(r.out, "-2") {

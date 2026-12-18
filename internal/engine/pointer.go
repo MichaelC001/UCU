@@ -239,6 +239,12 @@ func (t target) checkWindow(x, y float64) error {
 	return nil
 }
 
+var (
+	pressWindow     = platform.Press
+	pressForeground = platform.HIDPress
+	runInForeground = (*Engine).inForeground
+)
+
 // sendPress makes a press in the window: background events routed to it, or with
 // foreground the real pointer. The cursor goes to the start and then follows the press.
 // From the background the window is made its app's key window first, except in an app that
@@ -249,29 +255,88 @@ func (e *Engine) sendPress(session string, t target, p press, button int, flags 
 	e.moveCursor(session, x1, y1, t.win.ID)
 	if foreground {
 		x2, y2 := p.end()
-		err := e.inForeground(t, [][2]float64{{x1, y1}, {x2, y2}}, func() error {
+		err := runInForeground(e, t, [][2]float64{{x1, y1}, {x2, y2}}, func() error {
 			e.cursorPress(session, p)
 			placePointer(x1, y1)
-			return platform.HIDPress(p.pts, p.up, button, flags, func(i int) error {
+			userTookOver := func(ex, ey float64) bool {
+				if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || !frontTakes(t, ex, ey) || t.checkWindow(ex, ey) != nil {
+					return true
+				}
+				mx, my := pointerNow()
+				return math.Hypot(mx-ex, my-ey) >= 8
+			}
+			return pressForeground(p.pts, p.up, button, flags, func(i int) error {
 				if i == 0 {
-					if err := t.beforePoint(x1, y1); err != nil {
+					err := t.beforePoint(x1, y1)
+					// Re-check takeover after t.beforePoint (which may wait on browser spots):
+					// if the user moved the pointer or took focus while waiting, never press or warp back.
+					if userTookOver(x1, y1) {
+						return errDragTakeover
+					}
+					if err != nil {
+						if errors.Is(err, errLeft) {
+							return errDragTakeover
+						}
 						return err
 					}
 					if err := t.checkWindow(x2, y2); err != nil {
 						return err
 					}
-					return t.checkWindow(x1, y1)
+					if err := t.checkWindow(x1, y1); err != nil {
+						return err
+					}
+					if userTookOver(x1, y1) {
+						return errDragTakeover
+					}
+					return nil
 				}
-				if !keyboardStays(t.app.PID, t.win.ID) {
-					return errLeft
+				if i == len(p.pts) {
+					if userTookOver(x2, y2) {
+						return errDragTakeover
+					}
+					if err := t.beforeAction(nil); err != nil {
+						if userTookOver(x2, y2) {
+							return errDragTakeover
+						}
+						return platform.Retreat(err)
+					}
+					if t.beforeRelease != nil {
+						err := t.beforeRelease()
+						// Re-check focus, covering windows and real pointer after waiting on the browser:
+						// if the user took over meanwhile, release in place and leave focus/pointer alone.
+						if userTookOver(x2, y2) {
+							return errDragTakeover
+						}
+						if err != nil {
+							return platform.Retreat(err)
+						}
+					}
+					return nil
 				}
-				return t.beforeAction(nil)
+				prev, pt := p.pts[i-1], p.pts[i]
+				midTakeover := func() bool {
+					if interrupted() || !keyboardStays(t.app.PID, t.win.ID) || !frontTakes(t, pt.X, pt.Y) || t.checkWindow(pt.X, pt.Y) != nil {
+						return true
+					}
+					mx, my := pointerNow()
+					return math.Hypot(mx-prev.X, my-prev.Y) >= 8
+				}
+				if midTakeover() {
+					return errDragTakeover
+				}
+				if err := t.beforeAction(nil); err != nil {
+					if midTakeover() {
+						return errDragTakeover
+					}
+					return platform.Retreat(err)
+				}
+				return nil
 			})
 		})
 		return foregroundMethod, err
 	}
 	e.cursorPress(session, p)
-	return "background pointer events", platform.Press(t.input(), p.pts, p.up, button, flags, !platform.Quiet(t.app.PID))
+	return "background pointer events", pressWindow(t.input(), p.pts, p.up, button, flags, !platform.Quiet(t.app.PID))
 }
 
 // windowBounds is the frame a native press stays in.
@@ -314,6 +379,30 @@ func (e *Engine) drag(session string, a dragArgs) Result {
 		return errorResult("%v", err)
 	}
 	if err := t.yield(nil); err != nil {
+		return errorResult("%v", err)
+	}
+	if from != nil {
+		detail := fmt.Sprintf("to:%.0f,%.0f", x2, y2)
+		if to != nil {
+			detail = fmt.Sprintf("to:%d:%s", to.ID, shownName(*to))
+		}
+		if err := e.confirmRisky(session, t, "drag", shownName(*from), from, detail); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	if to != nil {
+		detail := fmt.Sprintf("from:%.0f,%.0f", x1, y1)
+		if from != nil {
+			detail = fmt.Sprintf("from:%d:%s", from.ID, shownName(*from))
+		}
+		if err := e.confirmRisky(session, t, "drag to", shownName(*to), to, detail); err != nil {
+			return errorResult("%v", err)
+		}
+	}
+	if err := e.confirmPayment(session, t, from); err != nil {
+		return errorResult("%v", err)
+	}
+	if err := e.confirmPayment(session, t, to); err != nil {
 		return errorResult("%v", err)
 	}
 	beside, err := e.takeFront(t, &a.appArgs, focusNeed{what: "A drag here", web: "browser_drag"})

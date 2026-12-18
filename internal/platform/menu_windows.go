@@ -387,6 +387,152 @@ func releaseItems(items []drawnItem) {
 	}
 }
 
+type drawnMenuState struct {
+	c       *uiaClient
+	h       hwnd
+	pid     int
+	opened  []*comObject // expanded items, closed in reverse at the end
+	pressed *comObject   // a .NET menu opened by a press, which another one closes
+}
+
+func (s *drawnMenuState) close(t Target) {
+	if s.pressed != nil {
+		_, _ = t.pressPosted(s.pressed, s.h)
+		s.pressed.release()
+		s.pressed = nil
+	}
+	for i := len(s.opened) - 1; i >= 0; i-- {
+		if p := pattern(s.opened[i], patExpandCollapse); p != nil {
+			p.call(4) // Collapse
+			p.release()
+		}
+		s.opened[i].release()
+	}
+	s.opened = nil
+}
+
+// topWindow is the window an item is in: an open popup menu, or the app's window.
+func (s *drawnMenuState) topWindow(p uiaProps) hwnd {
+	for _, w := range popups(s.h) {
+		if r := w.rect(); p.x >= float64(r.Left) && p.y >= float64(r.Top) && p.x < float64(r.Right) && p.y < float64(r.Bottom) {
+			return w
+		}
+	}
+	return s.h
+}
+
+func drawnItemsAtLevel(items []drawnItem, level string) []drawnItem {
+	var here []drawnItem
+	for _, it := range items {
+		if it.menu == level {
+			here = append(here, it)
+		}
+	}
+	return here
+}
+
+func listDrawnLevel(here []drawnItem, out *[]MenuItem) error {
+	var titles []string
+	for _, it := range here {
+		titles = append(titles, it.p.name)
+		*out = append(*out, MenuItem{Title: it.p.name, Disabled: !it.p.enabled})
+	}
+	if len(here) > 0 && strings.Join(titles, "") == "" {
+		*out = nil
+		return errUnnamed(len(here))
+	}
+	return nil
+}
+
+func findDrawnItem(here []drawnItem, want string) (*drawnItem, []string) {
+	var titles []string
+	for i, it := range here {
+		titles = append(titles, it.p.name)
+		if menuMatches(it.p.name, want) {
+			return &here[i], titles
+		}
+	}
+	return nil, titles
+}
+
+func (t Target) chooseDrawnItem(s *drawnMenuState, found *drawnItem) error {
+	if !found.p.enabled {
+		return ErrMenuDisabled
+	}
+	if found.p.expand && !found.p.invoke {
+		return fmt.Errorf("%q is a menu; add the item to choose in it", found.p.name)
+	}
+	el := found.el
+	el.addRef()
+	defer el.release()
+	if done, err := t.pressPosted(el, s.topWindow(found.p)); done {
+		if err == nil && s.pressed != nil { // the menu closes with the choice
+			s.pressed.release()
+			s.pressed = nil
+		}
+		return err
+	}
+	return shielded(s.h, func() error {
+		if err := t.check(); err != nil {
+			return err
+		}
+		return invoke(el)
+	})
+}
+
+// openNetSubmenu opens a .NET menu whose items are already listed without bounds until clicked.
+func (t Target) openNetSubmenu(s *drawnMenuState, found *drawnItem, level, name string) ([]drawnItem, error) {
+	el, at := found.el, s.topWindow(found.p)
+	el.addRef()
+	done, err := t.pressPosted(el, at)
+	if s.pressed == nil {
+		s.pressed = el
+	} else {
+		el.release()
+	}
+	if err != nil || !done {
+		return nil, fmt.Errorf("the menu %q did not open: %w", name, cmp.Or(err, errNoPattern))
+	}
+	for deadline := time.Now().Add(time.Second); ; {
+		time.Sleep(60 * time.Millisecond)
+		items, _ := drawnItems(s.c, s.h, s.pid)
+		if it := firstUnder(items, level); it != nil && it.p.w > 0 {
+			return items, nil
+		}
+		releaseItems(items)
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("the menu %q did not open", name)
+		}
+	}
+}
+
+// expandDrawnSubmenu expands a menu item via UI Automation and waits for its child items.
+func (t Target) expandDrawnSubmenu(s *drawnMenuState, found *drawnItem, before map[string]bool, bar, name string) ([]drawnItem, string, error) {
+	el, key := found.el, found.p.key
+	el.addRef()
+	s.opened = append(s.opened, el)
+	if err := shielded(s.h, func() error {
+		if err := t.check(); err != nil {
+			return err
+		}
+		return expand(el)
+	}); err != nil {
+		return nil, "", err
+	}
+	// The items show up under the item itself, or in a menu that was not there before.
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		time.Sleep(60 * time.Millisecond)
+		items, _ := drawnItems(s.c, s.h, s.pid)
+		for _, it := range items {
+			if it.menu == key || (!before[it.menu] && it.menu != bar) {
+				return items, it.menu, nil
+			}
+		}
+		releaseItems(items)
+	}
+	return nil, "", fmt.Errorf("the menu %q did not open", name)
+}
+
 // drawnMenu walks the path through menus the app draws, opening each level, then chooses
 // the last item (choose) or lists the items under the path (into out).
 func (t Target) drawnMenu(h hwnd, pid int, path []string, choose bool, out *[]MenuItem) error {
@@ -394,94 +540,31 @@ func (t Target) drawnMenu(h hwnd, pid int, path []string, choose bool, out *[]Me
 	if err != nil {
 		return err
 	}
-	// top is the window an item is in: a menu that is open, or the app's.
-	top := func(p uiaProps) hwnd {
-		for _, w := range popups(h) {
-			if r := w.rect(); p.x >= float64(r.Left) && p.y >= float64(r.Top) && p.x < float64(r.Right) && p.y < float64(r.Bottom) {
-				return w
-			}
-		}
-		return h
-	}
-	var opened []*comObject // expanded items, closed in reverse at the end
-	var pressed *comObject  // a .NET menu opened by a press, which another one closes
-	defer func() {
-		if pressed != nil {
-			_, _ = t.pressPosted(pressed, h)
-			pressed.release()
-		}
-		for i := len(opened) - 1; i >= 0; i-- {
-			if p := pattern(opened[i], patExpandCollapse); p != nil {
-				p.call(4) // Collapse
-				p.release()
-			}
-			opened[i].release()
-		}
-	}()
+	s := &drawnMenuState{c: c, h: h, pid: pid}
+	defer s.close(t)
+
 	items, bar := drawnItems(c, h, pid)
+	defer func() { releaseItems(items) }()
 	if bar == "" {
-		releaseItems(items)
 		return errors.New("the app has no menu bar")
 	}
 	level := bar
 	for depth := 0; ; depth++ {
-		var here []drawnItem
-		for _, it := range items {
-			if it.menu == level {
-				here = append(here, it)
-			}
-		}
+		here := drawnItemsAtLevel(items, level)
 		if depth == len(path) { // list this level
-			var titles []string
-			for _, it := range here {
-				titles = append(titles, it.p.name)
-				*out = append(*out, MenuItem{Title: it.p.name, Disabled: !it.p.enabled})
-			}
-			releaseItems(items)
-			if len(here) > 0 && strings.Join(titles, "") == "" {
-				*out = nil
-				return errUnnamed(len(here))
-			}
-			return nil
+			return listDrawnLevel(here, out)
 		}
-		var found *drawnItem
-		var titles []string
-		for i, it := range here {
-			titles = append(titles, it.p.name)
-			if menuMatches(it.p.name, path[depth]) {
-				found = &here[i]
-				break
-			}
-		}
+		found, titles := findDrawnItem(here, path[depth])
 		if found == nil {
-			releaseItems(items)
 			return missingItem(path[depth], titles)
 		}
-		last := depth == len(path)-1
-		if last && choose {
-			el := found.el
-			el.addRef()
+		if depth == len(path)-1 && choose {
+			chosen := *found
+			chosen.el.addRef()
 			releaseItems(items)
-			defer el.release()
-			if !found.p.enabled {
-				return ErrMenuDisabled
-			}
-			if found.p.expand && !found.p.invoke {
-				return fmt.Errorf("%q is a menu; add the item to choose in it", found.p.name)
-			}
-			if done, err := t.pressPosted(el, top(found.p)); done {
-				if err == nil && pressed != nil { // the menu closes with the choice
-					pressed.release()
-					pressed = nil
-				}
-				return err
-			}
-			return shielded(h, func() error {
-				if err := t.check(); err != nil {
-					return err
-				}
-				return invoke(el)
-			})
+			items = nil
+			defer chosen.el.release()
+			return t.chooseDrawnItem(s, &chosen)
 		}
 		if !found.p.expand && firstUnder(items, found.p.key) != nil {
 			// A .NET menu: its items are listed while it is closed, without a place.
@@ -489,70 +572,35 @@ func (t Target) drawnMenu(h hwnd, pid int, path []string, choose bool, out *[]Me
 			if !choose {
 				continue
 			}
-			el, at := found.el, top(found.p)
-			el.addRef()
+			chosen := *found
+			chosen.el.addRef()
 			releaseItems(items)
-			done, err := t.pressPosted(el, at)
-			if pressed == nil {
-				pressed = el
-			} else {
-				el.release()
+			items = nil
+			next, err := t.openNetSubmenu(s, &chosen, level, path[depth])
+			chosen.el.release()
+			if err != nil {
+				return err
 			}
-			if err != nil || !done {
-				return fmt.Errorf("the menu %q did not open: %w", path[depth], cmp.Or(err, errNoPattern))
-			}
-			for deadline := time.Now().Add(time.Second); ; {
-				time.Sleep(60 * time.Millisecond)
-				items, _ = drawnItems(c, h, pid)
-				if it := firstUnder(items, level); it != nil && it.p.w > 0 {
-					break
-				}
-				releaseItems(items)
-				if time.Now().After(deadline) {
-					return fmt.Errorf("the menu %q did not open", path[depth])
-				}
-			}
+			items = next
 			continue
 		}
 		if !found.p.expand {
-			releaseItems(items)
 			return fmt.Errorf("%q has no items under it", found.p.name)
 		}
 		before := map[string]bool{}
 		for _, it := range items {
 			before[it.menu] = true
 		}
-		el, key := found.el, found.p.key
-		el.addRef()
+		chosen := *found
+		chosen.el.addRef()
 		releaseItems(items)
-		opened = append(opened, el)
-		if err := shielded(h, func() error {
-			if err := t.check(); err != nil {
-				return err
-			}
-			return expand(el)
-		}); err != nil {
+		items = nil
+		next, nextLevel, err := t.expandDrawnSubmenu(s, &chosen, before, bar, path[depth])
+		chosen.el.release()
+		if err != nil {
 			return err
 		}
-		// The items show up under the item itself, or in a menu that was not there before.
-		level = ""
-		for deadline := time.Now().Add(time.Second); level == "" && time.Now().Before(deadline); {
-			time.Sleep(60 * time.Millisecond)
-			items, _ = drawnItems(c, h, pid)
-			for _, it := range items {
-				if it.menu == key || (!before[it.menu] && it.menu != bar) {
-					level = it.menu
-					break
-				}
-			}
-			if level == "" {
-				releaseItems(items)
-				items = nil
-			}
-		}
-		if level == "" {
-			return fmt.Errorf("the menu %q did not open", path[depth])
-		}
+		items, level = next, nextLevel
 	}
 }
 

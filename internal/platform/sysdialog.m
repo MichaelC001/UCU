@@ -3,7 +3,6 @@
 // telling another program about them and carrying out what the user answers there.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
-#import <Security/Security.h>
 #import "bridge.h"
 #import "ax_internal.h"
 #import "overlay_internal.h"

@@ -22,9 +22,9 @@ type probe struct {
 	pid     int
 	shown   bool // the window is on the screen, not on another desktop or minimized
 	windows map[uint32]platform.Window
-	front   uint32 // the window in front among the app's
 	user    front  // whose keyboard it was
 	listed  uint32 // the window the action opened whose elements the state lists too
+	opened  []int  // windows opened by the action, filled in by verdict
 	field   int    // the text field the action was to write in, 0 for none
 	unread  bool   // text went to a field that shows none of it, or to one the app does not tell of
 	lost    bool   // keys typed text, and the app did not tell where: without a change it went nowhere
@@ -87,9 +87,6 @@ func appWindows(pid int, list func(pid int) ([]platform.Window, error)) map[uint
 func (e *Engine) takeProbe(t target, gx, gy float64, point, pixels bool, read listing) *probe {
 	p := &probe{px: -1, py: -1, pid: t.app.PID, shown: t.win.Onscreen}
 	p.windows = p.windowsIn(windowsBefore)
-	if w, err := windowIn(t.app, "", windowsBefore); err == nil {
-		p.front = w.ID
-	}
 	if p.nodes = read; read == nil {
 		if snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {
 			p.nodes = listingFrom(snap)
@@ -221,10 +218,12 @@ func (p *probe) verdict(after *platform.Snapshot, afterPNG []byte, ignored strin
 	if now == nil || p.windows == nil {
 		now = p.windows
 	}
+	p.opened = nil
 	for id, w := range now {
 		if _, ok := p.windows[id]; ok {
 			continue
 		}
+		p.opened = append(p.opened, int(id))
 		switch {
 		case p.listed == id:
 			fmt.Fprintf(&windows, "\nOpened window %d %q, listed below; pass window=%d to work in it.", id, w.Title, id)

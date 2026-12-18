@@ -575,7 +575,7 @@ func TestOnlyANewWindowIsPointedTo(t *testing.T) {
 			return []platform.Window{win(1, 5), win(2, 4), win(c.front, 0)}, nil
 		}
 		act := func(e *Engine) Result {
-			return e.state(at, "", stateOpts{action: true, shot: shotNever, probe: &probe{pid: at.app.PID, px: -1, windows: before, front: 1}})
+			return e.state(at, "", stateOpts{action: true, shot: shotNever, probe: &probe{pid: at.app.PID, px: -1, windows: before}})
 		}
 		probing(t, func(e *Engine, _ int) Result { return act(e) })
 		for name, r := range map[string]Result{"a call": act(New(nil)), "a program": runProgram(New(nil), `tool("probe")`)} {

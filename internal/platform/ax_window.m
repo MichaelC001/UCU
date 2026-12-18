@@ -38,13 +38,26 @@ static AXUIElementRef ucu_window_by_token(pid_t pid, uint32_t wid) {
     memcpy(token, &pid, sizeof(pid));
     uint32_t magic = 0x636f636f;
     memcpy(token + 8, &magic, sizeof(magic));
+    // Measured on macOS 27 (2026-12-18): a frozen app takes ~1.5 s per token and returns
+    // kAXErrorCannotComplete (-25204), whereas a responsive app returns -25201 in <1 ms.
+    // Bound each probe and the total scan so an unresponsive app never stalls for hours.
+    CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 1.5;
     for (uint64_t elementID = 0; elementID < 0x2000; elementID++) {
+        if (CFAbsoluteTimeGetCurrent() >= deadline) break;
         memcpy(token + 12, &elementID, sizeof(elementID));
         CFDataRef data = CFDataCreate(NULL, token, sizeof(token));
         AXUIElementRef el = _AXUIElementCreateWithRemoteToken(data);
         CFRelease(data);
         if (!el) continue;
-        if (ucu_is_window(el, wid)) {
+        AXUIElementSetMessagingTimeout(el, 0.25f);
+        CGWindowID got = 0;
+        AXError err = _AXUIElementGetWindow(el, &got);
+        if (err == kAXErrorCannotComplete) {
+            CFRelease(el);
+            break;
+        }
+        if (err == kAXErrorSuccess && got == wid &&
+            [ucu_attr(el, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXWindowRole]) {
             @synchronized (cache) { cache[key] = (__bridge id)el; }
             return el;
         }

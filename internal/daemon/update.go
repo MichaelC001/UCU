@@ -81,20 +81,31 @@ func (d *daemon) updateStatus() string {
 // updateWhenIdle installs a downloaded update when no call runs, nothing waits for the
 // user and no tool call has ended within updateIdle. It reports whether this daemon handed over.
 func (d *daemon) updateWhenIdle() bool {
-	if d.updater == nil || d.updater.Ready() == "" || d.updater.Manual() != "" || d.calls.Load() > 0 || d.ctl.Busy() ||
+	if d.updater == nil || d.updater.Ready() == "" || d.updater.Manual() != "" || d.calls.Load() > 0 || d.ctl.Busy() || (d.eng != nil && d.eng.Recording()) ||
 		time.Since(time.Unix(0, d.lastCall.Load())) < updateIdle {
 		return false
 	}
-	return d.update()
+	return d.installUpdate(true)
 }
 
 // update installs the downloaded version in place of this UCU.app and hands over to it; the
 // new daemon stays in the menu bar if this one did. Calls still running fail (the user
 // asked for it now, or nothing runs). If anything fails, this version keeps running.
 func (d *daemon) update() bool {
-	if d.updater == nil || !d.updating.CompareAndSwap(false, true) {
+	return d.installUpdate(false)
+}
+
+func (d *daemon) installUpdate(ifIdle bool) bool {
+	if d.updater == nil {
 		return false
 	}
+	d.updateMu.Lock()
+	if d.updating.Load() || (ifIdle && d.eng != nil && d.eng.Recording()) {
+		d.updateMu.Unlock()
+		return false
+	}
+	d.updating.Store(true)
+	d.updateMu.Unlock()
 	defer d.updating.Store(false)
 	exe, err := fileutil.Executable()
 	if err != nil {

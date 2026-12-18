@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>白板</title><link rel="stylesheet" href="style.css">
+<style>
+#board { position: fixed; left: 0; top: 0; width: 300px; height: 200px; }
+#rest { height: 3000px; }
+#notes { position: fixed; left: 320px; top: 0; width: 300px; height: 200px; overflow: auto; }
+#notes div { height: 2000px; }
+</style></head><body>
+<canvas id="board" width="300" height="200"></canvas>
+<dialog id="tip"><p>欢迎使用白板</p></dialog>
+<div id="notes"><a href="#top">笔记</a><div></div></div>
+<div id="rest"></div>
+<script src="common.js"></script>
+<script>
+// The board is drawn anew every frame, in the color j turns it to: only a picture tells it.
+const colors = ["#ff0000", "#00c000", "#0000ff"];
+let color = 0;
+const board = document.getElementById("board").getContext("2d");
+(function draw() { board.fillStyle = colors[color]; board.fillRect(0, 0, 300, 200); requestAnimationFrame(draw); })();
+addEventListener("keydown", (e) => {
+  if (e.key === "j") color = (color + 1) % colors.length;
+  log("key", { key: e.key, color }, e);
+});
+const tip = document.getElementById("tip");
+tip.addEventListener("close", (e) => log("closed", {}, e));
+addEventListener("scroll", () => log("scrolled", { y: scrollY }), { passive: true });
+document.getElementById("notes").addEventListener("scroll", (e) => log("notes", { y: e.target.scrollTop }), { passive: true });
+tip.showModal();
+</script></body></html>

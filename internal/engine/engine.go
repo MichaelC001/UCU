@@ -30,6 +30,7 @@ type Result struct {
 	unsent  bool
 	secure  bool   // a password field took input during the call
 	changed *bool  // whether the call visibly did something, when it tells
+	opened  []int  // windows opened during the call
 	Partial string `json:"partial,omitempty"` // what was not done, or is not known to be; a program or batch ends there
 	log     string // what the action log keeps of it, when not its gist
 }
@@ -74,6 +75,8 @@ type Engine struct {
 	// lasting is set when the session ends with the agent's connection. The command line's
 	// does not: all its calls share one, from any terminal.
 	lasting bool
+	// userExtensionPage is set only for a direct click on Open Extensions in UCU.
+	userExtensionPage bool
 	// using is the app the call has been let into, or a program's last call.
 	using   atomic.Pointer[appUse]
 	inFront atomic.Bool
@@ -97,6 +100,7 @@ type core struct {
 	Journal *journal.Journal
 	// Browser holds the links to the Chrome extension; the daemon attaches them.
 	Browser *browser.Hub
+	recMu   sync.Mutex               // serializes StartRecording and StopRecording
 	rec     atomic.Pointer[recorder] // non-nil while recording
 	hinted  sync.Map                 // session|app -> shown the app's usage note
 	stores  sync.Map                 // session -> json.RawMessage, what its last program kept for the next
@@ -113,6 +117,7 @@ var QuietApps = []string{"com.tencent.xinWeChat",
 func New(ctl *control.Controller) *Engine {
 	e := &Engine{core: &core{fg: make(chan struct{}, 1), cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}, ctx: context.Background(), lasting: true}
 	e.Browser.Name = func(pid int) string { app, _ := platform.AppByPID(pid); return app.Name }
+	e.Browser.DataDir = platform.BrowserDataDir
 	if ctl != nil {
 		ctl.OnPause(e.menus.closeAll)
 	}
@@ -143,6 +148,9 @@ func (e *Engine) ended() error {
 // stillLet is whether the user still lets the call go on: agents are not paused, and may use
 // the app it is in.
 func (e *Engine) stillLet() error {
+	if e.userExtensionPage {
+		return control.DesktopReady()
+	}
 	if e.ctl == nil {
 		return nil
 	}
@@ -386,7 +394,7 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	// is sent anyway, or when the action goes to bare coordinates the elements cannot confirm.
 	compare := opt.shot == shotAlways || opt.shot == shotIfUnchanged && opt.blind
 	user := userFront(t.app.PID)
-	if opt.quiet = opt.quiet && e.prog != nil && e.rec.Load() == nil; opt.quiet {
+	if opt.quiet = e.prog != nil && e.prog.quiet && e.rec.Load() == nil; opt.quiet {
 		opt.probe = &probe{pid: t.app.PID, windows: appWindows(t.app.PID, windowsBefore)}
 	} else {
 		if e.prog != nil && e.prog.early {

@@ -216,9 +216,3 @@ func (m *motion) pose(now float64) pose {
 		fogAlpha: math.Min(1, fogRest+math.Min(m.fogSpeed*fogDeepen, fogDeepenMax)+fogPulseDeepen*m.pulse),
 	}
 }
-
-// settled reports whether nothing moves any more but the look about at rest.
-func (m *motion) settled() bool {
-	return !m.flying && !m.held && math.Abs(m.pressV) < 1e-3 && math.Abs(m.press-1) < 1e-3 &&
-		math.Abs(m.shake) < 0.05 && math.Abs(m.shakeV) < 0.5 && m.pulse < 0.01
-}

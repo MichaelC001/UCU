@@ -64,11 +64,17 @@ func (e *Engine) approve(session, raw string, unnamed bool) (string, error) {
 
 // siteAllowed reports an approval the user already gave, without asking.
 func (e *Engine) siteAllowed(session, origin string) bool {
+	if s, ok := siteOf(origin); ok {
+		origin = s.origin
+	}
 	return e.ctl == nil || e.ctl.Allowed(session, control.SitePrefix+origin)
 }
 
 // siteRefused reports that the user keeps agents, or this session, out of a site.
 func (e *Engine) siteRefused(session, origin string) bool {
+	if s, ok := siteOf(origin); ok {
+		origin = s.origin
+	}
 	return e.ctl != nil && e.ctl.Refused(session, control.SitePrefix+origin)
 }
 

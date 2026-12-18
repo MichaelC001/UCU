@@ -21,6 +21,7 @@ static NSString *const UCUActionRevoke = @"revoke";             // the same, one
 static NSString *const UCUActionWholeDomain = @"whole_domain";  // a site to cover its whole domain, or a whole domain back to its site
 static NSString *const UCUActionAllSites = @"all_sites";        // "on" or "off"
 static NSString *const UCUActionAddSite = @"add_site";          // the id ucu_site_input gave
+static NSString *const UCUActionExtensionSetup = @"extension_setup";
 static NSString *const UCUActionUpdateNow = @"update_now";      // install the downloaded version now
 
 // What one agent session last did.
@@ -44,7 +45,7 @@ static NSString *const UCUActionUpdateNow = @"update_now";      // install the d
 // An agent UCU can connect to.
 @interface UCUIntegration : NSObject
 @property(nonatomic, readonly) NSString *ident, *name;
-@property(nonatomic, readonly) BOOL connected, available;
+@property(nonatomic, readonly) BOOL connected, disabled, available;
 @end
 
 // A choice of pause shortcut.
@@ -57,6 +58,7 @@ static NSString *const UCUActionUpdateNow = @"update_now";      // install the d
 @property(nonatomic, readonly) BOOL allSites; // every site allowed without asking
 @property(nonatomic, readonly) NSString *shortcut, *version;
 @property(nonatomic, readonly) BOOL extensionOutdated;
+@property(nonatomic, readonly) NSString *extensionState, *extensionButton, *extensionAction;
 @property(nonatomic, readonly, copy) NSString *manualUpdate;
 @property(nonatomic, readonly) NSString *update; // a newer version ready to install, or ""
 @property(nonatomic, readonly) NSArray<UCUShortcut *> *shortcuts;

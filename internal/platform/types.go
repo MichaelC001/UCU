@@ -151,11 +151,12 @@ type DesktopItem struct {
 // Target identifies the window an input gesture is routed to.
 // OriginX/OriginY are the window's top-left in global points.
 type Target struct {
-	Before  func() error // after platform preparation, immediately before delivery
-	PID     int
-	Window  uint32
-	OriginX float64
-	OriginY float64
+	Before        func() error // after platform preparation, immediately before delivery
+	BeforeRelease func() error // immediately before releasing a mouse drag; falls back to Before
+	PID           int
+	Window        uint32
+	OriginX       float64
+	OriginY       float64
 }
 
 func (t Target) check() error {
@@ -163,6 +164,44 @@ func (t Target) check() error {
 		return t.Before()
 	}
 	return nil
+}
+
+func (t Target) checkRelease() error {
+	if t.BeforeRelease != nil {
+		return t.BeforeRelease()
+	}
+	return t.check()
+}
+
+// RetreatError marks a drag cancellation where the pointer should move back to the drag
+// start before releasing the mouse button (avoiding dropping onto a changed target).
+type RetreatError struct{ Err error }
+
+func (e RetreatError) Error() string { return e.Err.Error() }
+func (e RetreatError) Unwrap() error { return e.Err }
+
+// Retreat wraps err so foreground drag cancellation moves the pointer back to the start
+// point before releasing.
+func Retreat(err error) error {
+	if err == nil {
+		return nil
+	}
+	return RetreatError{Err: err}
+}
+
+// IsRetreat reports whether err requests retreating to the drag start before release.
+func IsRetreat(err error) bool {
+	var r RetreatError
+	return errors.As(err, &r)
+}
+
+// UnwrapRetreat removes a RetreatError wrapper before returning err to callers.
+func UnwrapRetreat(err error) error {
+	var r RetreatError
+	if errors.As(err, &r) {
+		return r.Err
+	}
+	return err
 }
 
 // PathPoint is a point of a press, in global points, At seconds after the button went down.

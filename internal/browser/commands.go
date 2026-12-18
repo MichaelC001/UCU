@@ -72,9 +72,13 @@ type At struct {
 	// Expect is what the element to act on was when the daemon judged the action: should it be
 	// something else by then, nothing is done (Changed).
 	Expect *Subject `json:"expect,omitempty"`
+	// ExpectTo is the expected drag destination element when dragging to an element.
+	ExpectTo *Subject `json:"expectTo,omitempty"`
 	// Sites are the sites that have to be approved still when the command goes out.
 	Sites []string `json:"-"`
-	group *Group
+	// FrameURLs are the full URLs from the tab down to DocumentID, for payment-page checks.
+	FrameURLs []string `json:"-"`
+	group     *Group
 }
 
 // Subject is an element as far as it matters to whether the user is asked and what they are
@@ -90,6 +94,7 @@ type Subject struct {
 	About    *string `json:"about,omitempty"`
 	Submit   string  `json:"submit"`
 	SubmitTo string  `json:"submitTo"`
+	DropID   int     `json:"dropId,omitempty"` // per-document identity of the drop element resolved by spotsOf
 }
 
 // FrameSlot is how many numbers the elements of one document of a tab have: those of the
@@ -104,6 +109,7 @@ type Frame struct {
 	URL        string   `json:"url"`
 	Origin     string   `json:"origin"`
 	Chain      []string `json:"chain"`
+	URLs       []string `json:"urls"`
 }
 
 // Page is a tab's page as text (snapshotPage in page.js).
@@ -438,8 +444,10 @@ type PagePoint struct {
 // Spots is where a press goes in a page (spotsOf in page.js) and, when Visible, how the
 // page maps onto the screen: Origin plus the point scaled by the enclosing frames and Zoom.
 type Spots struct {
-	From    PagePoint `json:"from"`
-	To      PagePoint `json:"to"`
+	From    PagePoint  `json:"from"`
+	To      PagePoint  `json:"to"`
+	ToMid   *PagePoint `json:"toMid,omitempty"` // unclamped center of to_element when dragging to an element
+	Drop    *Subject   `json:"drop,omitempty"`  // element currently under To
 	Width   float64   `json:"width"`
 	Height  float64   `json:"height"`
 	Inner   bool      `json:"inner"` // a control inside the element takes a press anywhere in it
@@ -467,6 +475,24 @@ func (c Calls) Spots(at At, from, to int, dx, dy float64, reach, real bool) (Spo
 	return s, err
 }
 
+// DropCheck inspects the current drop target at (x, y) without scrolling or re-checking the
+// dragged source element, for pre-release verification in window and foreground modes.
+func (c Calls) DropCheck(at At, from, to int, x, y float64, toMid *PagePoint, expectDropID int) (Spots, error) {
+	type check struct {
+		X            float64    `json:"x"`
+		Y            float64    `json:"y"`
+		ToMid        *PagePoint `json:"toMid,omitempty"`
+		ExpectDropID int        `json:"expectDropId,omitempty"`
+	}
+	var s Spots
+	_, err := c.do("spots", at, struct {
+		elementArgs
+		To        int   `json:"to,omitempty"`
+		DropCheck check `json:"dropCheck"`
+	}{elementArgs{from}, to, check{X: x, Y: y, ToMid: toMid, ExpectDropID: expectDropID}}, &s)
+	return s, err
+}
+
 // Pressed is what a press in a page did: a drag and drop when what was pressed is
 // draggable, Dropped when a drop target took it, Changed whether the page did anything then.
 type Pressed struct {
@@ -476,11 +502,13 @@ type Pressed struct {
 	Changed     bool `json:"changed"`
 }
 
-// DragEnd is the element a path was laid to, with its middle then.
+// DragEnd is the element and/or drop target a path was laid to.
 type DragEnd struct {
-	To int     `json:"to"`
-	X  float64 `json:"x"`
-	Y  float64 `json:"y"`
+	To     int      `json:"to,omitempty"`
+	X      float64  `json:"x,omitempty"`
+	Y      float64  `json:"y,omitempty"`
+	Expect *Subject `json:"expect,omitempty"`
+	Drop   *Subject `json:"drop,omitempty"`
 }
 
 // Press presses an element along a path of page points with events made in the page, and
@@ -532,4 +560,46 @@ func (c Calls) gave(l *link, group Group, a *Acted) {
 	for i := range a.Opened {
 		c.hub.giveOpened(l, group.Session, &a.Opened[i])
 	}
+}
+
+// Staged is the window of its own a tab of the session shows in (Stage).
+type Staged struct {
+	WindowID int  `json:"windowId"`
+	Fresh    bool `json:"fresh"` // the window was just made
+	Window   Rect `json:"window"`
+}
+
+// Stage shows the session's tab in a window of its own, behind the user's: for a picture of
+// the page, or keys from outside it. The tab leaves the session's group until Unstage.
+func (c Calls) Stage(at At, group Group) (Staged, error) {
+	var r Staged
+	at.group = &group
+	_, err := c.do("stage", at, nil, &r)
+	return r, err
+}
+
+// Unstage has a tab Stage showed go back to the window it was in, into the session's group.
+func (c Calls) Unstage(tab int, group Group) error {
+	_, err := c.do("unstage", At{TabID: tab, group: &group}, nil, nil)
+	return err
+}
+
+// Shot is a picture of a page as its window shows it, in the page's own pixels.
+type Shot struct {
+	Image  []byte `json:"image"` // PNG
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// Capture takes a picture of the page a tab shows, while its window shows that tab.
+func (c Calls) Capture(at At) (Shot, error) {
+	var r Shot
+	_, err := c.do("capture", at, nil, &r)
+	return r, err
+}
+
+// Focus gives an element of the page the keyboard, for keys from outside it.
+func (c Calls) Focus(at At, element int) error {
+	_, err := c.do("focus", at, elementArgs{element}, nil)
+	return err
 }

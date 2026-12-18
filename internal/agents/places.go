@@ -13,28 +13,41 @@ type Place struct {
 
 const (
 	placeConnected = "connected"
-	placeMissing   = "missing" // the agent is there, ucu is not
-	placeUnseen    = "unseen"  // a Linux system that was not running whenever UCU looked
+	placeDisabled  = "disabled" // configured in settings, switched off by the user
+	placeMissing   = "missing"  // the agent is there, ucu is not
+	placeUnseen    = "unseen"   // a Linux system that was not running whenever UCU looked
 )
 
 func (s seat) state() string {
-	if s.Connected {
+	switch {
+	case s.Disabled:
+		return placeDisabled
+	case s.Connected:
 		return placeConnected
+	default:
+		return placeMissing
 	}
-	return placeMissing
 }
 
 // withPlaces makes an agent installed here the agent of a computer with Linux systems: it is
 // connected once every place that has it is.
 func (a Agent) withPlaces(linux []Place) Agent {
-	if a.Connected || a.Available {
-		a.Places = append(a.Places, Place{"Windows", seat{Connected: a.Connected}.state()})
+	if a.Connected || a.Disabled || a.Available {
+		a.Places = append(a.Places, Place{"Windows", seat{Connected: a.Connected, Disabled: a.Disabled}.state()})
 	}
 	a.Places = append(a.Places, linux...)
-	a.Available, a.Connected = len(a.Places) > 0, len(a.Places) > 0
+	a.Available, a.Connected, a.Disabled = len(a.Places) > 0, len(a.Places) > 0, false
+	anyDisabled := false
+	allDoneOrDisabled := len(a.Places) > 0
 	for _, p := range a.Places {
 		a.Connected = a.Connected && p.State == placeConnected
+		if p.State == placeDisabled {
+			anyDisabled = true
+		} else if p.State != placeConnected {
+			allDoneOrDisabled = false
+		}
 	}
+	a.Disabled = anyDisabled && allDoneOrDisabled
 	return a
 }
 
@@ -67,7 +80,7 @@ func Connect(id string, changed func()) (err error) {
 		changed()
 	}()
 	for _, a := range listHere() {
-		if a.ID == id && a.Available && !a.Connected {
+		if a.ID == id && a.Available && !a.Connected && !a.Disabled {
 			err = connectHere(id)
 		}
 	}

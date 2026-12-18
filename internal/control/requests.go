@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"ucu/internal/l10n"
 	"ucu/internal/platform"
 )
 
@@ -77,8 +78,9 @@ type Event struct {
 	Requests *[]Waiting `json:"requests,omitempty"` // in a snapshot, also when empty
 	Request  *Waiting   `json:"request,omitempty"`
 	ID       string     `json:"id,omitempty"`
-	Reason   string     `json:"reason,omitempty"` // answered, answered_on_mac, dismissed, expired
-	Action   string     `json:"action,omitempty"` // the button pressed
+	Reason    string `json:"reason,omitempty"`    // answered, answered_on_mac, dismissed, expired
+	Action    string `json:"action,omitempty"`    // the button that took effect
+	SaveError string `json:"saveError,omitempty"` // why an "always" choice could not be saved
 
 	// CallWaiting says a call is still waiting for this answer. When false the agent has
 	// moved on, and only a message from the subscriber brings it back.
@@ -130,29 +132,31 @@ func promptSpec(title, message, icon, badge, tint string, buttons []button, def 
 }
 
 type pending struct {
-	req      Waiting
-	env      map[string]string
-	buttons  []button
-	token    string
-	apply    func(choice int) // with c.mu held, when it ends; -1 when nobody answered
-	waiters  int              // calls waiting for the answer; c.mu guards it
-	done     chan struct{}
-	choice   int // the button, or -1 when nobody answered; set before done closes
-	ended    bool
-	alone    time.Time   // when it ends if no subscriber can answer it; zero when it ends with its prompt
-	sys      *sysRequest // set when it is a dialog of the system's, not a prompt of ours
-	answered string      // the button pressed from outside, for a dialog of the system's
-	subject  string      // the app or site an approval is about: a rule the user makes may answer it
-	session  string      // the session that opened the prompt
-	subjects []string    // apps or sites that must stay allowed for non-approval prompts
-	places   []string    // window, tab, or cross-channel scopes of a dangerous_action prompt
-	mutated  bool        // withdrawn because a matching window or tab mutated while waiting
+	req         Waiting
+	env         map[string]string
+	buttons     []button
+	token       string
+	apply       func(choice int) (int, error) // with c.mu held, when it ends; -1 when nobody answered
+	waiters     int                           // calls waiting for the answer; c.mu guards it
+	done        chan struct{}
+	choice      int // the effective button, or -1 when nobody answered; set before done closes
+	saveErr     error
+	ended       bool
+	alone       time.Time   // when it ends if no subscriber can answer it; zero when it ends with its prompt
+	sys         *sysRequest // set when it is a dialog of the system's, not a prompt of ours
+	answered    string      // the button pressed from outside, for a dialog of the system's
+	subject     string      // the app or site an approval is about: a rule the user makes may answer it
+	subjectName string      // human-readable name for save-failure notices
+	session     string      // the session that opened the prompt
+	subjects    []string    // apps or sites that must stay allowed for non-approval prompts
+	places      []string    // window, tab, or cross-channel scopes of a dangerous_action prompt
+	mutated     bool        // withdrawn because a matching window or tab mutated while waiting
 }
 
 // prompt is a question for the user, on the Mac and to subscribers.
 type prompt struct {
 	kind, title, message, icon, session string
-	subject                             string   // an approval's app or site
+	subject, subjectName                string   // an approval's app or site
 	subjects                            []string // apps or sites that must stay allowed for non-approval prompts
 	places                              []string // window, tab, or cross-channel scopes of a dangerous_action prompt
 	badge, tint                         string  // the Mac's banner: the icon's corner, and a color for a warning
@@ -163,7 +167,7 @@ type prompt struct {
 	buttons                             []button
 	def                                 int
 	timeout                             time.Duration
-	apply                               func(choice int)
+	apply                               func(choice int) (int, error)
 }
 
 func randomText(n int) string {
@@ -209,7 +213,7 @@ func (c *Controller) open(p prompt) *pending {
 		expires = now.Add(connectedTimeout)
 	}
 	r := &pending{buttons: p.buttons, token: id, apply: p.apply, waiters: 1, done: make(chan struct{}), choice: -1,
-		subject: p.subject, session: p.session, subjects: slices.Clone(p.subjects), places: slices.Clone(p.places)}
+		subject: p.subject, subjectName: p.subjectName, session: p.session, subjects: slices.Clone(p.subjects), places: slices.Clone(p.places)}
 	body := p.remoteBody
 	if body == "" {
 		body = p.message
@@ -299,18 +303,45 @@ func (c *Controller) end(r *pending, choice int, reason string) bool {
 	r.ended, r.choice = true, choice
 	delete(c.waiting, r.req.ID)
 	if r.apply != nil {
-		r.apply(choice)
+		choice, r.saveErr = r.apply(choice)
+		r.choice = choice
 	}
 	action := r.answered
 	if choice >= 0 {
 		action = r.buttons[choice].id
 	}
+	saveErr := ""
+	if r.saveErr != nil {
+		saveErr = r.saveErr.Error()
+		if reason == "answered_on_mac" {
+			go c.notifySaveError(r.subjectName, action, r.saveErr)
+		}
+	}
 	waiting := r.waiters > 0
 	c.publish(func(*Subscription) Event {
-		return Event{Type: "request.closed", ID: r.req.ID, Reason: reason, Action: action, CallWaiting: &waiting}
+		return Event{Type: "request.closed", ID: r.req.ID, Reason: reason, Action: action, SaveError: saveErr, CallWaiting: &waiting}
 	})
 	close(r.done)
 	return true
+}
+
+func (c *Controller) notifySaveError(subject, action string, err error) {
+	if subject == "" {
+		subject = l10n.T("this item")
+	}
+	msg := l10n.F("Your choice for %s applies to this session only (%v).", subject, err)
+	if action == "deny" {
+		msg = l10n.F("Your refusal for %s lasts 10 minutes only (%v).", subject, err)
+	}
+	spec := promptSpec(
+		l10n.T("Could not save setting"),
+		msg,
+		"exclamationmark.triangle.fill", "ucu", "yellow",
+		[]button{{id: "ok", label: l10n.T("OK"), style: "primary"}}, 0, 0,
+	)
+	spec.Token = randomText(12)
+	b, _ := c.banners.add(spec)
+	c.banners.show(b, 10, func() {})
 }
 
 // await waits for the answer to a request this call counted itself in on. While a program
@@ -379,14 +410,30 @@ var (
 	ErrBusy    = errors.New("busy")
 )
 
+// AnswerResult is what took effect for an answer: Action may differ from the requested
+// action when an "always" choice could not be saved and fell back to this session only.
+// Notice carries an advisory message when the dialog's outcome could not be verified.
+type AnswerResult struct {
+	Action    string
+	SaveError string
+	Notice    string
+}
+
 // Respond applies a subscriber's answer.
 func (c *Controller) Respond(a Answer) error {
+	_, err := c.RespondDetail(a)
+	return err
+}
+
+// RespondDetail applies a subscriber's answer and reports what took effect and whether
+// saving a permanent rule failed.
+func (c *Controller) RespondDetail(a Answer) (AnswerResult, error) {
 	c.mu.Lock()
 	c.reload() // a rule written to the file may have denied or revoked a confirmation's app
 	r := c.waiting[a.ID]
 	if r == nil || time.Now().After(r.req.ExpiresAt) {
 		c.mu.Unlock()
-		return ErrExpired
+		return AnswerResult{}, ErrExpired
 	}
 	if r.sys != nil {
 		c.mu.Unlock()
@@ -399,7 +446,7 @@ func (c *Controller) Respond(a Answer) error {
 		if ended {
 			c.banners.dismiss(token)
 		}
-		return ErrExpired
+		return AnswerResult{}, ErrExpired
 	}
 	choice := -1
 	for i, b := range r.buttons {
@@ -409,16 +456,25 @@ func (c *Controller) Respond(a Answer) error {
 	}
 	if choice < 0 {
 		c.mu.Unlock()
-		return ErrInvalid
+		return AnswerResult{}, ErrInvalid
 	}
 	token := r.token
 	ended := c.end(r, choice, "answered")
+	var out AnswerResult
+	if ended {
+		if r.choice >= 0 {
+			out.Action = r.buttons[r.choice].id
+		}
+		if r.saveErr != nil {
+			out.SaveError = r.saveErr.Error()
+		}
+	}
 	c.mu.Unlock()
 	if !ended {
-		return ErrExpired // answered by someone else first
+		return AnswerResult{}, ErrExpired // answered by someone else first
 	}
 	c.banners.dismiss(token)
-	return nil
+	return out, nil
 }
 
 // Subscribe starts receiving events, beginning with what is waiting now. env names the

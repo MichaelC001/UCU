@@ -248,12 +248,22 @@ static UCUMainWindow *ucu_main(void) {
     confirm.target = self;
     confirm.action = @selector(toggleConfirm:);
     NSString *keyDetail = s.needsInputMonitoring ? NSLocalizedString(@"Needs Input Monitoring", nil) : nil;
-    return [self section:NSLocalizedString(@"Controls", nil) rows:@[
+    NSMutableArray *rows = [NSMutableArray arrayWithArray:@[
         ucu_row(ucu_mono(@"pause.circle"), NSLocalizedString(@"Pause Shortcut", nil), keyDetail, keys),
         ucu_row(ucu_mono(@"hand.raised"), NSLocalizedString(@"Confirm Risky Actions", nil), NSLocalizedString(@"A 2-second countdown before deleting, sending or buying; payment pages need your approval", nil), confirm),
         ucu_row(ucu_mono(@"list.bullet"), NSLocalizedString(@"Activity Log", nil), NSLocalizedString(@"Every step agents take, live in Terminal", nil),
                 [UCUButton buttonWithTitle:NSLocalizedString(@"Show…", nil) target:self action:@selector(openLog:)]),
-    ] note:nil];
+    ]];
+    if (s.extensionState.length) {
+        UCUButton *extension = nil;
+        if (s.extensionButton.length) {
+            extension = [UCUButton buttonWithTitle:NSLocalizedString(s.extensionButton, nil) target:self action:@selector(extensionSetup:)];
+            extension.identifier = s.extensionAction;
+        }
+        [rows addObject:ucu_row(ucu_mono(@"puzzlepiece.extension"), NSLocalizedString(@"Browser Extension", nil),
+                                NSLocalizedString(s.extensionState, nil), extension)];
+    }
+    return [self section:NSLocalizedString(@"Controls", nil) rows:rows note:nil];
 }
 
 // Password dialogs filled without asking, once there are any.
@@ -271,8 +281,12 @@ static UCUMainWindow *ucu_main(void) {
     NSMutableArray *rows = [NSMutableArray array];
     for (UCUIntegration *i in ucu_status_state().integrations) {
         NSView *trailing;
+        NSString *detail = nil;
         if (i.connected) {
             trailing = ucu_state(NSLocalizedString(@"Connected", nil));
+        } else if (i.disabled) {
+            trailing = ucu_text(NSLocalizedString(@"Disabled", nil), 13, NSFontWeightRegular, NSColor.secondaryLabelColor);
+            detail = NSLocalizedString(@"Enable UCU in its settings", nil);
         } else if (i.available) {
             UCUButton *b = [UCUButton buttonWithTitle:NSLocalizedString(@"Connect", nil) target:self action:@selector(connect:)];
             b.identifier = i.ident;
@@ -284,7 +298,7 @@ static UCUMainWindow *ucu_main(void) {
         mark.contentTintColor = NSColor.secondaryLabelColor;
         [mark.widthAnchor constraintEqualToConstant:22].active = YES;
         [mark.heightAnchor constraintEqualToConstant:22].active = YES;
-        [rows addObject:ucu_row(mark, i.name, nil, trailing)];
+        [rows addObject:ucu_row(mark, i.name, detail, trailing)];
     }
     if (rows.count == 0) return nil;
     return [self section:NSLocalizedString(@"Agents", nil) rows:rows note:NSLocalizedString(@"Other apps that support MCP connect by running ucu mcp.", nil)];
@@ -299,11 +313,6 @@ static UCUMainWindow *ucu_main(void) {
         if (v != (id)NSNull.null) [views addObject:v];
     UCUState *state = ucu_status_state();
     NSTextField *version = ucu_text([NSString stringWithFormat:NSLocalizedString(@"Version %@", nil), state.version], 11, NSFontWeightRegular, NSColor.tertiaryLabelColor);
-    if (state.extensionOutdated) {
-        [views addObject:ucu_text(NSLocalizedString(@"Chrome Extensions", nil), 12, NSFontWeightMedium, NSColor.labelColor)];
-        [views addObject:ucu_text(NSLocalizedString(@"Enable Developer mode", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
-        [views addObject:ucu_text(NSLocalizedString(@"Switch UCU on and reload it", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
-    }
     if (state.manualUpdate.length) {
         [views addObject:version];
         [views addObject:ucu_text([state.manualUpdate isEqual:@"recovery"] ? NSLocalizedString(@"Old copy beside UCU.app: .UCU-update.app", nil) : NSLocalizedString(@"Install the update manually", nil), 12, NSFontWeightRegular, NSColor.labelColor)];
@@ -404,6 +413,7 @@ static UCUMainWindow *ucu_main(void) {
 - (void)toggleConfirm:(NSSwitch *)sender { ucu_status_send(UCUActionConfirm, sender.state == NSControlStateValueOn ? @"on" : @"off"); }
 - (void)removeRule:(NSButton *)sender { ucu_status_send(UCUActionRuleRemove, sender.identifier); }
 - (void)connect:(NSButton *)sender { ucu_status_send(UCUActionConnect, sender.identifier); }
+- (void)extensionSetup:(NSButton *)sender { ucu_status_send(UCUActionExtensionSetup, sender.identifier); }
 - (void)updateNow:(NSButton *)sender { ucu_status_send(UCUActionUpdateNow, @""); }
 // The action log, following along, in Terminal.
 - (void)openLog:(id)sender {

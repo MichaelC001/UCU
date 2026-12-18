@@ -237,7 +237,7 @@ func (p *program) fill(a programArgs) (any, error) {
 	}
 	if writesWhole && !n.Web && !hidden {
 		// Where this does nothing it is typed, as elsewhere.
-		if _, err := p.part("set_value", a.with(map[string]any{"element": n.ID, "value": want, "quiet": true}), what); err == nil {
+		if _, err := p.partQuiet("set_value", a.with(map[string]any{"element": n.ID, "value": want}), what); err == nil {
 			if v, err := p.holdsWithin(400*time.Millisecond, n, want); err == nil {
 				p.done = append(p.done, doneStep{line: p.line, what: what, seen: true})
 				p.filled = &axField{*p.last, &n}
@@ -258,7 +258,7 @@ func (p *program) fill(a programArgs) (any, error) {
 	}
 	if was := asShown(n.Value); was != "" || hidden || want == "" { // also when it does not tell what it holds
 		// What the field holds is selected for the text to take its place.
-		if _, err := p.part("click", a.with(map[string]any{"element": n.ID, "quiet": true}), what); err != nil {
+		if _, err := p.partQuiet("click", a.with(map[string]any{"element": n.ID}), what); err != nil {
 			return nil, err
 		}
 		// A click under an open panel does nothing, and a page may give the focus back to
@@ -291,7 +291,7 @@ func (p *program) fill(a programArgs) (any, error) {
 		}
 		if !selected {
 			p.keyField = &field
-			_, err := p.part("press_key", a.with(map[string]any{"key": keys, "quiet": true}), what)
+			_, err := p.partQuiet("press_key", a.with(map[string]any{"key": keys}), what)
 			p.keyField = nil
 			if err != nil {
 				return nil, err
@@ -300,7 +300,11 @@ func (p *program) fill(a programArgs) (any, error) {
 		}
 	}
 	if want != "" {
-		if _, err := p.call("type_text", a.with(map[string]any{"element": n.ID, "text": want, "quiet": !hidden}), what); err != nil {
+		callType := p.call
+		if !hidden {
+			callType = p.callQuiet
+		}
+		if _, err := callType("type_text", a.with(map[string]any{"element": n.ID, "text": want}), what); err != nil {
 			return nil, err
 		}
 	} else {
@@ -410,7 +414,7 @@ func (p *program) choose(a programArgs) (any, error) {
 		return nil, nil
 	}
 	what := fmt.Sprintf("select %q in %s", clip(a.Value, 40), named(n))
-	if _, err := p.call("set_value", a.with(map[string]any{"element": n.ID, "value": a.Value, "quiet": true}), what); err != nil {
+	if _, err := p.callQuiet("set_value", a.with(map[string]any{"element": n.ID, "value": a.Value}), what); err != nil {
 		return nil, err
 	}
 	return p.holds(n, a.Value)
@@ -424,7 +428,11 @@ func (p *program) chooseItem(a programArgs, n platform.Node) (any, error) {
 		return nil, nil
 	}
 	what := fmt.Sprintf("select %q in %s", clip(a.Value, 40), named(n))
-	if _, err := p.call("set_value", a.with(map[string]any{"element": n.ID, "value": want, "choose": true, "quiet": true}), what); err != nil {
+	prevChoose := p.chooseOption
+	p.chooseOption = true
+	_, err := p.callQuiet("set_value", a.with(map[string]any{"element": n.ID, "value": want}), what)
+	p.chooseOption = prevChoose
+	if err != nil {
 		return nil, err
 	}
 	now, err := waitChosen(p.e.bindInput(*p.last), &n, want)
@@ -465,7 +473,7 @@ func (p *program) check(a programArgs) (any, error) {
 			if clicks >= limit {
 				return nil, fmt.Errorf("%s is now %s, not %s", brief(n), is, want)
 			}
-			if _, err := p.call("click", a.with(map[string]any{"element": n.ID, "quiet": true}), fmt.Sprintf("click %s, to have it %s", brief(n), want)); err != nil {
+			if _, err := p.callQuiet("click", a.with(map[string]any{"element": n.ID}), fmt.Sprintf("click %s, to have it %s", brief(n), want)); err != nil {
 				return nil, err
 			}
 			clicks++

@@ -65,6 +65,7 @@
 "Deny an App" = "禁止某个应用";
 "Deny" = "禁止";
 "Choose an app no agent may see or use." = "选择一个应用，所有智能体都不能查看或操作它。";
+"Programs" = "程序";
 "Add a Website" = "添加网站";
 "Add" = "添加";
 "Website or domain" = "网址或域名";
@@ -74,6 +75,9 @@
 
 "Agents" = "接入智能体";
 "Connected" = "已接入";
+"Disabled" = "已停用";
+"Enable UCU in its settings" = "请在其设置中重新启用 UCU";
+"%s disabled" = "%s 已停用";
 "Connect" = "接入";
 "Connecting" = "正在接入";
 "Connection failed" = "接入失败";
@@ -94,6 +98,16 @@
 "Quit" = "退出";
 "Chrome Extensions" = "Chrome 扩展程序";
 "Browser Extensions" = "浏览器扩展程序";
+"Browser Extension" = "浏览器扩展程序";
+"Extension Connected" = "已连接";
+"Not Connected" = "未连接";
+"Needs Refresh" = "需要刷新";
+"Setting Up…" = "正在设置…";
+"Setup Incomplete" = "设置未完成";
+"Install" = "安装";
+"Refresh" = "刷新";
+"Open Browser" = "打开浏览器";
+"Open Extensions" = "打开扩展页";
 "Enable Developer mode" = "开启开发者模式";
 "Switch UCU on and reload it" = "打开 UCU 的开关并重新加载";
 "Old copy beside UCU.app: .UCU-update.app" = "旧版在 UCU 旁的 .UCU-update.app";
@@ -128,6 +142,8 @@
 "About to press “%[2]s” in %[1]s" = "即将在%[1]s中按下「%[2]s」";
 "About to perform “%[2]s” in %[1]s" = "即将在%[1]s中执行「%[2]s」";
 "About to choose “%[2]s” in %[1]s" = "即将在%[1]s中选择菜单「%[2]s」";
+"About to drag “%[2]s” in %[1]s" = "即将在%[1]s中拖动「%[2]s」";
+"About to drag to “%[2]s” in %[1]s" = "即将在%[1]s中拖动到「%[2]s」";
 "%s started this and is waiting for you." = "%s 发起，等你决定。";
 "%s started this. It goes ahead unless you cancel." = "%s 发起，不取消就会执行。";
 "Cancel" = "取消";
@@ -148,6 +164,11 @@
 "This step has to be done on the PC." = "这一步要回到电脑上操作。";
 "Windows password prompt" = "Windows 密码框";
 "Done" = "完成";
+"Could not save setting" = "无法保存设置";
+"Your choice for %s applies to this session only (%v)." = "对 %s 的选择仅对本次会话生效（%v）。";
+"Your refusal for %s lasts 10 minutes only (%v)." = "对 %s 的拒绝仅在 10 分钟内生效（%v）。";
+"this item" = "此项";
+"OK" = "好";
 
 /* 名称 */
 "Entire Screen" = "整个屏幕";

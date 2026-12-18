@@ -121,5 +121,5 @@ func newsAtStart() {
 	for _, h := range theirs {
 		taskButtonOf(h.rootOwner()).news = true
 	}
-	saveTaskButtonsLocked()
+	scheduleTaskButtonsSave()
 }

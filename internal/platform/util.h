@@ -42,14 +42,23 @@ static inline id ucu_json_clean(id obj) {
 }
 
 static inline char *ucu_json(id obj) {
+    if (!obj) return strdup("null");
     NSData *d = nil;
+    NSError *err = nil;
     @try {
-        d = obj ? [NSJSONSerialization dataWithJSONObject:obj options:0 error:nil] : nil;
+        d = [NSJSONSerialization dataWithJSONObject:obj options:0 error:&err];
     } @catch (NSException *e) { // one odd value must not end the daemon
-        @try { d = [NSJSONSerialization dataWithJSONObject:ucu_json_clean(obj) options:0 error:nil]; }
-        @catch (NSException *again) { d = nil; }
+        err = nil;
+        @try { d = [NSJSONSerialization dataWithJSONObject:ucu_json_clean(obj) options:0 error:&err]; }
+        @catch (NSException *again) {
+            NSLog(@"ucu_json: encoding %@ failed after clean: %@ (%@)", [obj class], again.name, again.reason);
+            return NULL;
+        }
     }
-    if (!d) return strdup("null");
+    if (!d) {
+        NSLog(@"ucu_json: encoding %@ returned nil: %@", [obj class], err);
+        return NULL;
+    }
     char *out = (char *)malloc(d.length + 1);
     memcpy(out, d.bytes, d.length);
     out[d.length] = 0;

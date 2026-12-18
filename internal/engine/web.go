@@ -123,28 +123,39 @@ func (e *Engine) webFrame(session string, at browser.At, element int) (browser.A
 			at.Frames = append(at.Frames, site)
 		}
 	}
-	at.DocumentID, at.Sites = f.DocumentID, f.Chain
+	at.DocumentID, at.Sites, at.FrameURLs = f.DocumentID, f.Chain, f.URLs
 	return at, nil
 }
 
 type webReadArgs struct {
-	TabID    flexInt `json:"tab_id"`
-	MaxChars int     `json:"max_chars"`
+	TabID      flexInt `json:"tab_id"`
+	MaxChars   int     `json:"max_chars"`
+	Screenshot bool    `json:"screenshot"`
 }
 
 func (e *Engine) webRead(session string, a webReadArgs) Result {
 	if e.prog != nil {
 		e.webSettled(session)
 	}
-	at, _, err := e.webTab(session, a.TabID)
+	at, tab, err := e.webTab(session, a.TabID)
 	if err != nil {
 		return e.webFailed(err)
+	}
+	var shot []byte
+	if a.Screenshot { // first: a tab moved into a window of its own is laid out anew there
+		if shot, err = e.webShot(session, at, tab); err != nil {
+			return e.webFailed(fmt.Errorf("no picture was taken: %w", err))
+		}
 	}
 	page, err := e.webPage(session, at, a.MaxChars, false)
 	if err != nil {
 		return e.webFailed(err)
 	}
-	return Result{Text: pageText(at.TabID, page, "")}
+	r := Result{Text: pageText(at.TabID, page, "")}
+	if shot != nil {
+		r.Images = [][]byte{shot}
+	}
+	return r
 }
 
 // webAction is what webAct does in a tab, as far as its confirmation and the cursor go.
@@ -234,7 +245,6 @@ func (e *Engine) webAct(session string, s webStep) Result {
 // webAfter reports an action that went through: what it did, then the page's changes.
 func (e *Engine) webAfter(session string, at browser.At, tab browser.TabNow, done webDone, letBe func(pageDialog)) Result {
 	note := done.note + unseenNote(done.Dialogs, tab.Active) + e.newTabsNote(session, done.Opened)
-	at.DocumentID, at.Expect, at.Sites = "", nil, nil
 	if p := e.prog; p != nil { // it reads what it wants itself
 		p.web.did(done)
 		return Result{Text: note, IsError: done.failed}
@@ -563,7 +573,7 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 	}
 	at, tab, err := e.webTab(session, a.TabID)
 	if errors.Is(err, errNoSite) {
-		if tab.URL != "about:blank" && tab.URL != "chrome://newtab/" {
+		if !emptyTab(tab.URL) {
 			return errorResult("tab %d is not on a web page; only web pages and new tabs can be navigated", at.TabID)
 		}
 		err = nil

@@ -39,6 +39,8 @@ var (
 	watchButtonsOnce   sync.Once
 	watchesTaskButtons atomic.Bool
 	taskButtonsReady   = make(chan struct{}) // closed once the buttons lit at the start are known
+	taskButtonsSaveCh  = make(chan struct{}, 1)
+	taskButtonsSaveRun sync.Once
 )
 
 var (
@@ -121,7 +123,7 @@ func taskButtonSaid(what uintptr, w hwnd) {
 				b.out.Stop()
 			}
 			delete(taskButtons.of, w)
-			saveTaskButtonsLocked()
+			scheduleTaskButtonsSave()
 		}
 	case activated, activeToo:
 		if b := taskButtons.of[w.rootOwner()]; b != nil && (b.news || b.ours) {
@@ -130,7 +132,7 @@ func taskButtonSaid(what uintptr, w hwnd) {
 				b.out.Stop()
 				b.out = nil
 			}
-			saveTaskButtonsLocked()
+			scheduleTaskButtonsSave()
 		}
 	case flash: // said at every blink
 		root := w.rootOwner()
@@ -141,10 +143,10 @@ func taskButtonSaid(what uintptr, w hwnd) {
 		case time.Since(b.input) > flashByInput:
 			b.news = true
 			debugf("the taskbar button of %s is lit by the app", w.class())
-			saveTaskButtonsLocked()
+			scheduleTaskButtonsSave()
 		default:
 			b.ours = true
-			saveTaskButtonsLocked()
+			scheduleTaskButtonsSave()
 			b.out = time.AfterFunc(flashOutWait, func() { b.putOut(root) })
 		}
 	}
@@ -166,17 +168,16 @@ func clearFlash(w hwnd) {
 
 func (b *taskButton) putOut(w hwnd) {
 	taskButtons.Lock()
-	defer taskButtons.Unlock()
 	b.out, b.ours, b.stopped = nil, false, time.Now()
 	clearFlash(w)
 	debugf("put out the taskbar button of %s, lit by UCU's input", w.class())
-	saveTaskButtonsLocked()
+	taskButtons.Unlock()
+	scheduleTaskButtonsSave()
 }
 
 // flushTaskButtons puts out every taskbar button UCU's input lit before the daemon stops.
 func flushTaskButtons() {
 	taskButtons.Lock()
-	defer taskButtons.Unlock()
 	changed := false
 	for w, b := range taskButtons.of {
 		if b.out != nil {
@@ -189,8 +190,10 @@ func flushTaskButtons() {
 			changed = true
 		}
 	}
+	snap := snapshotTaskButtonsLocked()
+	taskButtons.Unlock()
 	if changed {
-		saveTaskButtonsLocked()
+		writeTaskButtons(snap)
 	}
 }
 
@@ -215,27 +218,61 @@ func taskButtonsPath() string {
 	return filepath.Join(dir, "taskbar-lit.json")
 }
 
-// saveTaskButtonsLocked records which windows UCU lit and which have real news so a
-// restarted service does not mistake a button UCU lit for news, nor forget real news.
-func saveTaskButtonsLocked() {
+type taskButtonSnap struct {
+	w          hwnd
+	news, ours bool
+}
+
+func snapshotTaskButtonsLocked() []taskButtonSnap {
+	out := make([]taskButtonSnap, 0, len(taskButtons.of))
+	for w, b := range taskButtons.of {
+		if b.news || b.ours {
+			out = append(out, taskButtonSnap{w: w, news: b.news, ours: b.ours})
+		}
+	}
+	return out
+}
+
+// scheduleTaskButtonsSave persists taskbar button state off the cursor window-message thread
+// so slow disk I/O never stalls cursor updates or shell hook callbacks.
+func scheduleTaskButtonsSave() {
+	taskButtonsSaveRun.Do(func() {
+		go func() {
+			for range taskButtonsSaveCh {
+				taskButtons.Lock()
+				snap := snapshotTaskButtonsLocked()
+				taskButtons.Unlock()
+				writeTaskButtons(snap)
+			}
+		}()
+	})
+	select {
+	case taskButtonsSaveCh <- struct{}{}:
+	default:
+	}
+}
+
+// writeTaskButtons records which windows UCU lit and which have real news so a restarted
+// service does not mistake a button UCU lit for news, nor forget real news.
+func writeTaskButtons(snap []taskButtonSnap) {
 	path := taskButtonsPath()
 	if path == "" {
 		return
 	}
 	var s savedTaskButtons
-	for w, b := range taskButtons.of {
-		if !w.valid() {
+	for _, item := range snap {
+		if !item.w.valid() {
 			continue
 		}
-		pid := ownerPID(w)
+		pid := ownerPID(item.w)
 		if pid == 0 {
 			continue
 		}
 		switch {
-		case b.news:
-			s.News = append(s.News, savedTaskButton{Window: uint32(w), PID: pid})
-		case b.ours:
-			s.Ours = append(s.Ours, savedTaskButton{Window: uint32(w), PID: pid})
+		case item.news:
+			s.News = append(s.News, savedTaskButton{Window: uint32(item.w), PID: pid})
+		case item.ours:
+			s.Ours = append(s.Ours, savedTaskButton{Window: uint32(item.w), PID: pid})
 		}
 	}
 	if len(s.Ours) == 0 && len(s.News) == 0 {

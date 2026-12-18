@@ -87,11 +87,6 @@ type appArgs struct {
 	Screenshot       *bool  `json:"screenshot"`
 	AllowFocusChange bool   `json:"allow_focus_change"`
 	Foreground       bool   `json:"foreground"`
-
-	// Quiet is of a program, for a step whose effect it reads back itself: the window is read
-	// neither before nor after, which took most of a step's time (2026-12-14). No tool
-	// describes it, and outside a program, or with a recording on, it does nothing.
-	Quiet bool `json:"quiet"`
 }
 
 // opts are the state options of a call whose listing is always a full one.
@@ -101,7 +96,7 @@ func (a appArgs) opts(action bool) stateOpts { return a.optsFor("", action) }
 // what changed since the session last looked. Unless the agent says otherwise, looking at
 // a window sends its screenshot; an action sends it only when the elements show no change.
 func (a appArgs) optsFor(session string, action bool) stateOpts {
-	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session, quiet: a.Quiet}
+	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session}
 	if a.Foreground {
 		o.ignored = "The app may have ignored the input, which came from the real pointer and keyboard: check the screenshot, or try another way."
 	}
@@ -334,10 +329,12 @@ func (o *observation) followWindows(opt stateOpts) {
 			}
 		}
 		o.t, o.closed, o.snap, o.axErr = other, true, snap, nil
+		noteRead(other)
 		o.notes = append(o.notes, fmt.Sprintf("The window worked in is closed; this is window %d %q, in front now.", front.ID, front.Title))
 	case had:
 	case snap != nil && len(snap.Nodes) > 0:
 		o.opened = &observation{t: other, snap: snap}
+		noteRead(other)
 		p.listed = front.ID
 		withoutSheet(o.snap, front)
 	default:
@@ -370,6 +367,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		fmt.Fprintf(&b, "Result: confirmed, window %d %q closed; the app has no other.\n", t.win.ID, t.win.Title)
 		return Result{Text: b.String(), changed: told(true)}
 	}
+	var opened []int
 	switch {
 	case opt.verdict != "":
 		b.WriteString(opt.verdict + "\n")
@@ -377,6 +375,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		p := *opt.probe
 		p.unread, p.drop, p.field = false, false, 0
 		v, closed := p.verdict(nil, nil, "")
+		opened = p.opened
 		if did = told(true); closed == nil || !*closed { // it is still listed, off screen
 			v = "Result: confirmed, the window closed."
 		}
@@ -384,6 +383,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 	case opt.probe != nil:
 		var v string
 		v, did = opt.probe.verdict(snap, o.png, opt.ignored)
+		opened = opt.probe.opened
 		b.WriteString(v + "\n")
 	}
 	if snap != nil && opt.scope == 0 && !opt.overview && opt.session != "" {
@@ -416,7 +416,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		}
 		b.WriteString(stateText(w.t, w.snap, shotOmitted, stateExtra{second: true}))
 	}
-	r := Result{Text: b.String(), changed: did}
+	r := Result{Text: b.String(), changed: did, opened: opened}
 	if o.send && o.png != nil {
 		png := o.png
 		if opt.annotate && o.snap != nil {

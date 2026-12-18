@@ -110,6 +110,8 @@ type relayEvent struct {
 	ID          string        `json:"id"`
 	Reason      string        `json:"reason"`
 	Action      string        `json:"action"`
+	SaveError   string        `json:"saveError"`
+	Notice      string        `json:"notice"`
 	CallWaiting *bool         `json:"callWaiting"`
 	PNG         []byte        `json:"png"`
 	Rule        string        `json:"rule"`

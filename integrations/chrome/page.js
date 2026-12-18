@@ -329,7 +329,7 @@ export function scrollPage(expectOrigin, direction, pages, number) {
  * in parts of the element's width and height (or of 0 for a point), and other names what else
  * would get a press even there.
  */
-export function coverOf(expectOrigin, number, index, at) {
+export function coverOf(expectOrigin, number, index, at, iframesOnly = false) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
   const up = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null;
   const holds = (outer, node) => {
@@ -368,10 +368,12 @@ export function coverOf(expectOrigin, number, index, at) {
     if (!el) return { error: "stale_element", message: "cannot locate the embedded page; read the page again" };
   }
   const labels = [...(el.labels ?? [])];
-  if (number) {
+  if (number && !iframesOnly) {
     if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return { done: true, state: "disabled" };
     const seen = (one) => one.checkVisibility({ visibilityProperty: true }) && one.getBoundingClientRect().width > 0;
     if (!seen(el) && !labels.some(seen) && ![...el.querySelectorAll("*")].slice(0, 50).some(seen)) return { done: true, state: "hidden" };
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  } else if (number) {
     el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   }
   const rect = el.getBoundingClientRect();
@@ -381,8 +383,8 @@ export function coverOf(expectOrigin, number, index, at) {
   if (number) {
     const spot = (fx, fy) => [rect.left + rect.width * fx, rect.top + rect.height * fy];
     const at = ([fx, fy]) => Object.assign(spot(fx, fy), { part: { x: fx, y: fy } });
-    spots = [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.2, 0.7], [0.8, 0.7]].map(at);
-    edges = [[0.5, 0.1], [0.5, 0.9], [0.05, 0.5], [0.95, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]].map(at);
+    spots = iframesOnly ? [at([0.5, 0.5])] : [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.2, 0.7], [0.8, 0.7]].map(at);
+    edges = iframesOnly ? [] : [[0.5, 0.1], [0.5, 0.9], [0.05, 0.5], [0.95, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]].map(at);
   } else {
     const style = getComputedStyle(el);
     const scaleX = rect.width / (el.offsetWidth || rect.width);
@@ -399,7 +401,12 @@ export function coverOf(expectOrigin, number, index, at) {
 
   const coverAt = ([x, y]) => {
     const hit = deepest(x, y);
-    if (!hit || holds(el, hit) || holds(hit, el) || labels.some((label) => holds(label, hit))) return null;
+    if (!hit) return null;
+    // Any other embedded frame that intercepts pointer events takes real input, even when
+    // transparent, statically positioned, or no larger than the target element.
+    if ((hit.tagName === "IFRAME" || hit.tagName === "FRAME") && hit !== el) return hit;
+    if (iframesOnly) return null;
+    if (holds(el, hit) || holds(hit, el) || labels.some((label) => holds(label, hit))) return null;
     const chain = []; // from what is hit up to the outermost element that does not hold el
     for (let node = hit; node && !holds(node, el); node = up(node)) if (node.nodeType === Node.ELEMENT_NODE) chain.push(node);
     const layer = chain.at(-1);
@@ -444,8 +451,11 @@ export function coverOf(expectOrigin, number, index, at) {
     if (!best || stray < best.stray) best = { stray, spot };
     if (stray === 0) break;
   }
-  if (best?.stray === 2) best.spot = edges.find((spot) => !coverAt(spot) && strays(spot) === 0) ?? spots[0];
+  if (best?.stray === 2) {
+    best.spot = edges.find((spot) => !coverAt(spot) && strays(spot) === 0) ?? (!coverAt(spots[0]) ? spots[0] : best.spot);
+  }
   if (best) {
+    if (iframesOnly) return { done: true, spot: best.spot.part, ...(point ?? {}) };
     const inner = best.stray === 2 && strays(best.spot) === 2;
     const hit = best.stray === 3 ? deepest(...best.spot) : null;
     const other = hit && `another element ${JSON.stringify((hit.innerText || hit.getAttribute("aria-label") || hit.tagName.toLowerCase()).replace(/\s+/g, " ").trim().slice(0, 80))}`;
@@ -469,8 +479,54 @@ export function coverOf(expectOrigin, number, index, at) {
  * height) of element `from`, scrolled into view, and the middle of element `to` or, without
  * one, the same place, moved by dx, dy.
  */
-export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
+export function spotsOf(expectOrigin, from, to, dx, dy, part, ask, dropCheck) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
+  const inspectDrop = (x, y, skipEl, assignId) => {
+    const list = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [document.elementFromPoint(x, y)];
+    let hit = list.find((n) => n && n.nodeType === Node.ELEMENT_NODE && (!skipEl || !skipEl.contains(n))) ?? null;
+    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(x, y)) && inner !== hit; ) hit = inner;
+    if (!hit || hit.nodeType !== Node.ELEMENT_NODE) return null;
+    let target = hit.closest?.(dropSel) ?? hit;
+    let sub = __ucu.subject(target);
+    if (!sub.name && target === hit) {
+      for (let p = hit.parentElement; p && p.tagName !== "BODY" && p.tagName !== "HTML"; p = p.parentElement) {
+        if (p.getAttribute?.("aria-label") || p.getAttribute?.("aria-labelledby") || p.getAttribute?.("title")) {
+          target = p;
+          sub = __ucu.subject(p);
+          break;
+        }
+      }
+    }
+    const dropIds = (__ucu.dropIds ??= new WeakMap());
+    let dropId = dropIds.get(target) ?? 0;
+    if (!dropId && assignId) {
+      dropId = (__ucu.nextDropId = (__ucu.nextDropId ?? 0) + 1);
+      dropIds.set(target, dropId);
+    }
+    return { ...sub, dropId };
+  };
+  if (dropCheck) {
+    if (!globalThis.__ucu) return { error: "stale_element", message: "page state is gone; read the page again" };
+    if (to) {
+      if (ask?.expectTo) {
+        const destCheck = __ucu.action(to, { call: "", expect: ask.expectTo });
+        if (destCheck.error) return destCheck;
+      }
+      const endEl = __ucu.byId.get(to);
+      if (!endEl?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+      if (dropCheck.toMid) {
+        const rect = endEl.getBoundingClientRect();
+        if (Math.hypot(rect.left + rect.width / 2 - dropCheck.toMid.x, rect.top + rect.height / 2 - dropCheck.toMid.y) > 2) {
+          return { error: "changed", message: `element ${to}, where the drag was to end, has moved or is gone` };
+        }
+      }
+    }
+    const dragEl = from ? __ucu.byId.get(from) : null;
+    const skipEl = dragEl && (!dropCheck.expectDropId || __ucu.dropIds?.get(dragEl) !== dropCheck.expectDropId) ? dragEl : null;
+    const drop = inspectDrop(dropCheck.x, dropCheck.y, skipEl, false);
+    return { drop, width: innerWidth, height: innerHeight };
+  }
   const first = globalThis.__ucu?.action(from, ask) ?? { error: "stale_element", message: `element ${from} is gone; read the page again` };
   if (first.error) return first;
   const place = (el, { x, y }) => {
@@ -479,10 +535,21 @@ export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
   };
   first.el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const start = place(first.el, part);
-  const end = to ? __ucu.byId.get(to) : null;
-  if (to && !end?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+  let end = null;
+  if (to) {
+    const destCheck = ask?.expectTo ? __ucu.action(to, { call: "", expect: ask.expectTo }) : null;
+    if (destCheck?.error) return destCheck;
+    end = destCheck ? destCheck.el : __ucu.byId.get(to);
+    if (!end?.isConnected) return { error: "stale_element", message: `element ${to} is gone; read the page again` };
+  }
   const b = end ? place(end, { x: 0.5, y: 0.5 }) : start;
-  return { from: start, to: { x: b.x + dx, y: b.y + dy }, width: innerWidth, height: innerHeight };
+  const clamp = (v, max) => (max > 0 ? Math.min(Math.max(v, 0), max - 1) : 0);
+  const dest = { x: clamp(b.x + dx, innerWidth), y: clamp(b.y + dy, innerHeight) };
+  let drop = null;
+  if (to || dx || dy) {
+    drop = inspectDrop(dest.x, dest.y, null, true);
+  }
+  return { from: start, to: dest, ...(end ? { toMid: b } : {}), drop, width: innerWidth, height: innerHeight };
 }
 
 /**
@@ -500,10 +567,61 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
   const begun = globalThis.__ucu?.action(number, ask) ?? { error: "stale_element", message: `element ${number} is gone; read the page again` };
   if (begun.error) return begun;
   const { el, still } = begun;
-  if (end?.to) {
-    const rect = __ucu.byId.get(end.to)?.getBoundingClientRect();
-    if (!rect || Math.hypot(rect.left + rect.width / 2 - end.x, rect.top + rect.height / 2 - end.y) > 2) return { error: "changed", message: `element ${end.to}, where the drag was to end, has moved or is gone` };
-  }
+  const dropAt = (p, skipDragged) => {
+    const skipEl = skipDragged && el && (!end?.drop?.dropId || __ucu.dropIds?.get(el) !== end.drop.dropId) ? el : null;
+    const list = document.elementsFromPoint ? document.elementsFromPoint(p.x, p.y) : [document.elementFromPoint(p.x, p.y)];
+    let hit = list.find((n) => n && n.nodeType === Node.ELEMENT_NODE && (!skipEl || !skipEl.contains(n))) ?? null;
+    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(p.x, p.y)) && inner !== hit; ) hit = inner;
+    if (!hit || hit.nodeType !== Node.ELEMENT_NODE) return null;
+    const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
+    let target = hit.closest?.(dropSel) ?? hit;
+    let sub = __ucu.subject(target);
+    if (!sub.name && target === hit) {
+      for (let node = hit.parentElement; node && node.tagName !== "BODY" && node.tagName !== "HTML"; node = node.parentElement) {
+        if (node.getAttribute?.("aria-label") || node.getAttribute?.("aria-labelledby") || node.getAttribute?.("title")) {
+          target = node;
+          sub = __ucu.subject(node);
+          break;
+        }
+      }
+    }
+    const dropId = __ucu.dropIds?.get(target) ?? 0;
+    return { el: target, sub: { ...sub, dropId } };
+  };
+  let initialDropEl = null;
+  const checkDrop = (beforeRelease = false) => {
+    if (end?.to) {
+      if (end.expect) {
+        const destCheck = __ucu.action(end.to, { call: "", expect: end.expect });
+        if (destCheck.error) return destCheck;
+      }
+      const rect = __ucu.byId.get(end.to)?.getBoundingClientRect();
+      if (!rect || Math.hypot(rect.left + rect.width / 2 - end.x, rect.top + rect.height / 2 - end.y) > 2) {
+        return { error: "changed", message: `element ${end.to}, where the drag was to end, has moved or is gone` };
+      }
+    }
+    if (end?.drop && path.length > 0) {
+      const now = dropAt(path.at(-1), beforeRelease);
+      if (!now) {
+        return { error: "changed", message: "what the drag would drop onto has changed" };
+      }
+      if (initialDropEl && now.el !== initialDropEl) {
+        return { error: "changed", message: "what the drag would drop onto has changed" };
+      }
+      if (end.drop.dropId && now.sub.dropId !== end.drop.dropId) {
+        return { error: "changed", message: "what the drag would drop onto has changed" };
+      }
+      for (const field of ["name", "kind", "url", "to", "about", "submit", "submitTo"]) {
+        if (end.drop[field] !== undefined && now.sub[field] !== end.drop[field]) {
+          return { error: "changed", message: "what the drag would drop onto has changed" };
+        }
+      }
+      if (!initialDropEl) initialDropEl = now.el;
+    }
+    return null;
+  };
+  const badEnd = checkDrop();
+  if (badEnd) return badEnd;
   __ucu.watch();
 
   // Chrome runs a hidden tab's timers at most once a second, so the wait yields through a
@@ -590,11 +708,26 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
   if (cancelled()) return letGo();
 
   if (dragging) {
-    if (accepted) fire(over, DragEvent, "drop", drag(last));
-    else if (over) fire(over, DragEvent, "dragleave", drag(last));
+    if (accepted) {
+      const dropErr = checkDrop(true);
+      if (dropErr) {
+        if (over) fire(over, DragEvent, "dragleave", drag(last));
+        fire(source, DragEvent, "dragend", drag(last));
+        return { error: "drag_changed", message: `${dropErr.message}; the drag had already started and was cancelled before release — check the page before retrying` };
+      }
+      fire(over, DragEvent, "drop", drag(last));
+    } else if (over) fire(over, DragEvent, "dragleave", drag(last));
     fire(source, DragEvent, "dragend", drag(last));
     await yieldOnce(); // what the page does with it shows
     return { done: true, dragAndDrop: true, dropped: accepted, changed: __ucu.seen.last > 0 };
+  }
+  if (end && (moved || end.to || end.drop)) {
+    const dropErr = checkDrop(true);
+    if (dropErr) {
+      fire(captor() ?? target, PointerEvent, "pointercancel", pointer(last, 0));
+      fire(document, MouseEvent, "mouseup", mouse(first, 0));
+      return { error: "drag_changed", message: `${dropErr.message}; the drag had already started and was cancelled before release — check the page before retrying` };
+    }
   }
   const at = captor() ?? under(last);
   fire(at, PointerEvent, "pointerup", pointer(last, 0));
@@ -605,4 +738,22 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
     fire(target, MouseEvent, "click", mouse(last, 0));
   }
   return { done: true, dragAndDrop: false };
+}
+
+/**
+ * Gives element `number` the keyboard, for keys from outside the page (browser_key): the browser
+ * scrolls the region the focus is in on Page Down and the arrows, and a page takes its shortcuts
+ * where the focus is. An element that takes no focus takes it for as long as it keeps it.
+ */
+export function focusElement(expectOrigin, number) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const el = globalThis.__ucu?.byId.get(number);
+  if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+  el.focus({ preventScroll: true });
+  if (document.activeElement !== el && !el.hasAttribute("tabindex")) {
+    el.setAttribute("tabindex", "-1");
+    el.addEventListener("blur", () => el.removeAttribute("tabindex"), { once: true });
+    el.focus({ preventScroll: true });
+  }
+  return { focused: document.activeElement === el };
 }

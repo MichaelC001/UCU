@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,7 +54,9 @@ type program struct {
 	notes           []string // for the report, what no step failed for
 
 	// What the call just made found, for the program instead of the agent.
-	seen *observation
+	seen         *observation
+	quiet        bool // skip before/after reads on a step the program checks itself
+	chooseOption bool // set_value selects an option by name (platform.AXChoose)
 	// The last listing may have been read while the previous action was settling.
 	readNow  listing
 	readAt   time.Time
@@ -263,8 +264,6 @@ type called struct {
 	full    string
 }
 
-var openedWindow = regexp.MustCompile(`(?m)^Opened window (\d+)`)
-
 // beginsToAct are the tools that call Engine.begin before they change anything, so that an
 // error of theirs tells whether they may have.
 var beginsToAct = map[string]bool{"click": true, "type_text": true, "press_key": true, "scroll": true, "drag": true,
@@ -331,6 +330,20 @@ func (p *program) call(tool string, args map[string]any, what string) (called, e
 	return c, err
 }
 
+func (p *program) callQuiet(tool string, args map[string]any, what string) (called, error) {
+	prev := p.quiet
+	p.quiet = true
+	defer func() { p.quiet = prev }()
+	return p.call(tool, args, what)
+}
+
+func (p *program) partQuiet(tool string, args map[string]any, what string) (called, error) {
+	prev := p.quiet
+	p.quiet = true
+	defer func() { p.quiet = prev }()
+	return p.part(tool, args, what)
+}
+
 // part is call for a part of the action what, which is reported only when it fails.
 func (p *program) part(tool string, args map[string]any, what string) (called, error) {
 	// Here, and not where a request is taken in: its process may name any tool in any of them.
@@ -383,11 +396,7 @@ func (p *program) part(tool string, args map[string]any, what string) (called, e
 			}
 		}
 	}
-	c := called{Text: Gist(r.Text, true), Changed: r.changed, full: r.Text}
-	for _, m := range openedWindow.FindAllStringSubmatch(r.Text, -1) {
-		id, _ := strconv.Atoi(m[1])
-		c.Opened = append(c.Opened, id)
-	}
+	c := called{Text: Gist(r.Text, true), Changed: r.changed, Opened: slices.Clone(r.opened), full: r.Text}
 	return c, nil
 }
 

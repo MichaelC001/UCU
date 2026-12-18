@@ -91,17 +91,32 @@ func TestEachPressOfAButtonIsAsked(t *testing.T) {
 // The rest of a password stays back once the field has lost the focus, and the error does not
 // tell any of it. An app that says nothing of its focus gets all of it, as before.
 func TestPasswordStopsWhenTheFocusLeaves(t *testing.T) {
-	write, focused := unicodeEvent, focusedIn
-	t.Cleanup(func() { unicodeEvent, focusedIn = write, focused })
+	write, focused, see := unicodeEvent, focusedIn, seeNode
+	t.Cleanup(func() { unicodeEvent, focusedIn, seeNode = write, focused, see })
 	field := &platform.Node{ID: 1 << 30, Role: "AXTextField", Sub: "AXSecureTextField", TextInput: true, Web: true}
 	user := &platform.Node{ID: 2, Role: "AXTextField", Label: "User name", TextInput: true, Web: true}
 	for _, c := range []struct {
 		name          string
 		before, after *platform.Node
+		dropField     bool
 		sent          int
-	}{{"to another field", field, user, 1}, {"to no field it tells of", field, nil, 1}, {"nowhere", field, field, 7}, {"never told", nil, nil, 7},
-		{"told late to be elsewhere", nil, user, 1}, {"lost before first key", nil, nil, 0}} {
+	}{
+		{"to another field", field, user, false, 1},
+		{"to no field it tells of", field, nil, false, 1},
+		{"nowhere", field, field, false, 7},
+		{"never told", nil, nil, false, 7},
+		{"told late to be elsewhere", nil, user, false, 1},
+		{"lost before first key", nil, nil, false, 0},
+		{"field gone mid-typing", nil, nil, true, 1},
+	} {
 		sent := ""
+		seeNode = func(target, int) (*platform.Node, error) {
+			if c.dropField && sent != "" {
+				return nil, errors.New("element gone")
+			}
+			cp := *field
+			return &cp, nil
+		}
 		focusedIn = func(int, uint32) *platform.Node {
 			if sent == "" {
 				return c.before
@@ -356,17 +371,19 @@ func TestReturnInAFieldMadeAnew(t *testing.T) {
 // pause (for instance down by ~37 pt, putting the old password coordinate onto the username
 // row) must not receive clicks or password keys at its stale coordinates.
 func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
-	oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn := userIdle, adminHolds, activateApp, keyboardIn, pointIn
-	oldOnly, oldKept, oldRel, oldWarp, oldCombo := keysOnlyTo, keysKept, releaseModifiers, warpMouse, hidCombo
+	oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn := userIdle, fgAdminHolds, fgActivate, fgKeyboardIn, fgPointIn
+	oldOnly, oldKept, oldRel, oldWarp, oldCombo := fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgWarpMouse, hidCombo
 	oldKM, oldClick, oldPlace, oldPtr, oldStays := readKeymap, hidClick, placePointer, pointerNow, keyboardStays
 	oldThere, oldTakes, oldFocus, oldEntry, oldInt := windowThere, frontTakes, focusedIn, secureEntry, interrupted
-	oldKbPID, oldKbWin, oldFront, oldHasKb, oldOwned, oldGets, oldComp, oldFrame := keyboardPID, keyboardWindow, frontmostPID, hasKeyboard, windowOwned, inputGets, composing, windowFrame
+	oldKbPID, oldKbWin, oldFront, oldHasKb, oldOwned, oldGets, oldComp, oldFrame := keyboardPID, keyboardWindow, frontmostPID, fgHasKeyboard, windowOwned, inputGets, composing, windowFrame
+	oldGuard := fgGuardFocus
 	t.Cleanup(func() {
-		userIdle, adminHolds, activateApp, keyboardIn, pointIn = oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn
-		keysOnlyTo, keysKept, releaseModifiers, warpMouse, hidCombo = oldOnly, oldKept, oldRel, oldWarp, oldCombo
+		userIdle, fgAdminHolds, fgActivate, fgKeyboardIn, fgPointIn = oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn
+		fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgWarpMouse, hidCombo = oldOnly, oldKept, oldRel, oldWarp, oldCombo
 		readKeymap, hidClick, placePointer, pointerNow, keyboardStays = oldKM, oldClick, oldPlace, oldPtr, oldStays
 		windowThere, frontTakes, focusedIn, secureEntry, interrupted = oldThere, oldTakes, oldFocus, oldEntry, oldInt
-		keyboardPID, keyboardWindow, frontmostPID, hasKeyboard, windowOwned, inputGets, composing, windowFrame = oldKbPID, oldKbWin, oldFront, oldHasKb, oldOwned, oldGets, oldComp, oldFrame
+		keyboardPID, keyboardWindow, frontmostPID, fgHasKeyboard, windowOwned, inputGets, composing, windowFrame = oldKbPID, oldKbWin, oldFront, oldHasKb, oldOwned, oldGets, oldComp, oldFrame
+		fgGuardFocus = oldGuard
 	})
 
 	d := platform.SysDialog{PID: 999, Owner: "System Settings", Window: 4242, Hosted: true,
@@ -374,20 +391,21 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 	submit := [2]float64{230, 366}
 
 	composing = func(int) bool { return false }
-	adminHolds = func() error { return nil }
-	activateApp = func(int, uint32) error { return nil }
-	keyboardIn = func(int, uint32) bool { return true }
-	keysOnlyTo = func(int) func() { return func() {} }
-	keysKept = func() int { return 0 }
-	releaseModifiers = func() {}
-	warpMouse = func(float64, float64) {}
+	fgAdminHolds = func() error { return nil }
+	fgActivate = func(int, uint32) error { return nil }
+	fgKeyboardIn = func(int, uint32) bool { return true }
+	fgKeysOnlyTo = func(int) func() { return func() {} }
+	fgKeysKept = func() int { return 0 }
+	fgReleaseMods = func() {}
+	fgWarpMouse = func(float64, float64) {}
+	fgGuardFocus = func(int, uint32, front, time.Duration, int) {}
 	readKeymap = func() map[string]platform.KeyStroke {
 		return map[string]platform.KeyStroke{"a": {Code: 0}, "s": {Code: 1}, "e": {Code: 2}, "c": {Code: 3}, "r": {Code: 4}, "t": {Code: 5}}
 	}
 	keyboardPID = func() int { return 0 }
 	keyboardWindow = func() uint32 { return 0 }
 	frontmostPID = func() int { return 0 }
-	hasKeyboard = func(int) bool { return true }
+	fgHasKeyboard = func(int) bool { return true }
 	windowOwned = func(int, uint32) bool { return true }
 	inputGets = func(uint32) error { return nil }
 	keyboardStays = func(int, uint32) bool { return true }
@@ -427,7 +445,7 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 				return 2.0
 			}
 			activated := false
-			activateApp = func(int, uint32) error {
+			fgActivate = func(int, uint32) error {
 				activated = true
 				if tc.name == "moved outside old point during activation" {
 					curX = d.X + 400 // old click points now fall completely outside the moved window
@@ -440,12 +458,12 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 				}
 				return curX, curY, curW, curH, true
 			}
-			pointIn = func(_ int, _ uint32, x, y float64) bool {
+			fgPointIn = func(_ int, _ uint32, x, y float64) bool {
 				return x >= curX && x < curX+curW && y >= curY && y < curY+curH
 			}
-			frontTakes = func(_ target, x, y float64) bool { return pointIn(d.PID, d.Window, x, y) }
+			frontTakes = func(_ target, x, y float64) bool { return fgPointIn(d.PID, d.Window, x, y) }
 			windowThere = func(x, y float64) uint32 {
-				if pointIn(d.PID, d.Window, x, y) {
+				if fgPointIn(d.PID, d.Window, x, y) {
 					return d.Window
 				}
 				return 0
@@ -501,33 +519,38 @@ func TestHostedDialogMovedWhileWaitingSendsNothing(t *testing.T) {
 // its one-shot post-activation position re-check in t.ended, which must run only inside fn
 // right before pressing, after the browser window has come forward.
 func TestInForegroundDoesNotRunTargetEndedBeforeActivate(t *testing.T) {
-	oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn := userIdle, adminHolds, activateApp, keyboardIn, pointIn
-	oldOnly, oldKept, oldRel, oldWarp, oldPtr := keysOnlyTo, keysKept, releaseModifiers, warpMouse, pointerNow
-	oldKbPID, oldKbWin, oldFront, oldHasKb := keyboardPID, keyboardWindow, frontmostPID, hasKeyboard
+	oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn := userIdle, fgAdminHolds, fgActivate, fgKeyboardIn, fgPointIn
+	oldOnly, oldKept, oldRel, oldWarp, oldPtr := fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgWarpMouse, pointerNow
+	oldKbPID, oldKbWin, oldFront, oldHasKb := keyboardPID, keyboardWindow, frontmostPID, fgHasKeyboard
+	oldStays, oldInt, oldGuard := keyboardStays, interrupted, fgGuardFocus
 	t.Cleanup(func() {
-		userIdle, adminHolds, activateApp, keyboardIn, pointIn = oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn
-		keysOnlyTo, keysKept, releaseModifiers, warpMouse, pointerNow = oldOnly, oldKept, oldRel, oldWarp, oldPtr
-		keyboardPID, keyboardWindow, frontmostPID, hasKeyboard = oldKbPID, oldKbWin, oldFront, oldHasKb
+		userIdle, fgAdminHolds, fgActivate, fgKeyboardIn, fgPointIn = oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn
+		fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgWarpMouse, pointerNow = oldOnly, oldKept, oldRel, oldWarp, oldPtr
+		keyboardPID, keyboardWindow, frontmostPID, fgHasKeyboard = oldKbPID, oldKbWin, oldFront, oldHasKb
+		keyboardStays, interrupted, fgGuardFocus = oldStays, oldInt, oldGuard
 	})
 
 	userIdle = func() float64 { return 2.0 }
-	adminHolds = func() error { return nil }
-	keyboardIn = func(int, uint32) bool { return true }
-	pointIn = func(int, uint32, float64, float64) bool { return true }
-	keysOnlyTo = func(int) func() { return func() {} }
-	keysKept = func() int { return 0 }
-	releaseModifiers = func() {}
-	warpMouse = func(float64, float64) {}
+	fgAdminHolds = func() error { return nil }
+	fgKeyboardIn = func(int, uint32) bool { return true }
+	fgPointIn = func(int, uint32, float64, float64) bool { return true }
+	fgKeysOnlyTo = func(int) func() { return func() {} }
+	fgKeysKept = func() int { return 0 }
+	fgReleaseMods = func() {}
+	fgWarpMouse = func(float64, float64) {}
+	fgGuardFocus = func(int, uint32, front, time.Duration, int) {}
 	pointerNow = func() (float64, float64) { return 0, 0 }
 	keyboardPID = func() int { return 0 }
 	keyboardWindow = func() uint32 { return 0 }
 	frontmostPID = func() int { return 0 }
-	hasKeyboard = func(int) bool { return true }
+	fgHasKeyboard = func(int) bool { return true }
+	keyboardStays = func(int, uint32) bool { return true }
+	interrupted = func() bool { return false }
 
 	activated, endedCalls, looked := false, 0, false
-	activateApp = func(int, uint32) error {
+	fgActivate = func(int, uint32) error {
 		if endedCalls != 0 {
-			t.Fatalf("t.ended was called %d times before activateApp", endedCalls)
+			t.Fatalf("t.ended was called %d times before fgActivate", endedCalls)
 		}
 		activated = true
 		return nil

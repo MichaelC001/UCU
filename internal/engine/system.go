@@ -480,13 +480,24 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 	}
 	// Apps can accept the request and ignore it (a window that cannot minimize, a
 	// minimum size); read the window back before reporting success.
+	var listErr error
 	took := func() bool {
 		switch a.Action {
 		case "minimize", "unminimize":
 			return platform.AXWindowMinimized(t.app.PID, t.win.ID) == (a.Action == "minimize")
 		case "close":
-			_, open := appWindows(t.app.PID, windowsOf)[t.win.ID]
-			return !open
+			wins, err := windowsOf(t.app.PID)
+			if err != nil {
+				listErr = err
+				return false
+			}
+			listErr = nil
+			for _, w := range wins {
+				if usableWindow(w) && !w.Popup && w.ID == t.win.ID {
+					return false
+				}
+			}
+			return true
 		case "move", "resize":
 			now, err := resolveWindow(t.app, strconv.Itoa(int(t.win.ID)))
 			if err != nil {
@@ -508,6 +519,8 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 		ok = took()
 	}
 	switch {
+	case !ok && a.Action == "close" && listErr != nil:
+		return errorResult("close was sent to window %d %q, but UCU could not read %s's windows to confirm (%v)", t.win.ID, t.win.Title, t.app.Name, listErr)
 	case !ok && a.Action == "close":
 		note := "The window did not close."
 		if snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0); err == nil {

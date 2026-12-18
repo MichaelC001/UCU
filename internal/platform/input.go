@@ -41,6 +41,9 @@ func ucu_before_send(id C.uintptr_t, step C.int) C.int {
 		g.err = g.before(int(step))
 	}
 	if g.err != nil {
+		if IsRetreat(g.err) {
+			return -1
+		}
 		return 0
 	}
 	return 1
@@ -108,12 +111,17 @@ func Press(t Target, pts []PathPoint, up float64, button int, flags uint64, key 
 	}
 	xs, ys, ts := cPath(pts)
 	var cerr *C.char
-	g := newGuard(func(int) error { return t.check() })
+	g := newGuard(func(step int) error {
+		if step == len(pts) {
+			return t.checkRelease()
+		}
+		return t.check()
+	})
 	defer g.close()
 	ok := C.ucu_mouse_path(C.int(t.PID), C.uint32_t(t.Window), &xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up),
 		C.double(t.OriginX), C.double(t.OriginY), C.int(button), C.uint64_t(flags), cbool(Chromium(t.PID)), cbool(key), g.id, &cerr)
 	if g.err != nil {
-		return g.err
+		return UnwrapRetreat(g.err)
 	}
 	if ok == 0 {
 		return takeError(cerr, "press failed")

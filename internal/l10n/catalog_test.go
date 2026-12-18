@@ -1,9 +1,7 @@
 package l10n
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -12,9 +10,9 @@ import (
 	"testing"
 )
 
-// The texts the code asks for: l10n.T("…") and l10n.F("…") in Go, NSLocalizedString(@"…", …)
-// in Objective-C. Each must be one literal, so this finds it.
-var calls = regexp.MustCompile(`(?:l10n\.[TF]\(|NSLocalizedString\(@)("(?:[^"\\]|\\.)*")`)
+// The texts the code asks for: l10n.T("…"), l10n.F("…") and tr("…") in Go,
+// NSLocalizedString(@"…", …) in Objective-C. Each must be one literal, so this finds it.
+var calls = regexp.MustCompile(`(?:l10n\.[TF]\(|NSLocalizedString\(@|\btr\()("(?:[^"\\]|\\.)*")`)
 
 // The format verbs a translation must keep, as a sorted list: "%[1]s", "%@", "%lld" …
 var verbs = regexp.MustCompile(`%(?:\[\d+\])?[-+# 0]*\d*(?:\.\d+)?(?:hh|h|ll|l|q|z|t|j)?[a-zA-Z@]|%\d+\$[@a-z]+`)
@@ -66,16 +64,12 @@ func TestCatalogs(t *testing.T) {
 	}
 	for _, f := range files {
 		lang := strings.TrimSuffix(filepath.Base(filepath.Dir(f)), ".lproj")
-		out, err := exec.Command("plutil", "-convert", "json", "-o", "-", f).Output()
+		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Errorf("%s: %v", f, err)
 			continue
 		}
-		var table map[string]string
-		if err := json.Unmarshal(out, &table); err != nil {
-			t.Errorf("%s: %v", f, err)
-			continue
-		}
+		table := parseStrings(string(b))
 		if lang == "en" { // English is the source text itself
 			if len(table) > 0 {
 				t.Errorf("en.lproj holds %d texts; English belongs in the code", len(table))

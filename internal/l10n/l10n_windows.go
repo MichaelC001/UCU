@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -28,6 +29,9 @@ func open() {
 	app, _ := fileutil.AppBundle(exe)
 	dir := filepath.Join(app, "l10n")
 	for _, lang := range userLanguages() {
+		if strings.HasPrefix(strings.ToLower(lang), "en") {
+			return // English is the built-in source language
+		}
 		if name := lproj(lang); name != "" {
 			if b, err := os.ReadFile(filepath.Join(dir, name+".lproj", "Localizable.strings")); err == nil {
 				table = parseStrings(string(b))
@@ -64,11 +68,22 @@ func userLanguages() []string {
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size))); r == 0 {
 		return nil
 	}
+	return parseMultiUTF16(buf[:size])
+}
+
+// parseMultiUTF16 splits a Windows double-NUL-terminated UTF-16 string list.
+func parseMultiUTF16(buf []uint16) []string {
 	var out []string
-	for _, s := range strings.Split(windows.UTF16ToString(buf[:max(0, int(size)-1)]), "\x00") {
-		if s != "" {
-			out = append(out, s)
+	start := 0
+	for i, u := range buf {
+		if u != 0 {
+			continue
 		}
+		if i == start {
+			break
+		}
+		out = append(out, string(utf16.Decode(buf[start:i])))
+		start = i + 1
 	}
 	return out
 }

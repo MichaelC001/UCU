@@ -303,12 +303,6 @@ func hostedButton(d platform.SysDialog, title string) (platform.SysButton, bool)
 	return platform.SysButton{}, false
 }
 
-// parseHostedFn is parseHosted, a variable for tests.
-var (
-	parseHostedFn     = parseHosted
-	hostedOutcomeWait = 8 * time.Second
-)
-
 // ErrDialogMoved reports that a hosted dialog moved or resized before real input began,
 // so the caller may re-read its coordinates and try again without having sent anything.
 var ErrDialogMoved = errors.New("dialog moved before input")
@@ -330,7 +324,7 @@ func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 		if !errors.Is(err, ErrDialogMoved) {
 			return false
 		}
-		now, st := c.rereadHosted(d)
+		now, st := rereadHostedDialog(c, d)
 		if st != hostedShown {
 			return false
 		}
@@ -343,7 +337,7 @@ func (c *Controller) pressHosted(d platform.SysDialog, title string) bool {
 // only while it is still there: a password goes nowhere else.
 func (c *Controller) fillHosted(d platform.SysDialog, press, password, requesterPath string, requesterPID int, strict bool) (fillOutcome, bool) {
 	for tries := 0; tries < 2; tries++ {
-		now, st := c.rereadHosted(d)
+		now, st := rereadHostedDialog(c, d)
 		if st != hostedShown {
 			return fillUnknown, false
 		}
@@ -357,7 +351,7 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password, requester
 			}
 			press = ""
 			for deadline := time.Now().Add(4 * time.Second); press == "" && time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
-				if now, st := c.rereadHosted(d); st == hostedShown && now.Secure {
+				if now, st := rereadHostedDialog(c, d); st == hostedShown && now.Secure {
 					d, press = now, submitButton(now)
 				}
 			}
@@ -404,15 +398,27 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password, requester
 	return fillUnknown, false
 }
 
+// Test hooks for hosted dialog reading and outcome timing.
+var (
+	parseHostedFn        = parseHosted
+	hostedOutcomeWait    = 8 * time.Second
+	hostedOutcomeMaxWait = 10 * time.Second
+	hostedOutcomeStep    = 500 * time.Millisecond
+	hostedGoneWait       = hostedGone
+	rereadHostedDialog   = func(c *Controller, d platform.SysDialog) (platform.SysDialog, hostedState) { return c.rereadHosted(d) }
+)
+
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the
 // window of one that did, hidden and blank, so gone is its window no longer reading as a
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
-// Merely staying visible past the wait window without explicit attributed rejection returns
-// fillUnknown so slow verification or an ignored button never drops shared rules.
+// Because a hosted dialog exposes no verifiable acceptance signal, disappearance never
+// returns fillAccepted (only fillRejected on attributed denial, fillCancelled on user
+// cancellation, or fillUnknown), and timeout without attributed denial returns fillUnknown
+// so passwords are never saved unconfirmed and legacy auto-fill rules are never deleted.
 func (c *Controller) hostedOutcome(d platform.SysDialog, requesterPID int, strict bool, touched func() bool, watchOK bool, finishAuth func(bool) authOutcome, authOK, ambiguous bool) fillOutcome {
 	var lost time.Time
-	for start := time.Now(); time.Since(start) < hostedOutcomeWait || (!lost.IsZero() && time.Since(start) < hostedOutcomeWait+2*time.Second); time.Sleep(500 * time.Millisecond) {
-		_, st := c.rereadHosted(d)
+	for start := time.Now(); time.Since(start) < hostedOutcomeWait || (!lost.IsZero() && time.Since(start) < hostedOutcomeMaxWait); time.Sleep(hostedOutcomeStep) {
+		_, st := rereadHostedDialog(c, d)
 		switch {
 		case st == hostedAbsent:
 			if !ambiguous {
@@ -423,7 +429,7 @@ func (c *Controller) hostedOutcome(d platform.SysDialog, requesterPID int, stric
 			lost = time.Time{}
 		case lost.IsZero():
 			lost = time.Now()
-		case time.Since(lost) >= hostedGone:
+		case time.Since(lost) >= hostedGoneWait:
 			if !ambiguous {
 				ambiguous = c.ambiguousSystemDialog(d, requesterPID)
 			}

@@ -100,7 +100,7 @@ func ClickHere(x, y float64, button, nth int) {
 func HIDScroll(x, y float64, dx, dy int, before func() error) error {
 	g := newGuard(func(int) error { return before() })
 	defer g.close()
-	C.ucu_hid_scroll(C.double(x), C.double(y), C.int(dx), C.int(dy), g.id)
+	C.ucu_hid_scroll(C.int(dx), C.int(dy), g.id)
 	return g.err
 }
 
@@ -114,7 +114,7 @@ func HIDPress(pts []PathPoint, up float64, button int, flags uint64, before func
 	defer g.close()
 	xs, ys, ts := cPath(pts)
 	C.ucu_hid_path(&xs[0], &ys[0], &ts[0], C.int(len(pts)), C.double(up), C.int(button), C.uint64_t(flags), g.id)
-	return g.err
+	return UnwrapRetreat(g.err)
 }
 
 // HIDCombo types a key with modifiers into whatever app is in front, pressing and

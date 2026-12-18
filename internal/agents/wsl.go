@@ -35,6 +35,7 @@ var linuxAgents = []linuxAgent{
 type seat struct {
 	Installed bool `json:"installed"`
 	Connected bool `json:"connected"`
+	Disabled  bool `json:"disabled,omitempty"`
 }
 
 // linuxShell runs a script in a Linux system, as its user, and returns what it prints.
@@ -112,12 +113,15 @@ func readLinux(ctx context.Context, sh linuxShell) (linuxSystem, error) {
 func (s linuxSystem) seats(winCodex string) map[string]seat {
 	out := map[string]seat{}
 	for _, a := range linuxAgents {
-		on := connectedBy(a.id, s.files[a.id])
-		if a.id == "codex" && s.sharesCodex(winCodex) {
-			doc, _ := readCodexDocument(s.files[a.id])
-			on = on && sharedCodex(doc.table(serverKey))
+		if a.id == "codex" {
+			var st codexConnection
+			if doc, err := readCodexDocument(s.files[a.id]); err == nil {
+				st = doc.status(s.sharesCodex(winCodex))
+			}
+			out[a.id] = seat{Installed: s.has[a.id], Connected: st == codexConnectedState, Disabled: st == codexDisabled}
+			continue
 		}
-		out[a.id] = seat{Installed: s.has[a.id], Connected: on}
+		out[a.id] = seat{Installed: s.has[a.id], Connected: connectedBy(a.id, s.files[a.id])}
 	}
 	return out
 }
