@@ -251,3 +251,116 @@ process.exit(0);
 		t.Fatalf("pressAlong mouseup check failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }
+
+// Reordering a list mid-drag so another row's identically named "Delete" button sits under
+// the drop coordinates must fail the pre-release check (matching both row context and element identity).
+func TestPressAlongBlocksSameNameDeleteInDifferentRow(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	pageJS, err := filepath.Abs(filepath.Join("..", "..", "integrations", "chrome", "page.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `
+import { pathToFileURL } from "node:url";
+const { spotsOf, pressAlong } = await import(pathToFileURL(process.argv[1]).href);
+
+globalThis.Node = { ELEMENT_NODE: 1 };
+globalThis.window = globalThis;
+globalThis.innerWidth = 800;
+globalThis.innerHeight = 600;
+globalThis.screenX = 0;
+globalThis.screenY = 0;
+globalThis.location = { origin: "https://app.example", href: "https://app.example/list" };
+class FakeEvent {
+  constructor(type, init) { this.type = type; Object.assign(this, init); }
+}
+globalThis.PointerEvent = FakeEvent;
+globalThis.MouseEvent = FakeEvent;
+globalThis.DragEvent = FakeEvent;
+globalThis.DataTransfer = class {};
+
+const events = [];
+const makeBtn = (rowName, toURL, rect) => ({
+  nodeType: 1,
+  isConnected: true,
+  tagName: "BUTTON",
+  draggable: false,
+  parentElement: null,
+  rowName,
+  toURL,
+  scrollIntoView: () => {},
+  getBoundingClientRect: () => rect,
+  contains(other) { return other === this; },
+  matches: (sel) => sel.includes("button"),
+  closest(sel) { return this.matches(sel) ? this : null; },
+  getAttribute: () => null,
+  dispatchEvent(ev) {
+    events.push({ row: this.rowName, type: ev.type });
+    if (ev.type === "mousemove" && ev.clientX >= 200) activeDrop = delB;
+    return true;
+  },
+});
+
+const src = {
+  nodeType: 1, isConnected: true, tagName: "DIV", draggable: false, parentElement: null,
+  scrollIntoView: () => {}, getBoundingClientRect: () => ({ left: 40, top: 40, width: 20, height: 20 }),
+  contains(other) { return other === this; }, matches: () => false, closest: () => null, getAttribute: () => null,
+  dispatchEvent(ev) { events.push({ row: "src", type: ev.type }); return true; },
+};
+const delA = makeBtn("Row A", "https://app.example/delete/1", { left: 180, top: 40, width: 40, height: 20 });
+const delB = makeBtn("Row B", "https://app.example/delete/2", { left: 180, top: 40, width: 40, height: 20 });
+const delSameText = makeBtn("Row A", "https://app.example/delete/1", { left: 180, top: 40, width: 40, height: 20 });
+let activeDrop = delA;
+
+globalThis.__ucu = {
+  byId: new Map([[1, src]]),
+  action: (id) => ({ el: globalThis.__ucu.byId.get(id), still: () => null }),
+  watch: () => {},
+  seen: { last: 0 },
+  subject: (el) => el === src
+    ? { name: "Card", kind: "div", url: location.href, to: "", about: "", submit: "", submitTo: "" }
+    : { name: "Delete", kind: "button", url: location.href, to: el.toURL, about: el.rowName, submit: "", submitTo: "" },
+};
+globalThis.document = {
+  documentElement: src,
+  dispatchEvent(ev) { events.push({ row: "document", type: ev.type }); return true; },
+  elementFromPoint(x) { return x >= 150 ? activeDrop : src; },
+};
+
+// Case 1: Row A Delete swapped with Row B Delete (same name, different row/about and element).
+const sp = spotsOf("https://app.example", 1, 0, 150, 0, { x: 0.5, y: 0.5 }, { call: "c1" });
+if (sp.error || !sp.drop || sp.drop.name !== "Delete") {
+  console.error("BAD SPOTS:", JSON.stringify(sp));
+  process.exit(1);
+}
+const path = [{ x: 50, y: 50, at: 0 }, { x: 200, y: 50, at: 0.01 }];
+const res1 = await pressAlong("https://app.example", 1, path, 0.02, { drop: sp.drop }, { call: "c1" });
+if (res1.error !== "changed") {
+  console.error("CASE 1 SHOULD FAIL WITH CHANGED, GOT:", JSON.stringify(res1), "EVENTS:", JSON.stringify(events));
+  process.exit(1);
+}
+if (events.some((e) => e.row === "Row B" && (e.type === "mouseup" || e.type === "pointerup"))) {
+  console.error("ROW B RECEIVED UP EVENT:", JSON.stringify(events));
+  process.exit(1);
+}
+
+// Case 2: Different DOM node with identical name/about/to swapped in before pressAlong starts.
+activeDrop = delSameText;
+const res2 = await pressAlong("https://app.example", 1, path, 0.02, { drop: sp.drop }, { call: "c2" });
+if (res2.error !== "changed") {
+  console.error("CASE 2 DIFFERENT DOM ELEMENT SHOULD FAIL WITH CHANGED, GOT:", JSON.stringify(res2));
+  process.exit(1);
+}
+
+console.log("OK");
+process.exit(0);
+`
+	cmd := exec.Command(node, "--input-type=module", "-e", script, pageJS)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("same-name row swap check failed: %v\n%s", err, strings.TrimSpace(string(out)))
+	}
+}

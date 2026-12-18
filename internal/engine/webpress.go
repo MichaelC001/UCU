@@ -198,7 +198,20 @@ func needsDropConfirm(w webPress, expectTo, drop *browser.Subject) bool {
 	if w.to == 0 || w.dx != 0 || w.dy != 0 || expectTo == nil {
 		return true
 	}
-	return drop.Name != expectTo.Name || drop.URL != expectTo.URL
+	if drop.Name != expectTo.Name || drop.URL != expectTo.URL || drop.To != expectTo.To {
+		return true
+	}
+	return expectTo.About != nil && !sameOptString(drop.About, expectTo.About)
+}
+
+func sameOptString(a, b *string) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 func sameDrop(a, b *browser.Subject) bool {
@@ -208,7 +221,9 @@ func sameDrop(a, b *browser.Subject) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	return a.Name == b.Name && a.Kind == b.Kind && a.URL == b.URL
+	return a.Name == b.Name && a.Kind == b.Kind && a.URL == b.URL &&
+		a.To == b.To && a.Submit == b.Submit && a.SubmitTo == b.SubmitTo &&
+		a.DropID == b.DropID && sameOptString(a.About, b.About)
 }
 
 // webPressWindow presses through the browser's window: the tab is shown for the press and

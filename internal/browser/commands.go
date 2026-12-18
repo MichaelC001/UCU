@@ -94,6 +94,7 @@ type Subject struct {
 	About    *string `json:"about,omitempty"`
 	Submit   string  `json:"submit"`
 	SubmitTo string  `json:"submitTo"`
+	DropID   int     `json:"dropId,omitempty"` // per-document identity of the drop element resolved by spotsOf
 }
 
 // FrameSlot is how many numbers the elements of one document of a tab have: those of the

@@ -696,3 +696,39 @@ func TestWebDragConfirmsDropPointByOffset(t *testing.T) {
 		t.Fatalf("expected risky confirmation for drop point, got titles=%v", titles)
 	}
 }
+
+func TestSameDropDetectsRowTargetOrIdentityChange(t *testing.T) {
+	rowA, rowB := "Row A", "Row B"
+	base := &browser.Subject{
+		Name: "Delete", Kind: "button", URL: "https://shop.example/list",
+		To: "https://shop.example/del/1", About: &rowA, Submit: "Confirm", SubmitTo: "/del/1",
+	}
+	same := &browser.Subject{
+		Name: "Delete", Kind: "button", URL: "https://shop.example/list",
+		To: "https://shop.example/del/1", About: &rowA, Submit: "Confirm", SubmitTo: "/del/1",
+	}
+	if !sameDrop(base, same) {
+		t.Fatal("identical drop subjects should match")
+	}
+	diffRow := *same
+	diffRow.About = &rowB
+	if sameDrop(base, &diffRow) {
+		t.Fatal("same-name button in another row must not match")
+	}
+	diffTo := *same
+	diffTo.To = "https://shop.example/del/2"
+	if sameDrop(base, &diffTo) {
+		t.Fatal("same-name button with different target URL must not match")
+	}
+	diffSubmit := *same
+	diffSubmit.SubmitTo = "/del/2"
+	if sameDrop(base, &diffSubmit) {
+		t.Fatal("same-name button with different submit target must not match")
+	}
+	base.DropID, same.DropID = 1, 1
+	diffID := *same
+	diffID.DropID = 2
+	if sameDrop(base, &diffID) {
+		t.Fatal("different drop element identity must not match even with identical text")
+	}
+}

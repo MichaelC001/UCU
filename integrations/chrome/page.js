@@ -510,11 +510,19 @@ export function spotsOf(expectOrigin, from, to, dx, dy, part, ask) {
       if (!drop.name && target === hit) {
         for (let p = hit.parentElement; p && p.tagName !== "BODY" && p.tagName !== "HTML"; p = p.parentElement) {
           if (p.getAttribute?.("aria-label") || p.getAttribute?.("aria-labelledby") || p.getAttribute?.("title")) {
+            target = p;
             drop = __ucu.subject(p);
             break;
           }
         }
       }
+      const dropIds = (__ucu.dropIds ??= new WeakMap());
+      let dropId = dropIds.get(target);
+      if (!dropId) {
+        dropId = (__ucu.nextDropId = (__ucu.nextDropId ?? 0) + 1);
+        dropIds.set(target, dropId);
+      }
+      drop = { ...drop, dropId };
     }
   }
   return { from: start, to: dest, ...(end ? { toMid: b } : {}), drop, width: innerWidth, height: innerHeight };
@@ -540,17 +548,21 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
     for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(p.x, p.y)) && inner !== hit; ) hit = inner;
     if (!hit || hit.nodeType !== Node.ELEMENT_NODE) return null;
     const dropSel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"]';
-    const target = hit.closest?.(dropSel) ?? hit;
-    const sub = __ucu.subject(target);
+    let target = hit.closest?.(dropSel) ?? hit;
+    let sub = __ucu.subject(target);
     if (!sub.name && target === hit) {
       for (let node = hit.parentElement; node && node.tagName !== "BODY" && node.tagName !== "HTML"; node = node.parentElement) {
         if (node.getAttribute?.("aria-label") || node.getAttribute?.("aria-labelledby") || node.getAttribute?.("title")) {
-          return __ucu.subject(node);
+          target = node;
+          sub = __ucu.subject(node);
+          break;
         }
       }
     }
-    return sub;
+    const dropId = __ucu.dropIds?.get(target) ?? 0;
+    return { el: target, sub: { ...sub, dropId } };
   };
+  let initialDropEl = null;
   const checkDrop = () => {
     if (end?.to) {
       if (end.expect) {
@@ -564,9 +576,21 @@ export async function pressAlong(expectOrigin, number, path, up, end, ask) {
     }
     if (end?.drop && path.length > 0) {
       const now = dropAt(path.at(-1));
-      if (!now || now.name !== end.drop.name || now.kind !== end.drop.kind || now.url !== end.drop.url) {
+      if (!now) {
         return { error: "changed", message: "what the drag would drop onto has changed" };
       }
+      if (initialDropEl && now.el !== initialDropEl) {
+        return { error: "changed", message: "what the drag would drop onto has changed" };
+      }
+      if (end.drop.dropId && now.sub.dropId !== end.drop.dropId) {
+        return { error: "changed", message: "what the drag would drop onto has changed" };
+      }
+      for (const field of ["name", "kind", "url", "to", "about", "submit", "submitTo"]) {
+        if (end.drop[field] !== undefined && now.sub[field] !== end.drop[field]) {
+          return { error: "changed", message: "what the drag would drop onto has changed" };
+        }
+      }
+      if (!initialDropEl) initialDropEl = now.el;
     }
     return null;
   };
