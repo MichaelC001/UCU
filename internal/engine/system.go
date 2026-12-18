@@ -256,14 +256,14 @@ func (e *Engine) performAction(session string, a actionArgs) Result {
 	}
 	switch act := strings.TrimPrefix(a.Action, "AX"); act {
 	case "Press", "Confirm", "Pick":
-		if err := e.confirmRisky(session, t, "perform", shownName(*n)); err != nil {
+		if err := e.confirmRisky(session, t, "perform", shownName(*n), n, a.Action); err != nil {
 			return errorResult("%v", err)
 		}
 		if err := e.confirmPayment(session, t, n); err != nil {
 			return errorResult("%v", err)
 		}
 	default: // an action of the app's own says what it does by its name ("Delete")
-		if err := e.confirmRisky(session, t, "perform", act); err != nil {
+		if err := e.confirmRisky(session, t, "perform", act, n, a.Action); err != nil {
 			return errorResult("%v", err)
 		}
 	}
@@ -310,7 +310,7 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 		return errorResult("%v", err)
 	}
 	if len(path) > 0 {
-		if err := e.confirmRisky(session, t, "choose", path[len(path)-1]); err != nil {
+		if err := e.confirmRisky(session, t, "choose", path[len(path)-1], nil, strings.Join(path, " > ")); err != nil {
 			return errorResult("%v", err)
 		}
 	}
@@ -364,9 +364,12 @@ func (e *Engine) invokeMenuWindowless(session string, app platform.App, a menuAr
 		return errorResult("%v", err)
 	}
 	if len(path) > 0 {
-		if err := e.confirmRisky(session, target{app: app}, "choose", path[len(path)-1]); err != nil {
+		if err := e.confirmRisky(session, target{app: app}, "choose", path[len(path)-1], nil, strings.Join(path, " > ")); err != nil {
 			return errorResult("%v", err)
 		}
+	}
+	if e.ctl != nil {
+		e.ctl.InvalidateRisky(session, appPlace(app))
 	}
 	if !a.AllowFocusChange {
 		guardFocus(target{app: app})

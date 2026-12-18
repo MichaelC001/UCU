@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"runtime"
 	"strconv"
@@ -165,5 +166,57 @@ func TestOpenURLRejectsLocalFilesWithoutBrowser(t *testing.T) {
 				t.Errorf("local file %q (app %q) was not refused without a browser: %v", address, app, err)
 			}
 		}
+	}
+}
+
+// Approving "Send" for one email while away must not match a "Send" button in another email
+// window, another button in the same window, or the same window after its title changes.
+func TestDesktopRiskyConfirmScopesEachTarget(t *testing.T) {
+	ctl, rules := ruled(t)
+	rules(`{"allow":["*"]}`)
+	e := New(ctl)
+	var scopes []control.RiskyScope
+	was := askRisky
+	t.Cleanup(func() { askRisky = was })
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, _, _ string, scope control.RiskyScope, _ control.Aside) error {
+		scopes = append(scopes, scope)
+		return nil
+	}
+	app := platform.App{PID: 100, Name: "Mail", BundleID: "com.apple.mail", Path: "/System/Applications/Mail.app"}
+	winA := target{app: app, win: platform.Window{ID: 101, Title: "Draft A"}}
+	winARenamed := target{app: app, win: platform.Window{ID: 101, Title: "Draft B"}}
+	winB := target{app: app, win: platform.Window{ID: 102, Title: "Draft B"}}
+	btn1 := &platform.Node{ID: 14, Window: 101, Role: "AXButton", Label: "Send"}
+	btn2 := &platform.Node{ID: 29, Window: 101, Role: "AXButton", Label: "Send"}
+	btnB := &platform.Node{ID: 58, Window: 102, Role: "AXButton", Label: "Send"}
+
+	for _, call := range []struct {
+		t    target
+		node *platform.Node
+	}{
+		{winA, btn1},
+		{winB, btnB},
+		{winA, btn2},
+		{winARenamed, btn1},
+	} {
+		if err := e.confirmRisky("s1", call.t, "click", "Send", call.node, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]bool{}
+	for i, s := range scopes {
+		if len(s.Subjects) != 1 || s.Subjects[0] != "com.apple.mail" {
+			t.Errorf("call %d subjects = %v", i, s.Subjects)
+		}
+		if s.Place == "" || s.Key == "" {
+			t.Errorf("call %d empty scope: %+v", i, s)
+		}
+		if seen[s.Key] {
+			t.Fatalf("call %d collided with an earlier confirmation key: %q", i, s.Key)
+		}
+		seen[s.Key] = true
+	}
+	if scopes[0].Place == scopes[1].Place {
+		t.Errorf("different windows shared place %q", scopes[0].Place)
 	}
 }

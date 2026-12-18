@@ -283,7 +283,8 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 		button = d.accept
 		// What the click was agreed to for is not asked again; anything else it leads to is.
 		if h.asked != session || control.RiskyBeyond(h.agreed, d.text) {
-			if _, err := e.webAsk(session, at, d.text, fmt.Sprintf("accept %s in tab %d", d, id), tab.URL); err != nil {
+			scopeKey := fmt.Sprintf("dialog:%d\x00%d\x00%s\x00%s", id, d.window.ID, tab.URL, d.text)
+			if _, err := e.webAsk(session, at, d.text, fmt.Sprintf("accept %s in tab %d", d, id), scopeKey, tab.URL); err != nil {
 				return errorResult("%v", err)
 			}
 		}

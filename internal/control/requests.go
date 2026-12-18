@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image/png"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -142,12 +143,17 @@ type pending struct {
 	sys      *sysRequest // set when it is a dialog of the system's, not a prompt of ours
 	answered string      // the button pressed from outside, for a dialog of the system's
 	subject  string      // the app or site an approval is about: a rule the user makes may answer it
+	session  string      // the session that opened the prompt
+	subjects []string    // apps or sites that must stay allowed for non-approval prompts
+	place    string      // window or tab scope of a dangerous_action prompt
 }
 
 // prompt is a question for the user, on the Mac and to subscribers.
 type prompt struct {
 	kind, title, message, icon, session string
-	subject                             string  // an approval's app or site
+	subject                             string   // an approval's app or site
+	subjects                            []string // apps or sites that must stay allowed for non-approval prompts
+	place                               string   // window or tab scope of a dangerous_action prompt
 	badge, tint                         string  // the Mac's banner: the icon's corner, and a color for a warning
 	remoteBody                          string  // what subscribers read when it differs from the Mac's message
 	origin                              *Origin // who asked, when already known
@@ -201,7 +207,8 @@ func (c *Controller) open(p prompt) *pending {
 	if !shows { // its time runs from when it shows
 		expires = now.Add(connectedTimeout)
 	}
-	r := &pending{buttons: p.buttons, token: id, apply: p.apply, waiters: 1, done: make(chan struct{}), choice: -1, subject: p.subject}
+	r := &pending{buttons: p.buttons, token: id, apply: p.apply, waiters: 1, done: make(chan struct{}), choice: -1,
+		subject: p.subject, session: p.session, subjects: slices.Clone(p.subjects), place: p.place}
 	body := p.remoteBody
 	if body == "" {
 		body = p.message
@@ -319,6 +326,7 @@ func (c *Controller) await(ctx context.Context, r *pending, rejoined bool, what 
 		select {
 		case <-r.done:
 			if ctx.Err() != nil {
+				c.leave(r)
 				return errGone(what)
 			}
 			return nil
@@ -373,6 +381,7 @@ var (
 // Respond applies a subscriber's answer.
 func (c *Controller) Respond(a Answer) error {
 	c.mu.Lock()
+	c.reload() // a rule written to the file may have denied or revoked a confirmation's app
 	r := c.waiting[a.ID]
 	if r == nil || time.Now().After(r.req.ExpiresAt) {
 		c.mu.Unlock()
@@ -382,20 +391,32 @@ func (c *Controller) Respond(a Answer) error {
 		c.mu.Unlock()
 		return c.answerSystem(r, a)
 	}
+	if r.req.Kind != "app_access" && len(r.subjects) > 0 && !c.subjectsAllowed(r.session, r.subjects) {
+		token := r.token
+		ended := c.end(r, -1, "withdrawn")
+		c.mu.Unlock()
+		if ended {
+			c.banners.dismiss(token)
+		}
+		return ErrExpired
+	}
 	choice := -1
 	for i, b := range r.buttons {
 		if b.id == a.Action && !b.local {
 			choice = i
 		}
 	}
-	c.mu.Unlock()
 	if choice < 0 {
+		c.mu.Unlock()
 		return ErrInvalid
 	}
-	if !c.finish(r, choice, "answered") {
+	token := r.token
+	ended := c.end(r, choice, "answered")
+	c.mu.Unlock()
+	if !ended {
 		return ErrExpired // answered by someone else first
 	}
-	c.banners.dismiss(r.token)
+	c.banners.dismiss(token)
 	return nil
 }
 

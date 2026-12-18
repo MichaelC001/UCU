@@ -253,10 +253,10 @@ func TestNothingIsClickedOnceTheCallMayNotGoOn(t *testing.T) {
 func TestConfirmationIsForWhatIsDone(t *testing.T) {
 	ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": true}`)
 	var asked []string
-	defer func(was func(*control.Controller, context.Context, string, string, string, string, string, control.Aside) error) {
+	defer func(was func(*control.Controller, context.Context, string, string, string, string, string, control.RiskyScope, control.Aside) error) {
 		askRisky = was
 	}(askRisky)
-	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, what, _ string, _ control.Aside) error {
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, what, _ string, _ control.RiskyScope, _ control.Aside) error {
 		asked = append(asked, what)
 		return nil
 	}

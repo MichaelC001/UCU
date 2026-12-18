@@ -368,6 +368,9 @@ func (e *Engine) stillAllowed(session, id, name string) error {
 // and records the window so the result can say whether the action did anything.
 func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	e.acting()
+	if e.ctl != nil && opt.session != "" {
+		e.ctl.InvalidateRisky(opt.session, windowPlace(t), appPlace(t.app))
+	}
 	e.menus.touch(t.app.PID)
 	platform.KeysFor(t.app.PID, t.win.ID)
 	if !opt.takesFocus && !opt.keepsFront {

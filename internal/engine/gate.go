@@ -318,13 +318,68 @@ func (e *Engine) aside(session string, t target) control.Aside {
 	}
 }
 
+var webURLOf = platform.AXWebURL // a variable for tests
+
+func appPlace(app platform.App) string {
+	if id := appKey(app); id != "" {
+		return "app:" + id
+	}
+	return ""
+}
+
+func windowPlace(t target) string {
+	if id := appKey(t.app); id != "" {
+		if t.win.ID != 0 {
+			return fmt.Sprintf("app:%s:%d", id, t.win.ID)
+		}
+		return "app:" + id
+	}
+	return ""
+}
+
+func tabPlace(tabID int) string {
+	return fmt.Sprintf("tab:%d", tabID)
+}
+
+func riskyScope(t target, verb, label string, node *platform.Node, detail string) (string, control.RiskyScope) {
+	var subjects []string
+	if id := appKey(t.app); id != "" {
+		subjects = []string{id}
+	}
+	shown := clip(label, 40)
+	if verb == "choose" && detail != "" {
+		shown = clip(detail, 80)
+	}
+	what := fmt.Sprintf("%s %q", verb, shown)
+	if node != nil && node.ID != 0 {
+		what += fmt.Sprintf(", element %d", node.ID)
+	}
+	if t.win.ID != 0 {
+		what += fmt.Sprintf(" of window %d", t.win.ID)
+		if t.win.Title != "" {
+			what += fmt.Sprintf(" %q", clip(t.win.Title, 60))
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\x00%s\x00%s\x00%d\x00%s", verb, label, detail, t.win.ID, t.win.Title)
+	if node != nil {
+		page := ""
+		if node.Web {
+			page = webURLOf(t.app.PID, t.win.ID, node.ID)
+		}
+		fmt.Fprintf(&b, "\x00%d\x00%d\x00%s\x00%s\x00%s", node.ID, node.Window, node.Role, node.Sub, page)
+	}
+	return what, control.RiskyScope{Subjects: subjects, Key: b.String(), Place: windowPlace(t)}
+}
+
 // confirmRisky asks before a click, action or menu command whose label names something
 // hard to undo (delete, send, buy); the user has 2 seconds to cancel.
 // verb is "click", "press", "perform" or "choose" (a menu item).
-func (e *Engine) confirmRisky(session string, t target, verb, label string) error {
+func (e *Engine) confirmRisky(session string, t target, verb, label string, node *platform.Node, detail string) error {
 	if e.ctl == nil || !control.Risky(label) {
 		return nil
 	}
+	rawLabel := label
 	label = clip(label, 40)
 	var title string
 	app := platform.UserName(t.app.Path, t.app.Name)
@@ -338,7 +393,8 @@ func (e *Engine) confirmRisky(session string, t target, verb, label string) erro
 	case "choose":
 		title = l10n.F("About to choose “%[2]s” in %[1]s", app, label)
 	}
-	return e.goAhead(session, t, time.Now(), e.ctl.ConfirmRisky(e.ctx, session, e.clientOf(session), title, fmt.Sprintf("%s %q", verb, label), t.app.Path, e.aside(session, t)))
+	what, scope := riskyScope(t, verb, rawLabel, node, detail)
+	return e.goAhead(session, t, time.Now(), askRisky(e.ctl, e.ctx, session, e.clientOf(session), title, what, t.app.Path, scope, e.aside(session, t)))
 }
 
 // goAhead is heard for an action that had set its app aside for the answer, and has it again.
@@ -354,7 +410,7 @@ func (e *Engine) confirmPayment(session string, t target, n *platform.Node) erro
 	if e.ctl == nil || n == nil || !n.Web {
 		return nil
 	}
-	addr := platform.AXWebURL(t.app.PID, t.win.ID, n.ID)
+	addr := webURLOf(t.app.PID, t.win.ID, n.ID)
 	if !control.PaymentPage(addr) {
 		return nil
 	}
@@ -362,5 +418,9 @@ func (e *Engine) confirmPayment(session string, t target, n *platform.Node) erro
 	if u, err := url.Parse(addr); err == nil {
 		page = u.Host + u.Path
 	}
-	return e.goAhead(session, t, time.Now(), e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, e.aside(session, t)))
+	var subjects []string
+	if id := appKey(t.app); id != "" {
+		subjects = []string{id}
+	}
+	return e.goAhead(session, t, time.Now(), e.ctl.ConfirmPayment(e.ctx, session, e.clientOf(session), page, t.app.Path, subjects, e.aside(session, t)))
 }

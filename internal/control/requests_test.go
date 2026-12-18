@@ -32,8 +32,8 @@ func TestEndSession(t *testing.T) {
 	c := &Controller{
 		session:  map[string]bool{old + "|com.example.notes": true, now + "|com.example.notes": true},
 		declined: map[string]time.Time{old + "|com.example.mail": at},
-		payments: map[string]time.Time{"claude-code|" + old + "|shop.example/pay": at, "claude-code|" + now + "|shop.example/pay": at},
-		once:     map[string]time.Time{"risky|" + old + "|/Applications/Mail.app|click \"Delete\"": at},
+		payments: map[string]grant{"claude-code|" + old + "|shop.example/pay": {at: at, session: old}, "claude-code|" + now + "|shop.example/pay": {at: at, session: now}},
+		once:     map[string]grant{"risky|" + old + "|/Applications/Mail.app|click \"Delete\"": {at: at, session: old}},
 		callers:  map[string]int{old: 41, now: 42}, activity: map[string]activity{old: {}},
 	}
 	c.EndSession(old)

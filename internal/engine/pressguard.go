@@ -13,8 +13,9 @@ import (
 // does. A call may send many keys, and an earlier one may move the focus: "Tab space" pressed
 // "Delete" with a text field in focus as the call began (review of 2026-12-14).
 type pressGuard struct {
-	t      target
-	ask    func(label string) error // of the user, where the button's name calls for it
+	t       target
+	ask     func(label string) error        // of the user, where the button's name calls for it
+	askNode func(node *platform.Node) error // when set, passes the full focused button to confirmRisky
 	at     *platform.Node           // what has the focus, as last read
 	asked  string                   // the button last asked about
 	secure bool
@@ -64,7 +65,9 @@ const lookAgain = 200 * time.Millisecond
 
 // guardPresses is for the keys one call sends; focused is what has the focus now.
 func (e *Engine) guardPresses(session string, t target, focused *platform.Node) *pressGuard {
-	return &pressGuard{t: t, at: focused, read: time.Now(), ask: func(label string) error { return e.confirmRisky(session, t, "press", label) }}
+	return &pressGuard{t: t, at: focused, read: time.Now(),
+		ask:     func(label string) error { return e.confirmRisky(session, t, "press", label, nil, "") },
+		askNode: func(n *platform.Node) error { return e.confirmRisky(session, t, "press", n.Label, n, "") }}
 }
 
 // focusShows is how long a focus a key has moved may take to be told of.
@@ -170,7 +173,13 @@ func (g *pressGuard) prepare(code int) error {
 	}
 	name := fmt.Sprintf("%d/%d/%s/%s", n.Window, n.ID, n.Role, n.Label)
 	if name != g.asked {
-		if err := g.ask(n.Label); err != nil {
+		var err error
+		if g.askNode != nil {
+			err = g.askNode(n)
+		} else {
+			err = g.ask(n.Label)
+		}
+		if err != nil {
 			return err
 		}
 		g.asked, g.read = name, time.Time{} // the user may have taken their time

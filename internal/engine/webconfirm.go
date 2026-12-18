@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -45,12 +46,31 @@ func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, 
 	if about != "" {
 		what += fmt.Sprintf(" in %q", clip(about, 120))
 	}
-	agreed, err = e.webAsk(session, *at, name, what, tab.URL, is.URL)
+	scopeKey := fmt.Sprintf("tab:%d\x00%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
+		at.TabID, element, kind, at.DocumentID, name, is.URL, about, is.To, is.SubmitTo)
+	agreed, err = e.webAsk(session, *at, name, what, scopeKey, tab.URL, is.URL)
 	if !agreed.asked {
 		is.About = nil
 	}
 	at.Expect = &is
 	return agreed, err
+}
+
+func webSubjects(at browser.At) []string {
+	var out []string
+	add := func(raw string) {
+		if s, ok := siteOf(raw); ok {
+			id := control.SitePrefix + s.origin
+			if !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	add(at.ExpectOrigin)
+	for _, site := range at.Sites {
+		add(site)
+	}
+	return out
 }
 
 // again is whether an action that failed as its element had turned into something else is
@@ -64,23 +84,25 @@ var askRisky = (*control.Controller).ConfirmRisky // a variable for tests
 
 // webAsk asks for what is known: the name of what is to be clicked, "" for none, what that is
 // in the agent's words, and the addresses of the tab and of the document that is in.
-func (e *Engine) webAsk(session string, at browser.At, name, what string, addresses ...string) (agreed webAgreed, err error) {
+func (e *Engine) webAsk(session string, at browser.At, name, what, scopeKey string, addresses ...string) (agreed webAgreed, err error) {
 	if e.ctl == nil {
 		return agreed, nil
 	}
 	s, _ := siteOf(at.ExpectOrigin)
+	subjects := webSubjects(at)
 	client, badge := e.clientOf(session), e.browserPath(at.TabID)
 	if label, _ := webRisk(name, ""); label != "" {
 		agreed = webAgreed{true, name}
 		title := l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
-		if err := e.heard(time.Now(), askRisky(e.ctl, e.ctx, session, client, title, what, badge, nil)); err != nil {
+		scope := control.RiskyScope{Subjects: subjects, Key: scopeKey, Place: tabPlace(at.TabID)}
+		if err := e.heard(time.Now(), askRisky(e.ctl, e.ctx, session, client, title, what, badge, scope, nil)); err != nil {
 			return agreed, err
 		}
 	}
 	for _, address := range addresses {
 		if _, page := webRisk("", address); page != "" {
 			agreed.asked = true
-			return agreed, e.heard(time.Now(), e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, nil))
+			return agreed, e.heard(time.Now(), e.ctl.ConfirmPayment(e.ctx, session, client, page, badge, subjects, nil))
 		}
 	}
 	return agreed, nil

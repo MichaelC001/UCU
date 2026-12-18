@@ -45,6 +45,24 @@ var ErrPaused = errors.New("paused by the user: agents wait until they resume fr
 	platform.StatusArea + ". " +
 	"Tell the user what you were about to do and call again after they resume")
 
+// RiskyScope binds a one-time risky confirmation to the app or site that must stay allowed,
+// the exact action target it covers, and the window or tab whose changes invalidate it.
+type RiskyScope struct {
+	Subjects []string // apps or sites that must stay allowed
+	Key      string   // unclipped identity of the exact button, window/tab, title/URL or menu path
+	Place    string   // window or tab key: mutating it invalidates pending or unused grants
+}
+
+// grant is a time-limited approval kept for a session (one-time risky action or payment page).
+type grant struct {
+	at       time.Time
+	session  string
+	subjects []string
+	place    string
+}
+
+var userIdle = platform.UserIdleSeconds // a variable for tests
+
 // Controller applies the user's decisions to tool calls.
 type Controller struct {
 	mu          sync.Mutex
@@ -56,10 +74,10 @@ type Controller struct {
 	paused      bool
 	session     map[string]bool      // session|id allowed for that session
 	declined    map[string]time.Time // session|id the user turned down
-	payments    map[string]time.Time // session|page the user allowed
+	payments    map[string]grant     // session|page the user allowed
 	asking      map[string]*pending  // what is being asked, by what it is about
 	waiting     map[string]*pending  // the same, by request id
-	once        map[string]time.Time // a dangerous action the user allowed from afar
+	once        map[string]grant     // a dangerous action the user allowed from afar
 	handed      map[string]handed    // hand-offs the user answered between two calls
 	names       map[string]string    // subject's id -> app name, for the menu
 	subs        map[*Subscription]struct{}
@@ -93,8 +111,8 @@ type Hooks struct {
 func New() *Controller {
 	c := &Controller{
 		session: map[string]bool{}, declined: map[string]time.Time{},
-		payments: map[string]time.Time{}, asking: map[string]*pending{}, waiting: map[string]*pending{},
-		once: map[string]time.Time{}, handed: map[string]handed{}, names: map[string]string{}, subs: map[*Subscription]struct{}{}, callers: map[string]int{},
+		payments: map[string]grant{}, asking: map[string]*pending{}, waiting: map[string]*pending{},
+		once: map[string]grant{}, handed: map[string]handed{}, names: map[string]string{}, subs: map[*Subscription]struct{}{}, callers: map[string]int{},
 		dialogs: map[uint32]*sysSeen{}, hosted: map[uint32]*hostedRead{}, activity: map[string]activity{},
 	}
 	c.reload()
@@ -288,11 +306,58 @@ func (c *Controller) openApproval(session, client string, s Subject, key string)
 	})
 }
 
+// allowedLocked reports whether session may use id under current rules. c.mu is held.
+func (c *Controller) allowedLocked(session, id string) bool {
+	return c.cfg.allowed(id) || (c.session[session+"|"+id] && !c.cfg.denied(id))
+}
+
+// subjectsAllowed reports whether session may use every subject listed. c.mu is held.
+func (c *Controller) subjectsAllowed(session string, subjects []string) bool {
+	for _, id := range subjects {
+		if id != "" && !c.allowedLocked(session, id) {
+			return false
+		}
+	}
+	return true
+}
+
+// deniedErr explains that a subject was denied or had its approval revoked. c.mu is held.
+func (c *Controller) deniedErr(subjects []string) error {
+	for _, id := range subjects {
+		if name := c.names[id]; name != "" {
+			return fmt.Errorf("the user no longer lets agents use %s", name)
+		}
+	}
+	return errors.New("the user no longer lets agents use this app or site")
+}
+
 // settle answers the approvals still waiting that the settings now decide, as when the
 // user allows every website or a whole domain, or allows or denies an app, while its
-// banner is open: the banner closes and the calls go on or are refused. c.mu is held.
+// banner is open: the banner closes and the calls go on or are refused. Denying or revoking
+// an app or site also withdraws its open confirmation cards and drops stored grants.
+// c.mu is held.
 func (c *Controller) settle() {
+	// Denying an app or site drops session grants for it, so removing the deny rule later
+	// never revives an earlier session allowance.
+	maps.DeleteFunc(c.session, func(k string, _ bool) bool {
+		_, id, ok := strings.Cut(k, "|")
+		return ok && c.cfg.denied(id)
+	})
+	maps.DeleteFunc(c.once, func(_ string, g grant) bool {
+		return len(g.subjects) > 0 && !c.subjectsAllowed(g.session, g.subjects)
+	})
+	maps.DeleteFunc(c.payments, func(_ string, g grant) bool {
+		return len(g.subjects) > 0 && !c.subjectsAllowed(g.session, g.subjects)
+	})
 	for _, r := range c.waiting {
+		if r.req.Kind != "app_access" {
+			if len(r.subjects) > 0 && !c.subjectsAllowed(r.session, r.subjects) {
+				if c.end(r, -1, "withdrawn") {
+					c.banners.dismiss(r.token)
+				}
+			}
+			continue
+		}
 		var answer string
 		switch {
 		case r.subject == "":
@@ -320,13 +385,13 @@ func (c *Controller) EndSession(session string) {
 		parts := strings.Split(key, "|")
 		return slices.Contains(parts, session)
 	}
-	for _, m := range []map[string]time.Time{c.declined, c.payments, c.once} {
-		maps.DeleteFunc(m, func(k string, _ time.Time) bool { return mine(k) })
-	}
+	maps.DeleteFunc(c.declined, func(k string, _ time.Time) bool { return mine(k) })
+	maps.DeleteFunc(c.payments, func(k string, g grant) bool { return g.session == session || mine(k) })
+	maps.DeleteFunc(c.once, func(k string, g grant) bool { return g.session == session || mine(k) })
 	maps.DeleteFunc(c.session, func(k string, _ bool) bool { return mine(k) })
 	maps.DeleteFunc(c.handed, func(k string, _ handed) bool { return mine(k) })
-	for k, r := range c.asking { // a hand-off no call waits for at this moment: none will again
-		if strings.HasPrefix(k, handOffKey(session)) && r.waiters == 0 && c.end(r, -1, "withdrawn") {
+	for k, r := range c.asking { // a hand-off or away confirmation no call waits for at this moment: none will again
+		if (strings.HasPrefix(k, handOffKey(session)) || r.session == session && (r.req.Kind == "dangerous_action" || r.req.Kind == "payment")) && r.waiters == 0 && c.end(r, -1, "withdrawn") {
 			c.banners.dismiss(r.token)
 		}
 	}
@@ -340,7 +405,7 @@ func (c *Controller) Allowed(session, id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reload()
-	return c.cfg.allowed(id) || (c.session[session+"|"+id] && !c.cfg.denied(id))
+	return c.allowedLocked(session, id)
 }
 
 // Denied reports whether the user lets no agent use an app, whatever else they allowed.
@@ -382,18 +447,54 @@ func (c *Controller) waitAside(ctx context.Context, r *pending, rejoined bool, w
 	return back(), err
 }
 
+// InvalidateRisky drops unused one-time risky approvals and dangling away cards (no call
+// waiting) for a session's window or tab once another mutating action runs there: an
+// approval given before the window or tab changed must not apply to what is there now.
+func (c *Controller) InvalidateRisky(session string, places ...string) {
+	if session == "" || len(places) == 0 {
+		return
+	}
+	matches := func(p string) bool {
+		return p != "" && slices.Contains(places, p)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.once, func(_ string, g grant) bool {
+		return g.session == session && matches(g.place)
+	})
+	for _, r := range c.waiting {
+		if r.req.Kind == "dangerous_action" && r.session == session && r.waiters == 0 && matches(r.place) {
+			if c.end(r, -1, "withdrawn") {
+				c.banners.dismiss(r.token)
+			}
+		}
+	}
+}
+
 // ConfirmRisky shows what is about to happen (title, in the user's words; what, in the
 // agent's) with a 2-second countdown the user can cancel; the action goes ahead when the
 // countdown ends. Someone who has left cannot cancel in 2 seconds, so while they are away
 // and a subscriber may reach them it waits for an answer. A go-ahead lets the same action
-// of the same session in the same app through once, also when it came after the call
-// returned.
-func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, what, appPath string, aside Aside) error {
-	key := "risky|" + session + "|" + appPath + "|" + what
+// of the same session in the same app target through once, also when it came after the call
+// returned, unless the app/site was denied or the window/tab mutated meanwhile.
+func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, what, appPath string, scope RiskyScope, aside Aside) error {
+	scopeKey := scope.Key
+	if scopeKey == "" {
+		scopeKey = what
+	}
+	key := "risky|" + session + "|" + appPath + "|" + scopeKey
+	subjects := slices.Clone(scope.Subjects)
 	c.mu.Lock()
 	c.reload()
+	if len(subjects) > 0 && !c.subjectsAllowed(session, subjects) {
+		delete(c.once, key)
+		err := c.deniedErr(subjects)
+		c.mu.Unlock()
+		return err
+	}
 	on := c.cfg.confirmRisky()
-	allowed := time.Since(c.once[key]) < 10*time.Minute
+	g, had := c.once[key]
+	allowed := had && time.Since(g.at) < 10*time.Minute
 	delete(c.once, key)
 	c.mu.Unlock()
 	if !on || allowed {
@@ -403,25 +504,32 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 	// to know, the second needs the process chain.
 	var origin Origin
 	var env map[string]string
-	idle := platform.UserIdleSeconds() > awayAfter.Seconds()
+	idle := userIdle() > awayAfter.Seconds()
 	if idle {
 		origin, env = c.originFor(session)
 	}
 	c.mu.Lock()
+	c.reload()
+	if len(subjects) > 0 && !c.subjectsAllowed(session, subjects) {
+		err := c.deniedErr(subjects)
+		c.mu.Unlock()
+		return err
+	}
 	away := idle && c.covered(env)
 	var r *pending
 	rejoined := false
 	if away {
 		r, rejoined = c.ask(key, func() *pending {
 			return c.open(prompt{
-				kind: "dangerous_action", session: session, origin: &origin, env: env,
+				kind: "dangerous_action", session: session, subjects: subjects, place: scope.Place,
+				origin: &origin, env: env,
 				icon: "exclamationmark.triangle.fill", tint: "yellow", badge: appPath,
 				def: 1, timeout: 2 * time.Minute, outlives: true,
 				title: title, message: l10n.F("%s started this and is waiting for you.", Display(client)),
 				buttons: []button{{id: "cancel", label: l10n.T("Cancel")}, {id: "run", label: l10n.T("Go Ahead"), style: "destructive"}},
 				apply: func(choice int) {
-					if choice == 1 {
-						c.once[key] = time.Now()
+					if choice == 1 && (len(subjects) == 0 || c.subjectsAllowed(session, subjects)) {
+						c.once[key] = grant{at: time.Now(), session: session, subjects: subjects, place: scope.Place}
 					}
 				},
 			})
@@ -432,27 +540,58 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 	if away {
 		unchanged, err := c.waitAside(ctx, r, rejoined, what, aside)
 		if err != nil {
+			if ctx.Err() != nil {
+				c.mu.Lock()
+				if r.ended && r.choice == 1 && r.waiters <= 0 {
+					delete(c.once, key)
+				}
+				c.mu.Unlock()
+			}
 			return err
 		}
 		if r.choice == 1 {
 			// One go-ahead lets one action through: calls of one agent run side by side and
-			// may wait on the same question. A call whose app changed leaves it to its retry.
+			// may wait on the same question. If the app changed meanwhile, drop the approval
+			// too so a later action cannot silently consume it.
 			c.mu.Lock()
+			c.reload()
 			_, left := c.once[key]
-			if left && unchanged {
-				delete(c.once, key)
+			delete(c.once, key)
+			stillOK := len(subjects) == 0 || c.subjectsAllowed(session, subjects)
+			var derr error
+			if !stillOK {
+				derr = c.deniedErr(subjects)
 			}
 			c.mu.Unlock()
+			if !stillOK {
+				return derr
+			}
 			if !left || !unchanged {
 				return errChanged(what)
 			}
 			return nil
 		}
+		c.mu.Lock()
+		c.reload()
+		if len(subjects) > 0 && !c.subjectsAllowed(session, subjects) {
+			err := c.deniedErr(subjects)
+			c.mu.Unlock()
+			return err
+		}
+		c.mu.Unlock()
 	} else if c.countdown(promptSpec(title, l10n.F("%s started this. It goes ahead unless you cancel.", Display(client)),
 		"exclamationmark.triangle.fill", appPath, "yellow", []button{{label: l10n.T("Cancel")}, {label: l10n.T("Go Ahead Now")}}, 1, 2)) == 1 {
 		if ctx.Err() != nil {
 			return errGone(what)
 		}
+		c.mu.Lock()
+		c.reload()
+		if len(subjects) > 0 && !c.subjectsAllowed(session, subjects) {
+			err := c.deniedErr(subjects)
+			c.mu.Unlock()
+			return err
+		}
+		c.mu.Unlock()
 		return nil
 	}
 	if c.Paused() {
@@ -469,25 +608,33 @@ func (c *Controller) countdown(spec platform.PromptSpec) int {
 }
 
 // ConfirmPayment asks before acting on a checkout or payment page. It does not go ahead
-// by itself; an allowed page stays allowed for this session for 10 minutes.
-func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, appPath string, aside Aside) error {
+// by itself; an allowed page stays allowed for this session for 10 minutes unless its app
+// or site is denied or revoked.
+func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, appPath string, subjects []string, aside Aside) error {
 	key := client + "|" + session + "|" + page
+	subs := slices.Clone(subjects)
 	c.mu.Lock()
 	c.reload()
-	if !c.cfg.confirmRisky() || time.Since(c.payments[key]) < 10*time.Minute {
+	if len(subs) > 0 && !c.subjectsAllowed(session, subs) {
+		delete(c.payments, key)
+		err := c.deniedErr(subs)
+		c.mu.Unlock()
+		return err
+	}
+	if !c.cfg.confirmRisky() || time.Since(c.payments[key].at) < 10*time.Minute {
 		c.mu.Unlock()
 		return nil
 	}
 	r, rejoined := c.ask(key, func() *pending {
 		return c.open(prompt{
-			kind: "payment", session: session, icon: "creditcard.fill", tint: "yellow", badge: appPath,
+			kind: "payment", session: session, subjects: subs, icon: "creditcard.fill", tint: "yellow", badge: appPath,
 			def: 1, timeout: 2 * time.Minute, outlives: true,
 			title:   l10n.F("%s is on a payment page", Display(client)),
 			message: page + "\n" + l10n.T("If you allow it, it can keep clicking and typing on this page for 10 minutes."),
 			buttons: []button{{id: "block", label: l10n.T("Block")}, {id: "allow", label: l10n.T("Allow"), style: "primary"}},
 			apply: func(choice int) {
-				if choice == 1 {
-					c.payments[key] = time.Now()
+				if choice == 1 && (len(subs) == 0 || c.subjectsAllowed(session, subs)) {
+					c.payments[key] = grant{at: time.Now(), session: session, subjects: subs}
 				}
 			},
 		})
@@ -499,11 +646,28 @@ func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, 
 		return err
 	}
 	if r.choice == 1 {
+		c.mu.Lock()
+		c.reload()
+		if len(subs) > 0 && !c.subjectsAllowed(session, subs) {
+			delete(c.payments, key)
+			err := c.deniedErr(subs)
+			c.mu.Unlock()
+			return err
+		}
+		c.mu.Unlock()
 		if !unchanged { // the page stays allowed: the retry goes ahead
 			return errChanged(what)
 		}
 		return nil
 	}
+	c.mu.Lock()
+	c.reload()
+	if len(subs) > 0 && !c.subjectsAllowed(session, subs) {
+		err := c.deniedErr(subs)
+		c.mu.Unlock()
+		return err
+	}
+	c.mu.Unlock()
 	if c.Paused() {
 		return ErrPaused
 	}
