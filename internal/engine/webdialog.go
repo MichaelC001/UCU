@@ -283,7 +283,11 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 		button = d.accept
 		// What the click was agreed to for is not asked again; anything else it leads to is.
 		if h.asked != session || control.RiskyBeyond(h.agreed, d.text) {
-			scopeKey := fmt.Sprintf("dialog:%d\x00%d\x00%s\x00%s", id, d.window.ID, tab.URL, d.text)
+			textKey := ""
+			if a.Text != nil {
+				textKey = textDigest(*a.Text)
+			}
+			scopeKey := fmt.Sprintf("dialog:%d\x00%d\x00%s\x00%s\x00%s", id, d.window.ID, tab.URL, d.text, textKey)
 			if _, err := e.webAsk(session, at, d.text, fmt.Sprintf("accept %s in tab %d", d, id), scopeKey, tab.URL); err != nil {
 				return errorResult("%v", err)
 			}
@@ -293,6 +297,9 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 		return errorResult("action must be accept or dismiss")
 	}
 
+	if e.ctl != nil {
+		e.ctl.InvalidateRisky(tabPlace(id))
+	}
 	in := platform.Target{PID: pid, Window: d.window.ID, Before: func() error { return e.dialogStands(session, id, origin, d) }}
 	letBe, before := e.guardBrowser(tab)
 	if a.Text != nil && d.field != nil && button.ID == d.accept.ID {

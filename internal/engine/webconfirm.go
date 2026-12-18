@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"slices"
@@ -11,6 +13,11 @@ import (
 	"ucu/internal/control"
 	"ucu/internal/l10n"
 )
+
+func textDigest(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
 
 // webAgreed is what the user was asked about one action: whether at all, and the label of what
 // is hard to undo, "" for none.
@@ -25,7 +32,7 @@ type webAgreed struct {
 // looks like checkout or payment. What was judged goes with the command (At.Expect). Should
 // the page have made another thing of the element by then, it is judged anew (again), unless
 // the user was asked: their answer is for the element as they saw it, in its row, on that page.
-func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, element int, kind webAction) (agreed webAgreed, err error) {
+func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, element int, kind webAction, detail string) (agreed webAgreed, err error) {
 	is, err := e.web(session).Subject(*at, element)
 	if err != nil {
 		return agreed, err
@@ -46,8 +53,8 @@ func (e *Engine) webConfirm(session string, at *browser.At, tab browser.TabNow, 
 	if about != "" {
 		what += fmt.Sprintf(" in %q", clip(about, 120))
 	}
-	scopeKey := fmt.Sprintf("tab:%d\x00%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
-		at.TabID, element, kind, at.DocumentID, name, is.URL, about, is.To, is.SubmitTo)
+	scopeKey := fmt.Sprintf("tab:%d\x00%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s",
+		at.TabID, element, kind, at.DocumentID, name, is.URL, about, is.To, is.SubmitTo, detail)
 	agreed, err = e.webAsk(session, *at, name, what, scopeKey, tab.URL, is.URL)
 	if !agreed.asked {
 		is.About = nil

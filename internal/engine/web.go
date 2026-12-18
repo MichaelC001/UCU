@@ -161,6 +161,7 @@ const (
 type webStep struct {
 	tab, element flexInt
 	kind         webAction
+	text         string // for webType, bound into actSubmit risky approval scope
 	goes         string // for webNavigate, the address
 	// act does it and says what was done. failed tells that the page did not take it, which
 	// note then says; the page is read either way.
@@ -192,7 +193,11 @@ func (e *Engine) webAct(session string, s webStep) Result {
 	var done webDone
 	for try := 1; ; try++ {
 		if s.kind != actScroll {
-			if agreed, err = e.webConfirm(session, &at, tab, int(s.element), s.kind); err != nil {
+			detail := ""
+			if s.kind == actSubmit {
+				detail = textDigest(s.text)
+			}
+			if agreed, err = e.webConfirm(session, &at, tab, int(s.element), s.kind, detail); err != nil {
 				return e.webFailed(err)
 			}
 		}
@@ -200,7 +205,7 @@ func (e *Engine) webAct(session string, s webStep) Result {
 		var before *browserWindows
 		letBe, before = e.guardBrowser(tab)
 		if e.ctl != nil && s.kind != actScroll {
-			e.ctl.InvalidateRisky(session, tabPlace(at.TabID))
+			e.ctl.InvalidateRisky(tabPlace(at.TabID))
 		}
 		done, err = s.act(e.webWatching(session, before), at)
 		if !agreed.again(err, at.Expect, try) {
@@ -436,7 +441,7 @@ func (e *Engine) webType(session string, a webTypeArgs) Result {
 	if a.Submit {
 		kind = actSubmit
 	}
-	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: kind, act: func(web browser.Calls, at browser.At) (webDone, error) {
+	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: kind, text: a.Text, act: func(web browser.Calls, at browser.At) (webDone, error) {
 		settle := 0
 		if !a.Submit {
 			settle = e.webSettle(30)
@@ -572,7 +577,7 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 	}
 	at.Sites = []string{target}
 	if e.ctl != nil {
-		e.ctl.InvalidateRisky(session, tabPlace(at.TabID))
+		e.ctl.InvalidateRisky(tabPlace(at.TabID))
 	}
 	letBe, before := e.guardBrowser(tab)
 	went, err := e.webWatching(session, before).Navigate(at, a.URL)
@@ -634,7 +639,7 @@ func (e *Engine) webClose(session string, a webCloseArgs) Result {
 	e.unshow(shownBy(session, false), at.TabID)
 	e.unshow(shownBy(session, true), at.TabID)
 	if e.ctl != nil {
-		e.ctl.InvalidateRisky(session, tabPlace(at.TabID))
+		e.ctl.InvalidateRisky(tabPlace(at.TabID))
 	}
 	letBe, before := e.guardBrowser(tab)
 	if err := e.webWatching(session, before).Close(at); err != nil {

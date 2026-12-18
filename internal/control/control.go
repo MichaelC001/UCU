@@ -448,11 +448,12 @@ func (c *Controller) waitAside(ctx context.Context, r *pending, rejoined bool, w
 	return back(), err
 }
 
-// InvalidateRisky drops unused one-time risky approvals and dangling away cards (no call
-// waiting) for a session's window or tab once another mutating action runs there: an
-// approval given before the window or tab changed must not apply to what is there now.
-func (c *Controller) InvalidateRisky(session string, places ...string) {
-	if session == "" || len(places) == 0 {
+// InvalidateRisky drops unused one-time risky approvals and withdraws any open risky card
+// (waiting or dangling, across every session) for a window or tab once any mutating action
+// runs there: an approval asked or given before the window or tab changed must not apply to
+// what is there now.
+func (c *Controller) InvalidateRisky(places ...string) {
+	if len(places) == 0 {
 		return
 	}
 	matches := func(p string) bool {
@@ -461,10 +462,11 @@ func (c *Controller) InvalidateRisky(session string, places ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	maps.DeleteFunc(c.once, func(_ string, g grant) bool {
-		return g.session == session && matches(g.place)
+		return matches(g.place)
 	})
 	for _, r := range c.waiting {
-		if r.req.Kind == "dangerous_action" && r.session == session && r.waiters == 0 && matches(r.place) {
+		if r.req.Kind == "dangerous_action" && matches(r.place) {
+			r.mutated = true
 			if c.end(r, -1, "withdrawn") {
 				c.banners.dismiss(r.token)
 			}
@@ -574,12 +576,16 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 		}
 		c.mu.Lock()
 		c.reload()
+		mutated := r.mutated
 		if len(subjects) > 0 && !c.subjectsAllowed(session, subjects) {
 			err := c.deniedErr(subjects)
 			c.mu.Unlock()
 			return err
 		}
 		c.mu.Unlock()
+		if mutated {
+			return errChanged(what)
+		}
 	} else if c.countdown(promptSpec(title, l10n.F("%s started this. It goes ahead unless you cancel.", Display(client)),
 		"exclamationmark.triangle.fill", appPath, "yellow", []button{{label: l10n.T("Cancel")}, {label: l10n.T("Go Ahead Now")}}, 1, 2)) == 1 {
 		if ctx.Err() != nil {
@@ -587,12 +593,16 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 		}
 		c.mu.Lock()
 		c.reload()
+		mutated := r.mutated
 		if len(subjects) > 0 && !c.subjectsAllowed(session, subjects) {
 			err := c.deniedErr(subjects)
 			c.mu.Unlock()
 			return err
 		}
 		c.mu.Unlock()
+		if mutated {
+			return errChanged(what)
+		}
 		return nil
 	}
 	if c.Paused() {
@@ -609,11 +619,13 @@ func (c *Controller) countdown(spec platform.PromptSpec) int {
 }
 
 // ConfirmPayment asks before acting on a checkout or payment page. It does not go ahead
-// by itself; an allowed page stays allowed for this session for 10 minutes unless its app
-// or site is denied or revoked.
+// by itself; an allowed page stays allowed for this session in the same app/site scope for
+// 10 minutes unless its app or site is denied or revoked.
 func (c *Controller) ConfirmPayment(ctx context.Context, session, client, page, appPath string, subjects []string, aside Aside) error {
-	key := client + "|" + session + "|" + page
 	subs := slices.Clone(subjects)
+	sorted := slices.Clone(subs)
+	slices.Sort(sorted)
+	key := client + "|" + session + "|" + appPath + "|" + strings.Join(sorted, ",") + "|" + page
 	c.mu.Lock()
 	c.reload()
 	if len(subs) > 0 && !c.subjectsAllowed(session, subs) {

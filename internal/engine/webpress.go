@@ -84,11 +84,15 @@ func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
 	var pressed browser.Pressed
 	hidden := false
 	for try := 1; ; try++ {
-		if agreed, err = e.webConfirm(session, &at, tab, w.from, actClick); err != nil {
+		detail := fmt.Sprintf("press:%d:%g:%g:%g", w.to, w.dx, w.dy, w.opts.hold)
+		if agreed, err = e.webConfirm(session, &at, tab, w.from, actClick, detail); err != nil {
 			return e.webFailed(err)
 		}
 		var before *browserWindows
 		letBe, before = e.guardBrowser(tab)
+		if e.ctl != nil {
+			e.ctl.InvalidateRisky(tabPlace(at.TabID))
+		}
 		web := e.webWatching(session, before)
 		if w.mode == modePage {
 			pressed, hidden, err = e.webPressPage(web, session, at, w)

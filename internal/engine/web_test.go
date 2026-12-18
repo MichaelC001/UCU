@@ -526,3 +526,71 @@ func TestDialogInheritsNoAgreement(t *testing.T) {
 		t.Errorf("a site not agreed to is quoted: %s", r.Text)
 	}
 }
+
+// Retrying browser_type(submit=true) with different text on the same tab, URL, field, and
+// Send button must produce a different risky confirmation key so an approval for text A
+// cannot send text B; long press / drag in a tab also invalidates pending risky approvals.
+func TestWebSubmitBindsTextAndPressInvalidatesRisky(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:https://mail.example"], "confirm_risky": true}`)
+	var scopes []control.RiskyScope
+	was := askRisky
+	t.Cleanup(func() { askRisky = was })
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, _, _ string, scope control.RiskyScope, _ control.Aside) error {
+		scopes = append(scopes, scope)
+		return nil
+	}
+	e := New(ctl)
+	e.cursor = false
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tab":
+			return map[string]any{"tabId": 5, "url": "https://mail.example/compose", "origin": "https://mail.example"}
+		case "name":
+			return map[string]any{"name": "Message", "url": "https://mail.example/compose", "submit": "Send"}
+		case "spots":
+			return map[string]any{"width": 800, "height": 600, "from": map[string]any{"x": 100, "y": 100}, "to": map[string]any{"x": 100, "y": 100}}
+		case "snapshot":
+			return map[string]any{"mode": "full"}
+		}
+		return map[string]any{"done": true, "same": true, "submitted": true}
+	})
+
+	if r := e.webType("s1", webTypeArgs{TabID: 5, Element: 2, Text: "message A", Submit: true}); r.IsError {
+		t.Fatalf("submit A: %s", r.Text)
+	}
+	if r := e.webType("s1", webTypeArgs{TabID: 5, Element: 2, Text: "message B", Submit: true}); r.IsError {
+		t.Fatalf("submit B: %s", r.Text)
+	}
+	if len(scopes) != 2 || scopes[0].Key == scopes[1].Key {
+		t.Fatalf("different submitted texts shared risky key: %+v", scopes)
+	}
+	if strings.Contains(scopes[0].Key, "message A") || strings.Contains(scopes[1].Key, "message B") {
+		t.Fatalf("raw typed text leaked into risky key: %q", scopes[0].Key)
+	}
+
+	// Different drag/press destinations on a risky button produce distinct scopes bound to tab:5.
+	var elemName = "Message"
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tab":
+			return map[string]any{"tabId": 5, "url": "https://mail.example/compose", "origin": "https://mail.example"}
+		case "name":
+			return map[string]any{"name": elemName, "url": "https://mail.example/compose", "submit": "Send"}
+		case "spots":
+			return map[string]any{"width": 800, "height": 600, "from": map[string]any{"x": 100, "y": 100}, "to": map[string]any{"x": 200, "y": 200}}
+		case "snapshot":
+			return map[string]any{"mode": "full"}
+		}
+		return map[string]any{"done": true, "same": true, "submitted": true}
+	})
+	elemName = "Send"
+	if r := e.webDrag("s2", webDragArgs{TabID: 5, Element: 2, ToElement: 8}); r.IsError {
+		t.Fatalf("drag to 8: %s", r.Text)
+	}
+	if r := e.webDrag("s2", webDragArgs{TabID: 5, Element: 2, ToElement: 9}); r.IsError {
+		t.Fatalf("drag to 9: %s", r.Text)
+	}
+	if len(scopes) != 4 || scopes[2].Place != "tab:5" || scopes[2].Key == scopes[3].Key {
+		t.Fatalf("drag scopes = %+v, want distinct keys on tab:5", scopes[2:])
+	}
+}

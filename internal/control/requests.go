@@ -146,6 +146,7 @@ type pending struct {
 	session  string      // the session that opened the prompt
 	subjects []string    // apps or sites that must stay allowed for non-approval prompts
 	place    string      // window or tab scope of a dangerous_action prompt
+	mutated  bool        // withdrawn because the window or tab mutated while waiting
 }
 
 // prompt is a question for the user, on the Mac and to subscribers.

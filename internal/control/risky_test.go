@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -165,19 +166,106 @@ func TestRiskyApprovalScopedToSingleAction(t *testing.T) {
 	}
 	nextEventOf(t, sub, "request.closed")
 
-	// A mutating action on Email 1's window invalidates the unused approval even for the same button.
-	c.InvalidateRisky("s1", email1.Place)
+	// A mutating action on Email 1's window (even from another session) invalidates the unused
+	// approval for the same button and withdraws open cards (whether waiting or dangling).
+	c.InvalidateRisky(email1.Place)
 	if err := c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send” in Mail", `click "Send"`, "/Applications/Mail.app", email1, nil); err == nil {
 		t.Fatal("approval survived a mutating action on the same window")
 	}
 	ev4 := nextEventOf(t, sub, "request.opened")
 	b.next(t)
 	// A mutating action also withdraws an open dangling card (waiters == 0).
-	c.InvalidateRisky("s1", email1.Place)
+	c.InvalidateRisky(email1.Place)
 	closed := nextEventOf(t, sub, "request.closed")
 	if closed.ID != ev4.Request.ID || closed.Reason != "withdrawn" {
 		t.Fatalf("mutating window did not withdraw dangling card: %+v", closed)
 	}
+}
+
+// A mutating action on a tab or window while another call (even from a different session,
+// with aside == nil like web tools) is actively waiting on a dangerous_action card must
+// immediately withdraw that card and stop the waiting call from going ahead.
+func TestMutationWithdrawsWaitingRiskyCardAcrossSessions(t *testing.T) {
+	b := fakeBanners(t)
+	oldIdle := userIdle
+	userIdle = func() float64 { return awayAfter.Seconds() + 30 }
+	t.Cleanup(func() { userIdle = oldIdle })
+
+	c := New()
+	const siteID = "site:https://mail.example"
+	c.statusAction("allow", siteID)
+	sub := c.Subscribe(nil)
+	defer c.Unsubscribe(sub)
+	nextEventOf(t, sub, "snapshot")
+
+	scope := RiskyScope{Subjects: []string{siteID}, Key: "tab:5\x0014\x00Send", Place: "tab:5"}
+	done := make(chan error, 1)
+	go func() {
+		done <- c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send”", `click "Send"`, "/Applications/Chrome.app", scope, nil)
+	}()
+	opened := nextEventOf(t, sub, "request.opened")
+	banner := b.next(t)
+
+	// Another call mutates tab 5 while s1 is actively waiting on the card.
+	c.InvalidateRisky("tab:5")
+
+	closed := nextEventOf(t, sub, "request.closed")
+	if closed.ID != opened.Request.ID || closed.Reason != "withdrawn" {
+		t.Fatalf("closed = %+v, want withdrawn for %s", closed, opened.Request.ID)
+	}
+	if !b.isHidden(banner) {
+		t.Fatal("banner stayed open after tab mutated")
+	}
+	if err := c.Respond(Answer{ID: opened.Request.ID, Action: "run"}); err != ErrExpired {
+		t.Fatalf("late approval after mutation returned %v, want ErrExpired", err)
+	}
+	err := returned(t, done, "waiting risky call after tab mutation")
+	if err == nil {
+		t.Fatal("waiting risky call went ahead after tab mutated")
+	}
+	if !strings.Contains(err.Error(), "another call used the app") {
+		t.Fatalf("unexpected error after mutation: %v", err)
+	}
+}
+
+// Approving a checkout page in one app must not carry over to the same URL in another app.
+func TestPaymentApprovalScopedToApp(t *testing.T) {
+	b := fakeBanners(t)
+	oldIdle, oldWait := userIdle, callWait
+	userIdle = func() float64 { return awayAfter.Seconds() + 30 }
+	callWait = 50 * time.Millisecond
+	t.Cleanup(func() { userIdle, callWait = oldIdle, oldWait })
+
+	c := New()
+	const appA, appB = "com.example.browserA", "com.example.browserB"
+	c.statusAction("allow", appA)
+	c.statusAction("allow", appB)
+	sub := c.Subscribe(nil)
+	defer c.Unsubscribe(sub)
+	nextEventOf(t, sub, "snapshot")
+
+	if err := c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/A.app", []string{appA}, nil); err == nil {
+		t.Fatal("first payment call did not wait for user")
+	}
+	ev := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	if err := c.Respond(Answer{ID: ev.Request.ID, Action: "allow"}); err != nil {
+		t.Fatalf("respond: %v", err)
+	}
+	nextEventOf(t, sub, "request.closed")
+
+	// Same app reuses the 10-minute payment grant.
+	if err := c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/A.app", []string{appA}, nil); err != nil {
+		t.Fatalf("same app payment call failed: %v", err)
+	}
+	// Different app with the same checkout URL must ask again.
+	if err := c.ConfirmPayment(context.Background(), "s1", "test", "shop.example/checkout", "/Applications/B.app", []string{appB}, nil); err == nil {
+		t.Fatal("payment approval from app A leaked into app B")
+	}
+	evB := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	_ = c.Respond(Answer{ID: evB.Request.ID, Action: "block"})
+	nextEventOf(t, sub, "request.closed")
 }
 
 // When another call used the app while the user was deciding (!unchanged), the approval must
