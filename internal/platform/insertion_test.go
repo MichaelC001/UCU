@@ -5,8 +5,8 @@ import "testing"
 // A page moved the focus to its next field as this one got it, and the text that stands
 // before the caret there, with the labels, was written into this one (2026-12-13).
 func TestInsertionTakesNoTextOfAnotherField(t *testing.T) {
-	if got := withInsertion("", "抢焦点输入框别处输入框 ", "", "", "甲乙丙"); got != "甲乙丙" {
-		t.Errorf("into an empty field: %q", got)
+	if head, tail, fits := aroundSelection("", "抢焦点输入框别处输入框 ", "", ""); !fits || head+"甲乙丙"+tail != "甲乙丙" {
+		t.Errorf("into an empty field: %q %q %v", head, tail, fits)
 	}
 	if _, _, fits := aroundSelection("甲乙", "抢焦点输入框别处输入框 ", "", ""); fits {
 		t.Error("the caret of another field passes for one in this field")
@@ -29,8 +29,9 @@ func TestInsertionLeavesNoPlaceholder(t *testing.T) {
 		{"甲乙丙\n", "甲", "乙", "丙\n", "丁", "甲丁丙\n"},           // a selection, and the field's own last line break
 		{"a\uFFFCb", "a\uFFFC", "", "b", "c", "a\uFFFCcb"}, // the field's own
 	} {
-		if got := withInsertion(c.value, c.before, c.selected, c.after, c.text); got != c.want {
-			t.Errorf("value %q, %q[%q]%q + %q: %q, want %q", c.value, c.before, c.selected, c.after, c.text, got, c.want)
+		head, tail, fits := aroundSelection(c.value, c.before, c.selected, c.after)
+		if !fits || head+c.text+tail != c.want {
+			t.Errorf("value %q, %q[%q]%q + %q: fits=%v got=%q, want %q", c.value, c.before, c.selected, c.after, c.text, fits, head+c.text+tail, c.want)
 		}
 	}
 }

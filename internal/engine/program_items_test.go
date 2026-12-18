@@ -116,7 +116,7 @@ func TestFillOnWindows(t *testing.T) {
 		{"type_text", "set_value 1 new,click 1,press_key 0 " + sk + "+a,type_text 1 new", false},
 		{"", "set_value 1 new,click 1,press_key 0 " + sk + "+a,type_text 1 new,set_value 1 new", true},
 	} {
-		w := inFakePC(t, platform.Node{Role: "AXTextField", Label: "Name", Value: "old", TextInput: true, Focused: true})
+		w := inFakePC(t, platform.Node{Role: "AXTextField", Label: "Name", Value: "old", TextInput: true, Focused: false})
 		w.after = func(tool string, id int) {
 			if tool == c.takes {
 				w.set(id, "new")

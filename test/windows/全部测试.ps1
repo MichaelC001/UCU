@@ -3,8 +3,6 @@
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File 全部测试.ps1 -VSCode <Code.exe> -Sublime <sublime_text.exe> -Godot <Godot 的 exe>
 param([string]$VSCode, [string]$Sublime, [string]$Godot, [string]$Only = '.')
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-# Known not to pass in the first version, TODO.md says why.
-$known = @('TestGodotInBackground')
 $needs = @{ TestCodeEditorInBackground = $VSCode; TestSublimeTextInBackground = $Sublime; TestGodotInBackground = $Godot }
 foreach ($p in $VSCode, $Sublime, $Godot) {
     if ($p -and -not (Test-Path -LiteralPath $p)) { Write-Host "找不到 $p"; exit 2 }
@@ -32,13 +30,17 @@ function Invoke-Program($program, $arguments) {
     @{ Ok = $ended -and $p.ExitCode -eq 0; Lines = $lines }
 }
 
-$count = @{ '通过' = 0; '跳过' = 0; '已知' = 0; '没通过' = 0 }
+$count = @{ '通过' = 0; '跳过' = 0; '没通过' = 0 }
 $failed = @()
 foreach ($name in '系统', '记录', '操作') {
     $program = Join-Path $work "$name.exe"
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "$name.exe") -Destination $program -Force -ErrorAction Stop
-    $tests = @((Invoke-Program $program '-test.list=.').Lines | Where-Object { $_ -cmatch '^Test' -and $_ -match $Only })
-    if (-not $tests) { Write-Host "$name.exe 没有列出测试"; $count['没通过']++; continue }
+    $list = Invoke-Program $program '-test.list=.'
+    if (-not $list.Ok) { Write-Host "$name.exe 列出测试失败"; $count['没通过']++; continue }
+    $all = @($list.Lines | Where-Object { $_ -cmatch '^Test' })
+    if (-not $all) { Write-Host "$name.exe 没有列出测试"; $count['没通过']++; continue }
+    $tests = @($all | Where-Object { $_ -match $Only })
+    if (-not $tests) { Remove-Item -LiteralPath $program -Force -ErrorAction SilentlyContinue; continue }
     foreach ($test in $tests) {
         $again = ''
         if ($needs.ContainsKey($test) -and -not $needs[$test]) {
@@ -53,7 +55,6 @@ foreach ($name in '系统', '记录', '操作') {
             if (-not $run.Ok) { $state = '没通过' }
             elseif ($run.Lines -match "^--- SKIP: $test ") { $state = '跳过' }
             else { $state = '通过' }
-            if ($state -eq '没通过' -and $known -contains $test) { $state = '已知' }
             if ($state -eq '通过' -and $try -eq 2) { $again = '（第二遍才通过）' }
         }
         $count[$state]++
@@ -67,7 +68,7 @@ foreach ($name in '系统', '记录', '操作') {
 }
 Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
 Write-Host ''
-Write-Host ("通过 {0}，跳过 {1}，已知 {2}，没通过 {3}" -f $count['通过'], $count['跳过'], $count['已知'], $count['没通过'])
+Write-Host ("通过 {0}，跳过 {1}，没通过 {2}" -f $count['通过'], $count['跳过'], $count['没通过'])
 if ($failed) { Write-Host ('没通过的：' + ($failed -join '、')) }
 Write-Host "完整输出：$log"
 exit [int]($count['没通过'] -gt 0)

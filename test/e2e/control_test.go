@@ -363,19 +363,43 @@ func TestParallel(t *testing.T) {
 }
 
 // resumeUsersUCU: the user's own UCU (if installed and running) also heard the shortcut.
-// It is resumed through the user's own command, which matches that daemon, never
-// through the binary under test, which would replace it.
+// It is resumed through the exact running daemon's binary so it matches that daemon
+// without replacing it, even when the user installed UCU.app without linking the CLI.
 func resumeUsersUCU() {
 	home, _ := os.UserHomeDir()
-	cli := filepath.Join(home, ".local", "bin", identity.Command)
 	config, _ := os.UserConfigDir()
-	if _, err := os.Stat(filepath.Join(config, identity.BundleID, "ucu.sock")); err != nil {
+	dir := filepath.Join(config, identity.BundleID)
+	if _, err := os.Stat(filepath.Join(dir, "ucu.sock")); err != nil {
 		return
 	}
-	if _, err := os.Stat(cli); err != nil {
+	var bin string
+	if b, err := os.ReadFile(filepath.Join(dir, "ucu.lock")); err == nil {
+		if pid := strings.TrimSpace(string(b)); pid != "" {
+			if out, err := exec.Command("ps", "-p", pid, "-o", "comm=").Output(); err == nil {
+				if p := strings.TrimSpace(string(out)); p != "" {
+					if _, err := os.Stat(p); err == nil {
+						bin = p
+					}
+				}
+			}
+		}
+	}
+	if bin == "" {
+		for _, cand := range []string{
+			"/Applications/UCU.app/Contents/MacOS/ucu",
+			filepath.Join(home, "Applications", "UCU.app", "Contents", "MacOS", "ucu"),
+			filepath.Join(home, ".local", "bin", identity.Command),
+		} {
+			if _, err := os.Stat(cand); err == nil {
+				bin = cand
+				break
+			}
+		}
+	}
+	if bin == "" {
 		return
 	}
-	cmd := exec.Command(cli, "resume")
+	cmd := exec.Command(bin, "resume")
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "UCU_HOME=") {
 			cmd.Env = append(cmd.Env, kv)

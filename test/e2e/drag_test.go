@@ -245,7 +245,7 @@ func TestBrowserPressModes(t *testing.T) {
 	if tl := tabLine(t, "modesuser"); !strings.Contains(tl, "the tab the user is looking at") {
 		t.Errorf("the user's tab is shown again: %s", tl)
 	}
-	assertUndisturbed(t, since, nil, nil)
+	assertUndisturbed(t, since, []int{chrome.Process.Pid}, nil)
 
 	callWhenIdle(t, "browser_drag", map[string]any{"tab_id": tab, "element": webElement(t, page, "button", "Handle"), "dx": 150, "mode": "foreground", "path": "human"})
 	eventually(t, "the slider took the real pointer", func() bool { return events.find("modes", "slider", nil) })

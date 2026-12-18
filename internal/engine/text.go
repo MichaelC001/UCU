@@ -355,6 +355,11 @@ func insertText(t target, n *platform.Node, text string) (how string, shown bool
 	if relays(n) {
 		return "text key events", false, typeRelayed(f, text)
 	}
+	return writePlainLines(f, t, n, text)
+}
+
+func writePlainLines(f textField, t target, n *platform.Node, text string) (how string, shown bool, err error) {
+	pid, wid := t.app.PID, t.win.ID
 	method, shown := "accessibility value", true
 	for i, line := range strings.Split(text, "\n") {
 		if i > 0 {
