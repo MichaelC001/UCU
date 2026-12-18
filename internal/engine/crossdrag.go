@@ -44,6 +44,7 @@ var (
 	crossKeyboardIn     = platform.KeyboardIn
 	crossUserFront      = userFront
 	crossRestore        = func(f front) { f.restore() }
+	crossLockFront      = func(e *Engine) (func(), error) { return e.lockFront() }
 )
 
 func (a dragArgs) isCrossWindow() bool {
@@ -136,6 +137,27 @@ func pointInRect(x, y, rx, ry, rw, rh float64) bool {
 	return x >= rx && y >= ry && x < rx+rw && y < ry+rh
 }
 
+// visiblePointInWindow keeps (x, y) when it already lies inside w. When an element extends
+// past its window (such as a wide File Explorer Details row whose center sits past the right
+// edge while its filename on the left is visible), it picks the center of the visible
+// intersection instead of rejecting the drag (Windows 11, 2026-12-18).
+func visiblePointInWindow(n *platform.Node, w platform.Window, x, y float64) (float64, float64, bool) {
+	if pointInRect(x, y, w.X, w.Y, w.W, w.H) {
+		return x, y, true
+	}
+	if n == nil || n.W <= 0 || n.H <= 0 {
+		return x, y, false
+	}
+	ix0 := math.Max(n.X, w.X+4)
+	iy0 := math.Max(n.Y, w.Y+4)
+	ix1 := math.Min(n.X+n.W, w.X+w.W-4)
+	iy1 := math.Min(n.Y+n.H, w.Y+w.H-4)
+	if ix1-ix0 < 4 || iy1-iy0 < 4 {
+		return x, y, false
+	}
+	return (ix0 + ix1) / 2, (iy0 + iy1) / 2, true
+}
+
 func (e *Engine) crossDrag(session string, a dragArgs) Result {
 	o, flags, err := a.options()
 	if err != nil {
@@ -166,6 +188,9 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 	if err != nil {
 		return errorResult("drag start: %v", err)
 	}
+	if !src.win.Onscreen || platform.AXWindowMinimized(src.app.PID, src.win.ID) {
+		return errorResult("drag start: window %d of %s is minimized or off-screen; restore it first with manage_window", src.win.ID, src.app.Name)
+	}
 	x1, y1, fromNode, err := resolvePoint(src, pointArgs{Element: a.FromElement, Target: a.FromTarget, X: a.FromX, Y: a.FromY}, false)
 	if err == nil && a.FromElement == 0 && strings.TrimSpace(a.FromTarget) == "" && (a.FromX == nil || a.FromY == nil) {
 		err = errors.New("pass from_element, from_target, or from_x and from_y")
@@ -173,7 +198,8 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 	if err != nil {
 		return errorResult("drag start: %v", err)
 	}
-	if !pointInRect(x1, y1, src.win.X, src.win.Y, src.win.W, src.win.H) {
+	var ok bool
+	if x1, y1, ok = visiblePointInWindow(fromNode, src.win, x1, y1); !ok {
 		return errorResult("drag start point (%.0f,%.0f) is outside the window of %s (scroll the element into view first); nothing was sent", x1, y1, src.app.Name)
 	}
 
@@ -215,6 +241,9 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 		if err != nil {
 			return errorResult("drag end: %v", err)
 		}
+		if !dst.win.Onscreen || platform.AXWindowMinimized(dst.app.PID, dst.win.ID) {
+			return errorResult("drag end: window %d of %s is minimized or off-screen; restore it first with manage_window", dst.win.ID, dst.app.Name)
+		}
 		x2, y2, toNode, err = resolvePoint(dst, pointArgs{Element: a.ToElement, Target: a.ToTarget, X: a.ToX, Y: a.ToY}, false)
 		if err == nil && a.ToElement == 0 && strings.TrimSpace(a.ToTarget) == "" && (a.ToX == nil || a.ToY == nil) {
 			err = errors.New("pass to_element, to_target, or to_x and to_y")
@@ -222,7 +251,8 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 		if err != nil {
 			return errorResult("drag end: %v", err)
 		}
-		if !pointInRect(x2, y2, dst.win.X, dst.win.Y, dst.win.W, dst.win.H) {
+		var dstOK bool
+		if x2, y2, dstOK = visiblePointInWindow(toNode, dst.win, x2, y2); !dstOK {
 			return errorResult("drag end point (%.0f,%.0f) is outside the window of %s (scroll the element into view first); nothing was sent", x2, y2, dst.app.Name)
 		}
 		dstLabel = fmt.Sprintf("%s in %s", describe(toNode, dst, x2, y2), dst.app.Name)
@@ -350,7 +380,7 @@ func (e *Engine) runCrossDrag(
 	if err := crossAdminHolds(); err != nil {
 		return err
 	}
-	letGo, err := e.lockFront()
+	letGo, err := crossLockFront(e)
 	if err != nil {
 		return err
 	}

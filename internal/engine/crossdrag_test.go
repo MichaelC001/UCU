@@ -172,6 +172,7 @@ func TestCrossDragRunChecksAndCancellation(t *testing.T) {
 	origWinThere := windowThere
 	origWinApart := windowApart
 	origInterrupted := interrupted
+	origLockFront := crossLockFront
 	t.Cleanup(func() {
 		crossActivate = origActivate
 		crossPointIn = origPointIn
@@ -189,6 +190,7 @@ func TestCrossDragRunChecksAndCancellation(t *testing.T) {
 		crossKeyboardIn = origKBIn
 		crossUserFront = origUserFront
 		crossRestore = origRestore
+		crossLockFront = origLockFront
 		placePointer = origPlace
 		keyboardStays = origKBStays
 		windowThere = origWinThere
@@ -220,6 +222,7 @@ func TestCrossDragRunChecksAndCancellation(t *testing.T) {
 	crossKeyboardIn = func(pid int, wid uint32) bool { return pid == 100 }
 	crossUserFront = func(int) front { return front{pid: 999, window: 9} }
 	crossRestore = func(f front) { restoredPID = f.pid }
+	crossLockFront = func(*Engine) (func(), error) { return func() {}, nil }
 	placePointer = func(x, y float64) {}
 	keyboardStays = func(pid int, wid uint32) bool { return true }
 	windowThere = func(x, y float64) uint32 {
@@ -283,5 +286,30 @@ func TestCrossDragRunChecksAndCancellation(t *testing.T) {
 	}
 	if (dragArgs{}).isCrossWindow() {
 		t.Error("plain drag should not be cross-window")
+	}
+}
+
+func TestVisiblePointInWindow(t *testing.T) {
+	w := platform.Window{X: 40, Y: 60, W: 640, H: 520, Onscreen: true}
+	// 1. Center already inside window stays unchanged.
+	nIn := &platform.Node{X: 100, Y: 100, W: 80, H: 40}
+	if x, y, ok := visiblePointInWindow(nIn, w, 140, 120); !ok || x != 140 || y != 120 {
+		t.Fatalf("inside point changed: (%g,%g) ok=%v", x, y, ok)
+	}
+	// 2. Wide File Explorer row whose geometric center (1065) lies past right edge (680)
+	// picks the center of its visible slice inside the window.
+	nWide := &platform.Node{X: 350, Y: 400, W: 1430, H: 38}
+	x, y, ok := visiblePointInWindow(nWide, w, 1065, 419)
+	if !ok || !pointInRect(x, y, w.X, w.Y, w.W, w.H) || x < 350 || x > 680 {
+		t.Fatalf("wide row should clamp to visible slice: (%g,%g) ok=%v", x, y, ok)
+	}
+	// 3. Element completely outside window is rejected.
+	nOut := &platform.Node{X: 800, Y: 400, W: 100, H: 30}
+	if _, _, ok := visiblePointInWindow(nOut, w, 850, 415); ok {
+		t.Error("completely outside element should be rejected")
+	}
+	// 4. Bare coordinates outside window (no node) are rejected.
+	if _, _, ok := visiblePointInWindow(nil, w, 1065, 419); ok {
+		t.Error("bare coordinates outside window should be rejected")
 	}
 }

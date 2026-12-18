@@ -72,15 +72,33 @@ func TestCrossWindowDragOnWindows(t *testing.T) {
 	}) {
 		t.Fatalf("Explorer window for %s did not open", folder)
 	}
-	t.Cleanup(func() { _ = platform.AXWindow(expPID, expWin, "close", 0, 0, 0, 0) })
+	wasExp := windowSize(expPID, expWin)
+	t.Cleanup(func() {
+		_ = platform.AXWindow(expPID, expWin, "resize", 0, 0, wasExp.W, wasExp.H)
+		_ = platform.AXWindow(expPID, expWin, "close", 0, 0, 0, 0)
+	})
+	if platform.AXWindowMinimized(expPID, expWin) {
+		_ = platform.AXWindow(expPID, expWin, "unminimize", 0, 0, 0, 0)
+		within(3*time.Second, func() bool { return !platform.AXWindowMinimized(expPID, expWin) })
+	}
+	screenW, screenH := 1920.0, 1080.0
+	if screens, serr := platform.Screens(); serr == nil && len(screens) > 0 {
+		screenW, screenH = screens[0].W, screens[0].H
+	}
+	expW := min(1150.0, screenW*0.44)
+	expH := min(860.0, screenH*0.55)
 	_ = platform.AXWindow(expPID, expWin, "move", 40, 60, 0, 0)
-	_ = platform.AXWindow(expPID, expWin, "resize", 0, 0, 640, 520)
+	_ = platform.AXWindow(expPID, expWin, "resize", 0, 0, expW, expH)
+	time.Sleep(250 * time.Millisecond)
 
+	dropX := expW + 120
 	drop := showForm(t, dropFormScript, "ucu drop target", "-X", "760", "-Y", "80")
+	_ = platform.AXWindow(drop.pid, drop.window, "move", dropX, 80, 0, 0)
 	user := startForm(t)
-	_ = platform.AXWindow(user.pid, user.window, "move", 80, 620, 0, 0)
+	_ = platform.AXWindow(user.pid, user.window, "move", 80, min(expH+100, screenH-420), 0, 0)
 	bringFront(t, user.pid, user.window)
-	platform.WarpMouse(160, 680)
+	userWin := windowSize(user.pid, user.window)
+	platform.WarpMouse(userWin.X+100, userWin.Y+100)
 	time.Sleep(1200 * time.Millisecond) // satisfy user idle before foreground drag
 
 	// Find the file item in Explorer.
@@ -149,7 +167,8 @@ func TestCrossWindowDragOnWindows(t *testing.T) {
 	}
 
 	// Covered destination must be refused before pressing.
-	_ = platform.AXWindow(expPID, expWin, "move", 720, 60, 0, 0)
+	dropWin := windowSize(drop.pid, drop.window)
+	_ = platform.AXWindow(expPID, expWin, "move", max(0.0, dropWin.X-40), max(0.0, dropWin.Y-20), 0, 0)
 	time.Sleep(1200 * time.Millisecond)
 	res2 := e.Call("test", "test", "drag", raw)
 	t.Logf("covered destination result (isErr=%v): %s", res2.IsError, res2.Text)
