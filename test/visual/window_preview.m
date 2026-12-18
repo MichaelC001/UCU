@@ -37,11 +37,11 @@ static void makeState(void) {
         site(@"example.com", @"site:*.example.com", YES, @"example.com"), site(@"mail.example.com", @"site:mail.example.com", NO, @"example.com"),
         site(@"bank.example.net", @"site:bank.example.net", NO, @"example.net"), site(@"github.com", @"site:github.com", YES, @"github.com")];
     NSString *preview = NSProcessInfo.processInfo.environment[@"UCU_PREVIEW_EXTENSION"];
-    NSDictionary *extension = @{@"state": @"Extension Connected"};
+    NSDictionary *extension = @{@"state": T(@"Extension Connected")};
     if ([preview isEqualToString:@"install"])
-        extension = @{@"state": @"Not Installed", @"button": @"Install", @"action": @"install"};
+        extension = @{@"state": T(@"Not Installed"), @"button": T(@"Install"), @"action": @"install"};
     else if ([preview isEqualToString:@"refresh"])
-        extension = @{@"state": @"Needs Refresh", @"button": @"Refresh", @"action": @"refresh"};
+        extension = @{@"state": T(@"Needs Refresh"), @"button": T(@"Refresh"), @"action": @"refresh"};
     NSDictionary *j = @{
         @"extension": extension,
         @"paused": @NO, @"confirm": @YES, @"needs_input_monitoring": @NO, @"all_sites": @NO, @"version": @UCU_VERSION,

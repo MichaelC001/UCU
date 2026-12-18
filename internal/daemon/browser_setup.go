@@ -14,6 +14,7 @@ import (
 	"ucu/internal/agents"
 	"ucu/internal/browser"
 	"ucu/internal/fileutil"
+	"ucu/internal/l10n"
 	"ucu/internal/platform"
 )
 
@@ -83,7 +84,7 @@ func (d *daemon) extensionView() (platform.ExtensionView, extensionTarget) {
 	busy, failed := d.browserSetup.cancel != nil, d.browserSetup.failed
 	d.browserSetup.mu.Unlock()
 	if busy {
-		return platform.ExtensionView{State: "Setting Up…", Button: "Cancel", Action: "cancel"}, extensionTarget{}
+		return platform.ExtensionView{State: l10n.T("Setting Up…"), Button: l10n.T("Cancel"), Action: "cancel"}, extensionTarget{}
 	}
 	links := d.eng.Browser.SetupLinks()
 	var ready, outdated bool
@@ -92,26 +93,26 @@ func (d *daemon) extensionView() (platform.ExtensionView, extensionTarget) {
 		outdated = outdated || link.NeedsReload
 	}
 	if ready && !outdated {
-		return platform.ExtensionView{State: "Extension Connected"}, extensionTarget{}
+		return platform.ExtensionView{State: l10n.T("Extension Connected")}, extensionTarget{}
 	}
 	target := extensionBrowser(links)
 	switch {
 	case outdated, target.installed && target.running:
-		view = platform.ExtensionView{State: "Needs Refresh", Button: "Refresh", Action: "refresh"}
+		view = platform.ExtensionView{State: l10n.T("Needs Refresh"), Button: l10n.T("Refresh"), Action: "refresh"}
 	case target.installed:
-		return platform.ExtensionView{State: "Not Connected", Button: "Open Browser", Action: "launch"}, target
+		return platform.ExtensionView{State: l10n.T("Not Connected"), Button: l10n.T("Open Browser"), Action: "launch"}, target
 	case ready:
-		return platform.ExtensionView{State: "Extension Connected"}, target
+		return platform.ExtensionView{State: l10n.T("Extension Connected")}, target
 	default:
-		view = platform.ExtensionView{State: "Not Installed", Button: "Install", Action: "install"}
+		view = platform.ExtensionView{State: l10n.T("Not Installed"), Button: l10n.T("Install"), Action: "install"}
 	}
 	if target.App == "" {
 		return platform.ExtensionView{State: view.State}, target
 	}
 	if failed || view.Action == "install" && (d.ctl.Paused() || len(agents.BrowserInstallers()) == 0) {
-		view.Button, view.Action = "Open Extensions", "manual"
+		view.Button, view.Action = l10n.T("Open Extensions"), "manual"
 		if failed {
-			view.State = "Setup Incomplete"
+			view.State = l10n.T("Setup Incomplete")
 		}
 	}
 	return view, target

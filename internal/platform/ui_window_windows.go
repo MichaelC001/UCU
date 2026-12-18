@@ -321,11 +321,11 @@ func integrationsSection(st uiState) {
 func extensionRow(st uiState) {
 	extension := st.Extension
 	if extension.State == "" {
-		extension.State = "Checking Extension…"
+		extension.State = tr("Checking Extension…")
 	}
-	formRow(func() { rowSymbol("puzzlepiece.extension") }, tr("Browser Extension"), tr(extension.State), func() {
+	formRow(func() { rowSymbol("puzzlepiece.extension") }, tr("Browser Extension"), extension.State, func() {
 		if extension.Button != "" {
-			label := tr(extension.Button)
+			label := extension.Button
 			ui.Button(label).Label(label).OnClick(func() { uiSend("extension_setup", extension.Action) })
 		}
 	})
