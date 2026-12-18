@@ -19,3 +19,6 @@ func KeepDrawn(wid uint32) (release func()) {
 
 // DrawPages is for a window KeepDrawn holds, before a picture of it: nothing more on a Mac.
 func DrawPages(wid uint32) {}
+
+// HoldOrder is for Windows, where a browser may raise its other windows as it makes one.
+func HoldOrder(pid int) (restore func()) { return func() {} }
