@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,11 +32,17 @@ func callAs(client, session, tool string, args map[string]any) (string, bool) {
 // The button is named in English and found in whichever language the panel shows.
 func answer(t *testing.T, button string) string {
 	t.Helper()
-	var b []byte
+	var pid int
 	var err error
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		if b, err = os.ReadFile(filepath.Join(home, "ucu.lock")); err == nil && len(b) > 0 {
-			break
+		var b []byte
+		if b, err = os.ReadFile(filepath.Join(home, "ucu.lock")); err == nil {
+			// ucu.lock is kept on disk after `ucu stop`, so skip a stale PID left by an
+			// earlier test's stopped daemon and wait until the new daemon is actually running.
+			if p, perr := strconv.Atoi(strings.TrimSpace(string(b))); perr == nil && p > 0 && syscall.Kill(p, 0) == nil {
+				pid = p
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("daemon pid: %v", err)
@@ -43,7 +50,7 @@ func answer(t *testing.T, button string) string {
 	}
 	press := filepath.Join(fixtureApp("UcuPress", "press.swift"), "Contents/MacOS/UcuPress")
 	titles := strings.Join(uiTexts(button), "|")
-	out, err := exec.Command(press, strings.TrimSpace(string(b)), titles, strings.Join(uiTexts("More Options"), "|"), "15").CombinedOutput()
+	out, err := exec.Command(press, strconv.Itoa(pid), titles, strings.Join(uiTexts("More Options"), "|"), "15").CombinedOutput()
 	if err != nil {
 		t.Fatalf("pressing %q on the prompt: %v %s", button, err, out)
 	}
