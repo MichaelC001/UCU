@@ -43,8 +43,18 @@ func (c *Controller) answerSystem(r *pending, a Answer) (AnswerResult, error) {
 		outcome, sent = fillUnknown, false
 	}
 	var now platform.SysDialog
+	stillThere := false
 	if outcome == fillRejected {
 		now = c.currentDialog(d) // reads it again, so not under c.mu
+	} else if outcome == fillUnknown && sent {
+		if d.Hosted {
+			if cur, st := rereadHostedDialog(c, d); st == hostedShown {
+				now, stillThere = cur, true
+			}
+		} else if cur, there := findSystemDialog(d); there {
+			cur.Unread = false
+			now, stillThere = cur, true
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -73,16 +83,25 @@ func (c *Controller) answerSystem(r *pending, a Answer) (AnswerResult, error) {
 		return AnswerResult{Action: r.answered}, nil
 	case fillCancelled, fillUnknown:
 		// Never save or delete rules when verification was not confirmed.
-		s.claimed = time.Now()
+		res := AnswerResult{Action: r.answered}
 		if a.Action == "always" {
 			saveErr := errors.New("password acceptance could not be confirmed, so it was not saved")
 			if outcome == fillCancelled {
 				saveErr = errors.New("dialog closed without verification, so password was not saved")
 			}
 			r.answered, r.saveErr = "password", saveErr
-			return AnswerResult{Action: "password", SaveError: saveErr.Error()}, nil
+			res = AnswerResult{Action: "password", SaveError: saveErr.Error()}
 		}
-		return AnswerResult{Action: r.answered}, nil
+		if outcome == fillUnknown && stillThere {
+			r.answered = ""
+			s.dialog = now
+			if !r.ended {
+				c.refreshCard(r, false)
+			}
+			return res, nil
+		}
+		s.claimed = time.Now()
+		return res, nil
 	case fillRejected: // not retried here: filling wrong again could lock the account
 		r.answered = ""
 		sr.rejects++
@@ -113,6 +132,7 @@ var (
 	fillSystemInput   = platform.FillSystemDialog
 	pressSystemButton = platform.PressSystemDialog
 	fillWaitDeadline  = 15 * time.Second
+	fillStartTimeout  = 2 * time.Second
 )
 
 // pressed presses a button, on the dialog as it is now. A dialog that closes at once can
@@ -253,8 +273,10 @@ func (c *Controller) fillDialog(d platform.SysDialog, press, password string) (o
 			since = time.Now()
 		case busy:
 			sawBusy = true
-		case sawBusy || time.Since(since) > 2*time.Second:
+		case sawBusy:
 			return fillRejected, true
+		case time.Since(since) > fillStartTimeout:
+			return fillUnknown, true
 		}
 		step := 200 * time.Millisecond
 		if !sawBusy && time.Since(since) < time.Second {

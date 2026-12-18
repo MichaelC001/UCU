@@ -1,6 +1,7 @@
 package control
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -317,5 +318,151 @@ func TestHostedAndMultiRejectedDialogsOmitAlwaysAllow(t *testing.T) {
 		if a.ID == "always" {
 			t.Fatalf("dialog after 2 rejections must not offer always action: %+v", rRetry.sys.acts)
 		}
+	}
+}
+
+func TestPasswordVerificationTimeoutReturnsUnknown(t *testing.T) {
+	origFind, origFill, origPress := findSystemDialog, fillSystemInput, pressSystemButton
+	origStart, origDeadline := fillStartTimeout, fillWaitDeadline
+	origWait, origMaxWait, origStep, origGone, origReread := hostedOutcomeWait, hostedOutcomeMaxWait, hostedOutcomeStep, hostedGoneWait, rereadHostedDialog
+	t.Cleanup(func() {
+		findSystemDialog, fillSystemInput, pressSystemButton = origFind, origFill, origPress
+		fillStartTimeout, fillWaitDeadline = origStart, origDeadline
+		hostedOutcomeWait, hostedOutcomeMaxWait, hostedOutcomeStep, hostedGoneWait, rereadHostedDialog = origWait, origMaxWait, origStep, origGone, origReread
+	})
+	fillSystemInput = func(platform.SysDialog, string) error { return nil }
+	pressSystemButton = func(platform.SysDialog, string) error { return nil }
+	fillStartTimeout = 80 * time.Millisecond
+	fillWaitDeadline = 400 * time.Millisecond
+
+	base := platform.SysDialog{
+		Window: 50, Owner: "SecurityAgent", Secure: true,
+		Buttons: []platform.SysButton{{Title: "Cancel", Enabled: true}, {Title: "OK", Enabled: true}},
+	}
+	c := &Controller{}
+
+	// Never observing buttons grey out before the start timeout must be fillUnknown (not fillRejected),
+	// so auto-fill does not wipe saved rules on a timeout.
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) { return base, true }
+	if got, sent := c.fillDialog(base, "OK", "secret"); !sent || got != fillUnknown {
+		t.Fatalf("no-busy start timeout: got (%d, %v), want (fillUnknown=%d, true)", got, sent, fillUnknown)
+	}
+
+	// Verify autoFill keeps existing rules and password intact when verification times out.
+	origGet, origSet, origDel := keychainGet, keychainSet, keychainDelete
+	t.Cleanup(func() { keychainGet, keychainSet, keychainDelete = origGet, origSet, origDel })
+	t.Setenv("UCU_HOME", t.TempDir())
+	vault := map[string]string{
+		vaultName("password"): "secret",
+		vaultName("rules"):    `[{"path":"/usr/bin/tool","text":"prompt"}]`,
+	}
+	keychainGet = func(item string) (string, bool, error) { v, ok := vault[item]; return v, ok, nil }
+	keychainSet = func(item, val string) error { vault[item] = val; return nil }
+	keychainDelete = func(item string) error { delete(vault, item); return nil }
+	autoCtrl := &Controller{waiting: map[string]*pending{}, dialogs: map[uint32]*sysSeen{}}
+	autoCtrl.autoFill(&sysSeen{dialog: base, path: "/usr/bin/tool"})
+	if vault[vaultName("password")] != "secret" || vault[vaultName("rules")] == "" {
+		t.Fatalf("autoFill deleted saved rules/password on verification timeout: %+v", vault)
+	}
+
+	// A hosted dialog that ends in hostedUnread at the max-wait timeout must return fillUnknown.
+	hostedOutcomeWait = 40 * time.Millisecond
+	hostedOutcomeMaxWait = 90 * time.Millisecond
+	hostedOutcomeStep = 15 * time.Millisecond
+	hostedGoneWait = 200 * time.Millisecond
+	polls := 0
+	rereadHostedDialog = func(_ *Controller, d platform.SysDialog) (platform.SysDialog, hostedState) {
+		polls++
+		if polls == 1 {
+			return d, hostedShown
+		}
+		return d, hostedUnread
+	}
+	if got := c.hostedOutcome(platform.SysDialog{Window: 51, Hosted: true}); got != fillUnknown {
+		t.Fatalf("hosted unread timeout: got %d, want fillUnknown=%d", got, fillUnknown)
+	}
+}
+
+func TestAddRuleFailureRestoresOrDeletesPasswordAndReportsError(t *testing.T) {
+	origGet, origSet, origDel := keychainGet, keychainSet, keychainDelete
+	origFind, origFill, origPress := findSystemDialog, fillSystemInput, pressSystemButton
+	t.Cleanup(func() {
+		keychainGet, keychainSet, keychainDelete = origGet, origSet, origDel
+		findSystemDialog, fillSystemInput, pressSystemButton = origFind, origFill, origPress
+	})
+	t.Setenv("UCU_HOME", t.TempDir())
+
+	store := map[string]string{}
+	failRules := true
+	keychainGet = func(item string) (string, bool, error) {
+		v, ok := store[item]
+		return v, ok, nil
+	}
+	keychainSet = func(item, val string) error {
+		if failRules && item == vaultName("rules") {
+			return errors.New("keychain rules write failed")
+		}
+		store[item] = val
+		return nil
+	}
+	keychainDelete = func(item string) error {
+		delete(store, item)
+		return nil
+	}
+
+	// Case 1: first save fails when writing rules — the newly written password must be deleted.
+	c := &Controller{}
+	if err := c.addRule(Rule{Path: "/usr/bin/tool", Text: "prompt"}, "new-pass"); err == nil {
+		t.Fatal("expected rule save error")
+	}
+	if _, exists := store[vaultName("password")]; exists {
+		t.Fatalf("orphan password left in keychain after first rule save failed")
+	}
+
+	// Case 2: updating with an existing password fails when writing rules — old password must be restored.
+	store[vaultName("password")] = "old-pass"
+	store[vaultName("rules")] = `[{"path":"/usr/bin/other","text":"other"}]`
+	c2 := &Controller{}
+	if err := c2.addRule(Rule{Path: "/usr/bin/tool", Text: "prompt"}, "new-pass"); err == nil {
+		t.Fatal("expected rule save error")
+	}
+	if got := store[vaultName("password")]; got != "old-pass" {
+		t.Fatalf("password after failed update = %q, want restored %q", got, "old-pass")
+	}
+
+	// Case 3: answerSystem reports downgraded action "password" with SaveError when addRule fails.
+	fillSystemInput = func(platform.SysDialog, string) error { return nil }
+	pressSystemButton = func(platform.SysDialog, string) error { return nil }
+	base := platform.SysDialog{
+		Window: 52, Owner: "SecurityAgent", Secure: true,
+		Buttons: []platform.SysButton{{Title: "Cancel", Enabled: true}, {Title: "OK", Enabled: true}},
+	}
+	step := 0
+	findSystemDialog = func(d platform.SysDialog) (platform.SysDialog, bool) {
+		step++
+		if step == 1 {
+			busy := base
+			busy.Buttons = []platform.SysButton{{Title: "Cancel", Enabled: false}, {Title: "OK", Enabled: false}}
+			return busy, true
+		}
+		return d, false
+	}
+	req := &pending{
+		done: make(chan struct{}),
+		sys: &sysRequest{
+			dialog: base,
+			seen:   &sysSeen{dialog: base, path: "/usr/bin/tool"},
+			acts:   []sysAction{{Action: Action{ID: "always", Password: true}, press: "OK"}},
+		},
+	}
+	res, err := c2.answerSystem(req, Answer{ID: "r2", Action: "always", Password: "new-pass"})
+	if err != nil {
+		t.Fatalf("answerSystem: %v", err)
+	}
+	if res.Action != "password" || res.SaveError == "" {
+		t.Fatalf("answerSystem result = %+v, want Action=password and SaveError", res)
+	}
+	if got := store[vaultName("password")]; got != "old-pass" {
+		t.Fatalf("password after answerSystem rule save failure = %q, want %q", got, "old-pass")
 	}
 }

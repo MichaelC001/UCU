@@ -350,6 +350,14 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) (i
 	return c.hostedOutcome(d), true
 }
 
+var (
+	hostedOutcomeWait    = 8 * time.Second
+	hostedOutcomeMaxWait = 10 * time.Second
+	hostedOutcomeStep    = 500 * time.Millisecond
+	hostedGoneWait       = hostedGone
+	rereadHostedDialog   = func(c *Controller, d platform.SysDialog) (platform.SysDialog, hostedState) { return c.rereadHosted(d) }
+)
+
 // hostedOutcome waits to see whether a dialog took the password. System Settings keeps the
 // window of one that did, hidden and blank, so gone is its window no longer reading as a
 // dialog for a while: a dialog shaking off a wrong password, or one bad read, is not gone.
@@ -357,8 +365,10 @@ func (c *Controller) fillHosted(d platform.SysDialog, press, password string) (i
 // fillUnknown so an unconfirmed password is never written to the keychain.
 func (c *Controller) hostedOutcome(d platform.SysDialog) int {
 	var lost time.Time
-	for start := time.Now(); time.Since(start) < 8*time.Second || (!lost.IsZero() && time.Since(start) < 10*time.Second); time.Sleep(500 * time.Millisecond) {
-		_, st := c.rereadHosted(d)
+	last := hostedShown
+	for start := time.Now(); time.Since(start) < hostedOutcomeWait || (!lost.IsZero() && time.Since(start) < hostedOutcomeMaxWait); time.Sleep(hostedOutcomeStep) {
+		_, st := rereadHostedDialog(c, d)
+		last = st
 		switch {
 		case st == hostedAbsent:
 			return fillUnknown
@@ -366,9 +376,12 @@ func (c *Controller) hostedOutcome(d platform.SysDialog) int {
 			lost = time.Time{}
 		case lost.IsZero():
 			lost = time.Now()
-		case time.Since(lost) >= hostedGone:
+		case time.Since(lost) >= hostedGoneWait:
 			return fillUnknown
 		}
+	}
+	if last != hostedShown {
+		return fillUnknown
 	}
 	return fillRejected
 }
