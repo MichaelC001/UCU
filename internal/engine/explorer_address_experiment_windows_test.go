@@ -235,6 +235,10 @@ func TestExperimentExplorerAddressBar(t *testing.T) {
 	}
 
 	resetToA := func() {
+		// Dismiss any open WinUI address bar so the breadcrumb/address field returns to its
+		// initial state before the next case.
+		_ = callRaw("press_key", map[string]any{"key": "Escape"})
+		time.Sleep(150 * time.Millisecond)
 		if strings.EqualFold(docNow(), dirA) {
 			bringFront(t, other.pid, other.window)
 			return

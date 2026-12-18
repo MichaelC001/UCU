@@ -106,6 +106,7 @@ func Click(t Target, x, y float64, button, count int, primer, key bool) error {
 		focusPage(root)
 	}
 	h := deepestChild(root, int32(math.Round(x)), int32(math.Round(y)))
+	noteExplorerClick(root, h)
 	lp := clientLParam(h, x, y)
 	down, up, dbl, mk := mouseMessages(button)
 	dblClicks := classStyle(h)&csDblClks != 0

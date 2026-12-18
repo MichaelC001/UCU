@@ -102,6 +102,7 @@ func keyOf(r rune) KeyCombo {
 var (
 	keyEvent     = platform.KeyEvent
 	unicodeEvent = platform.UnicodeEvent
+	keymapNow    = platform.Keymap
 )
 
 // pressCombo presses and releases: nothing stops a call between the two.
@@ -285,14 +286,14 @@ func keysWent(t target, focused *platform.Node) string {
 	return " The focus was in " + describe(focused, t, 0, 0) + "."
 }
 
-// typedInto, for keys that all type a character into a native text field, tells later whether
-// the field's text has changed; nil when that cannot be judged.
+// typedInto, for keys that all type a character into a readable text field (native or web),
+// tells later whether the field's text has changed; nil when that cannot be judged.
 func typedInto(t target, n *platform.Node, combos []KeyCombo) func() bool {
-	if n == nil || !n.TextInput || n.Web || secret(n) {
+	if n == nil || !n.TextInput || n.Rich || secret(n) || relays(n) {
 		return nil
 	}
 	chars := map[platform.KeyStroke]bool{}
-	for _, k := range platform.Keymap() {
+	for _, k := range keymapNow() {
 		chars[k] = true
 	}
 	for _, k := range combos { // a shortcut may leave the field, or take back what was typed
@@ -300,7 +301,10 @@ func typedInto(t target, n *platform.Node, combos []KeyCombo) func() bool {
 			return nil
 		}
 	}
-	was := valueOf(t, n)
+	was, ok := readField(t, n)
+	if !ok {
+		return nil
+	}
 	return func() bool {
 		for deadline := time.Now().Add(600 * time.Millisecond); time.Now().Before(deadline); time.Sleep(60 * time.Millisecond) {
 			if now, err := fieldNow(t, n); err != nil {

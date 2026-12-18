@@ -388,8 +388,9 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 		opt.blind = true // no elements to show what happened: the picture has to
 	}
 	// The picture before the action is needed to compare pixels: when the picture after it
-	// is sent anyway, or when the action goes to bare coordinates the elements cannot confirm.
-	compare := opt.shot == shotAlways || opt.shot == shotIfUnchanged && opt.blind
+	// is sent anyway, when the action goes to bare coordinates the elements cannot confirm,
+	// or when a known no-change reason (such as Godot's PressNeedsPointer) needs pixel proof.
+	compare := opt.shot == shotAlways || opt.shot == shotIfUnchanged && opt.blind || opt.blind && opt.ignored != ""
 	user := userFront(t.app.PID)
 	if opt.quiet = e.prog != nil && e.prog.quiet && e.rec.Load() == nil; opt.quiet {
 		opt.probe = &probe{pid: t.app.PID, windows: appWindows(t.app.PID, windowsBefore)}

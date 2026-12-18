@@ -179,7 +179,7 @@ func Apps() ([]App, error) {
 	front := FrontmostPID()
 	seen := map[int]bool{os.Getpid(): true}
 	var out []App
-	for _, h := range enumWindows() {
+	for _, h := range allTopWindows() {
 		if !openWindow(h) && !openFlyout(h) {
 			continue
 		}
@@ -222,8 +222,8 @@ func Windows(pid int) ([]Window, error) {
 	if Quiet(pid) {
 		out = append(out, quietPopups(pid)...)
 	}
-	if len(out) == 0 && pid != os.Getpid() { // a program in the notification area: what it has open
-		for order, h := range enumWindows() {
+	if len(out) == 0 && pid != os.Getpid() { // a program in the notification area or shell flyout: what it has open
+		for order, h := range allTopWindows() {
 			if openFlyout(h) && ownerPID(h) == pid {
 				out = append(out, h.listed(order))
 			}
@@ -345,7 +345,7 @@ func openFlyout(h hwnd) bool {
 	if !h.visible() || h.cloaked() || appWindow(h) {
 		return false
 	}
-	if r := h.rect(); r.Right <= r.Left || r.Bottom <= r.Top {
+	if r := h.rect(); r.Right-r.Left <= 2 || r.Bottom-r.Top <= 2 {
 		return false
 	}
 	switch h.class() {

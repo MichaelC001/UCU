@@ -136,3 +136,22 @@ func TestWrongRowAndLostDragAreNotConfirmed(t *testing.T) {
 		t.Errorf("a slider moved under the user's pointer: %s", v)
 	}
 }
+
+// A Godot button ignores background presses unless the real pointer is over the window:
+// its ignored advice must still be shown even when pixels were not compared (2026-12-18).
+func TestIgnoredReasonKeptWithoutPixels(t *testing.T) {
+	w0 := windowsOf
+	defer func() { windowsOf = w0 }()
+	windowsOf = func(int) ([]platform.Window, error) { return nil, nil }
+	empty := &platform.Snapshot{}
+	p := &probe{px: 100, py: 100, nodes: listingFrom(empty)}
+	const why = "A button of this app takes a press only while the real pointer is over its window: pass foreground=true."
+	if v, did := p.verdict(empty, nil, why); did == nil || *did || !strings.Contains(v, "only while the real pointer") {
+		t.Errorf("without pixels: got %q (did=%v)", v, did)
+	}
+	same := picture(t, image.Rectangle{})
+	p.png = same
+	if v, did := p.verdict(empty, same, why); did == nil || *did || !strings.Contains(v, "no visible change") || !strings.Contains(v, "only while the real pointer") {
+		t.Errorf("with unchanged pixels: got %q (did=%v)", v, did)
+	}
+}

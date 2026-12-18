@@ -269,8 +269,14 @@ func (p *probe) verdict(after *platform.Snapshot, afterPNG []byte, ignored strin
 	case p.lost && (p.png == nil || afterPNG == nil):
 		return "Result: not confirmed: nothing in the elements changed, so the characters may have gone nowhere. Click in the field they are for, or name it in type_text, and look before typing them again.", told(false)
 	case p.png == nil && afterPNG != nil:
+		if ignored != "" {
+			return "Result: no change in the element tree; the screenshot shows the window now. " + ignored, told(false)
+		}
 		return "Result: no change in the element tree; the screenshot shows the window now.", told(false)
 	case p.png == nil || afterPNG == nil:
+		if ignored != "" {
+			return "Result: no change in the element tree (pixels were not compared). " + ignored, told(false)
+		}
 		return "Result: no change in the element tree (pixels were not compared).", told(false)
 	}
 	switch c := comparePictures(p.png, afterPNG, p.px, p.py); {

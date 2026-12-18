@@ -131,6 +131,8 @@ type point struct{ X, Y int32 }
 // Window messages and flags.
 const (
 	wmNull        = 0x0000
+	wmActivate    = 0x0006
+	wmSetFocus    = 0x0007
 	wmKeyDown     = 0x0100
 	wmKeyUp       = 0x0101
 	wmChar        = 0x0102
@@ -441,6 +443,23 @@ func enumWindows() []hwnd {
 	enumOut = nil
 	procEnumWindows.Call(enumAppend, 0)
 	return enumOut
+}
+
+// allTopWindows lists every top-level window front to back, including higher Z-order
+// bands (notification center, toast notifications, shell panels) that EnumWindows skips
+// on Windows 10/11 (2026-12-18).
+func allTopWindows() []hwnd {
+	var out []hwnd
+	seen := map[hwnd]bool{}
+	for h := hwnd(0); len(out) < 4096; {
+		next, _, _ := procFindWindowExW.Call(0, uintptr(h), 0, 0)
+		if h = hwnd(next); h == 0 || seen[h] {
+			return out
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out
 }
 
 // enumChildren lists a window's descendants.

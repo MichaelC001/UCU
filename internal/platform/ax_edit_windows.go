@@ -282,6 +282,7 @@ func (t Target) AXFocus(id int) error {
 		if err := t.check(); err != nil {
 			return err
 		}
+		noteExplorerClick(c.root(), c)
 		return focusWithin(c)
 	}
 	if root := h.rootOwner(); root.chromium() && foregroundWindow().rootOwner() != root {

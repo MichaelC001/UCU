@@ -570,6 +570,7 @@ func launch(info AppInfo, run command) (pid int, window uint32, err error) {
 		}
 	}
 	if unnamed != 0 {
+		debugf("unnamed window %x class=%s title=%q pid=%d for %s", unnamed, unnamed.class(), unnamed.title(), ownerPID(unnamed), w.document)
 		_, _, _ = w.finishWindow(unnamed) // a folder's, still minimized
 		return 0, 0, fmt.Errorf("%s was told to open %s, and a window of it came that does not name the file, "+
 			"so whether it is open is not known. list_windows tells the titles of its windows", info.Name, filepath.Base(info.Document))

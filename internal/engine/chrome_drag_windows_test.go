@@ -380,11 +380,16 @@ func TestChromeBackgroundDrag(t *testing.T) {
 	t.Logf("UCU drag Range: final=%d events=%s", lastRange, formatDragEvents(rangeEvs))
 	neverInFront(t, *fronts, dc.win)
 
-	// 2. Pointer-capture #handle dragged from left (0) to right (272).
+	// 2. Pointer-capture #handle dragged from left (0) to right (272 CSS px).
+	// #track and #range share the same 300 CSS px width, so rangeNode.W scales with DPI.
 	reset()
 	handleNode := findPageNode(t, dc.pid, dc.win, "Handle")
+	trackSpan := rangeNode.W - handleNode.W
+	if trackSpan <= 0 {
+		trackSpan = 260
+	}
 	hx1, hy := view.ToPixel(handleNode.X+handleNode.W/2, handleNode.Y+handleNode.H/2)
-	hx2, _ := view.ToPixel(handleNode.X+handleNode.W/2+260, handleNode.Y+handleNode.H/2)
+	hx2, _ := view.ToPixel(handleNode.X+handleNode.W/2+trackSpan, handleNode.Y+handleNode.H/2)
 	from = dc.events.count()
 	fronts, stop = watchFront()
 	call("drag", onWindow(dc.pid, dc.win, map[string]any{
@@ -440,7 +445,7 @@ func TestChromeBackgroundDrag(t *testing.T) {
 			bringFront(t, other.pid, other.window)
 			hn := findPageNode(t, dc.pid, dc.win, "Handle")
 			f = dc.events.count()
-			runRawDrag(dc.win, hn.X+hn.W/2, hn.Y+hn.H/2, hn.X+hn.W/2+260, hn.Y+hn.H/2, mode)
+			runRawDrag(dc.win, hn.X+hn.W/2, hn.Y+hn.H/2, hn.X+hn.W/2+trackSpan, hn.Y+hn.H/2, mode)
 			time.Sleep(150 * time.Millisecond)
 			evs = dc.events.since(f)
 			left := 0

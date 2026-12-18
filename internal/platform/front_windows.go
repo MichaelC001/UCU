@@ -52,7 +52,9 @@ func holdFront(target hwnd) *userFront {
 }
 
 // lockWhileAway lets no program come forward, until unlockFront, if the user has been away so
-// long that any may. It tells whether it did.
+// long that any may. It tells whether it did. Note that Windows only lets the foreground
+// process succeed with LockSetForegroundWindow, so this returns false while UCU is behind
+// another app (observed at 279 s idle, Windows 11, 2026-12-18).
 func lockWhileAway() bool {
 	if UserIdleSeconds()*1000 <= float64(foregroundLockTimeout()) {
 		return false
@@ -73,32 +75,56 @@ func unlockFront() {
 }
 
 // keep puts the user's window back in front when handling the input brought the target, or
-// a dialog of its, forward, unless the user went there.
-func (u *userFront) keep() {
+// a dialog/new window of its, forward, unless the user went there. It polls every 5 ms
+// instead of sleeping 50 ms first so a pop-up window (WeChat's image viewer) is sent back
+// right away, and keeps watching briefly after a put-back for a second activation.
+// It reports whether it had to put the user's window back.
+func (u *userFront) keep() (putBack bool) {
 	if u.front == 0 || u.front.rootOwner() == u.target.rootOwner() {
-		return
+		return false
 	}
-	time.Sleep(50 * time.Millisecond)
-	if u.locked {
-		unlockFront()
-	}
-	if u.switched != nil && u.switched() || !u.front.valid() {
-		return
-	}
-	// A window it opened counts too, when the user is in another app.
-	now := foregroundWindow()
-	if theirs := u.target.pid(); now != u.front && (now.rootOwner() == u.target.rootOwner() || now.pid() == theirs && u.front.pid() != theirs) {
-		var one uint32 // a window of the app the user is in too
-		if u.front.pid() == theirs {
-			one = uint32(u.target.rootOwner())
+	defer func() {
+		if u.locked {
+			unlockFront()
+			u.locked = false
 		}
-		if !SendBack(ownerPID(u.target), one, true, SendBacks) {
-			debugf("%s came forward and stays: someone wants it there", now.class())
-			return
+	}()
+	theirs := u.target.pid()
+	var one uint32 // a window of the app the user is in too
+	if u.front.pid() == theirs {
+		one = uint32(u.target.rootOwner())
+	}
+	deadline := time.Now().Add(50 * time.Millisecond)
+	for ; ; time.Sleep(5 * time.Millisecond) {
+		if u.switched != nil && u.switched() || !u.front.valid() {
+			return putBack
 		}
-		debugf("%s came forward; putting %s back", now.class(), u.front.class())
-		forceForeground(u.front)
-		NotePutBack(ownerPID(u.target))
+		// A window it opened counts too, when the user is in another app.
+		now := foregroundWindow()
+		if now != u.front && (now.rootOwner() == u.target.rootOwner() || now.pid() == theirs && u.front.pid() != theirs) {
+			if !putBack && !SendBack(ownerPID(u.target), one, true, SendBacks) {
+				debugf("%s came forward and stays: someone wants it there", now.class())
+				return false
+			}
+			if u.locked {
+				unlockFront()
+				u.locked = false
+			}
+			debugf("%s came forward; putting %s back", now.class(), u.front.class())
+			forceForeground(u.front)
+			if !putBack {
+				NotePutBack(ownerPID(u.target))
+				putBack = true
+			}
+			// Apps like WeChat activate a newly opened viewer window twice (~30-60 ms apart);
+			// stay on the 5 ms watch briefly after putting it back once.
+			if extend := time.Now().Add(80 * time.Millisecond); extend.After(deadline) {
+				deadline = extend
+			}
+		}
+		if time.Now().After(deadline) {
+			return putBack
+		}
 	}
 }
 
@@ -162,10 +188,12 @@ func KeepBackgroundFileKeys(wid uint32) func() {
 		return false
 	})
 	return func() {
-		watch.end()
 		if locked {
 			unlockFront()
 		}
+		// Keep the 5 ms watch briefly after press_key returns: Explorer finishes an async
+		// Ctrl+V paste and activates the destination window 100-300 ms later (2026-12-18).
+		time.AfterFunc(350*time.Millisecond, watch.end)
 	}
 }
 
