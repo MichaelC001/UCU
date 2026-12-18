@@ -344,7 +344,8 @@ var Tools = []ToolSpec{
 			"The tab the user is looking at is left to them here, and a tab of your own opens; when they ask you to go on in it, find it with browser_tabs. " +
 			"The user is asked once per site; your tabs close when you disconnect.",
 		InputSchema: schema([]string{"url"}, map[string]any{"url": pWebURL, "new_tab": prop("boolean", "Open a tab of your own even when the user has the address open."),
-			"browser": prop("string", "When several are connected: the one to use, as browser_tabs names it; else the one the user used last.")}),
+			"browser": prop("string", "When several browsers or profiles are connected: the one to use, as browser_tabs names it, such as the name the user gave a profile. "+
+				"Without it the page opens where the user has its site open, likely signed in, or else in the one they used last.")}),
 		run:     bind((*Engine).webOpen),
 		admitBy: bySelf,
 	},

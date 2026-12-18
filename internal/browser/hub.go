@@ -96,6 +96,7 @@ type link struct {
 	who   string        // the browser profile at the other end, set once named is closed
 	app   string        // what its browser is called, and which of the profiles of one it is, set
 	nth   int           // with who (Hub.label)
+	user  string        // the name the user gave the profile, "" when not known
 	named chan struct{} // closed when who is known
 
 	ready, needsReload bool    // set before named is closed
@@ -130,6 +131,7 @@ type Hub struct {
 	outdated  func(bool)
 	stalePath string
 	Name      func(pid int) string // browser name for a process
+	DataDir   func(pid int) string // the folder of a browser process's profiles
 	Folder    string               // where Chrome loads the extension from, set before the hub is used
 
 	mu       sync.Mutex
@@ -318,6 +320,9 @@ func (l *link) name(h *Hub) {
 		l.who = l.token
 	}
 	l.app, l.nth = h.numbered(l.who, l.pid)
+	if h.DataDir != nil {
+		l.user = profileName(h.DataDir(l.pid), r.Instance)
+	}
 	close(l.named)
 }
 

@@ -113,6 +113,7 @@ var QuietApps = []string{"com.tencent.xinWeChat",
 func New(ctl *control.Controller) *Engine {
 	e := &Engine{core: &core{fg: make(chan struct{}, 1), cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}, ctx: context.Background(), lasting: true}
 	e.Browser.Name = func(pid int) string { app, _ := platform.AppByPID(pid); return app.Name }
+	e.Browser.DataDir = platform.BrowserDataDir
 	if ctl != nil {
 		ctl.OnPause(e.menus.closeAll)
 	}
