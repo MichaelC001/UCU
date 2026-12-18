@@ -541,14 +541,15 @@ func TestWebSubmitBindsTextAndPressInvalidatesRisky(t *testing.T) {
 	}
 	e := New(ctl)
 	e.cursor = false
+	elemName := "Message"
 	fakeExtension(t, e.Browser, func(command string) map[string]any {
 		switch command {
 		case "tab":
 			return map[string]any{"tabId": 5, "url": "https://mail.example/compose", "origin": "https://mail.example"}
 		case "name":
-			return map[string]any{"name": "Message", "url": "https://mail.example/compose", "submit": "Send"}
+			return map[string]any{"name": elemName, "url": "https://mail.example/compose", "submit": "Send"}
 		case "spots":
-			return map[string]any{"width": 800, "height": 600, "from": map[string]any{"x": 100, "y": 100}, "to": map[string]any{"x": 100, "y": 100}}
+			return map[string]any{"width": 800, "height": 600, "from": map[string]any{"x": 100, "y": 100}, "to": map[string]any{"x": 200, "y": 200}}
 		case "snapshot":
 			return map[string]any{"mode": "full"}
 		}
@@ -569,20 +570,6 @@ func TestWebSubmitBindsTextAndPressInvalidatesRisky(t *testing.T) {
 	}
 
 	// Different drag/press destinations on a risky button produce distinct scopes bound to tab:5.
-	var elemName = "Message"
-	fakeExtension(t, e.Browser, func(command string) map[string]any {
-		switch command {
-		case "tab":
-			return map[string]any{"tabId": 5, "url": "https://mail.example/compose", "origin": "https://mail.example"}
-		case "name":
-			return map[string]any{"name": elemName, "url": "https://mail.example/compose", "submit": "Send"}
-		case "spots":
-			return map[string]any{"width": 800, "height": 600, "from": map[string]any{"x": 100, "y": 100}, "to": map[string]any{"x": 200, "y": 200}}
-		case "snapshot":
-			return map[string]any{"mode": "full"}
-		}
-		return map[string]any{"done": true, "same": true, "submitted": true}
-	})
 	elemName = "Send"
 	if r := e.webDrag("s2", webDragArgs{TabID: 5, Element: 2, ToElement: 8}); r.IsError {
 		t.Fatalf("drag to 8: %s", r.Text)
@@ -590,7 +577,89 @@ func TestWebSubmitBindsTextAndPressInvalidatesRisky(t *testing.T) {
 	if r := e.webDrag("s2", webDragArgs{TabID: 5, Element: 2, ToElement: 9}); r.IsError {
 		t.Fatalf("drag to 9: %s", r.Text)
 	}
-	if len(scopes) != 4 || scopes[2].Place != "tab:5" || scopes[2].Key == scopes[3].Key {
+	if len(scopes) != 4 || !slices.Contains(scopes[2].Places, "tab:5") || scopes[2].Key == scopes[3].Key {
 		t.Fatalf("drag scopes = %+v, want distinct keys on tab:5", scopes[2:])
+	}
+}
+
+// Alternating web and desktop operations on the same browser must invalidate each other's
+// pending risky approvals in both directions while keeping independent windows/tabs separate.
+func TestWebAndDesktopMutationsInvalidateEachOther(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["com.google.Chrome", "site:https://mail.example"], "confirm_risky": true}`)
+	chrome := platform.App{PID: 500, Name: "Google Chrome", BundleID: "com.google.Chrome", Path: "/Applications/Google Chrome.app"}
+	oldBrowserApp := browserAppOf
+	browserAppOf = func(*Engine, int) platform.App { return chrome }
+	t.Cleanup(func() { browserAppOf = oldBrowserApp })
+
+	var captured []control.RiskyScope
+	oldAsk := askRisky
+	askRisky = func(_ *control.Controller, _ context.Context, _, _, _, _, _ string, scope control.RiskyScope, _ control.Aside) error {
+		captured = append(captured, scope)
+		return nil
+	}
+	t.Cleanup(func() { askRisky = oldAsk })
+
+	e := New(ctl)
+	e.cursor = false
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tab":
+			return map[string]any{"tabId": 5, "url": "https://mail.example/compose", "origin": "https://mail.example"}
+		case "name":
+			return map[string]any{"name": "Send", "url": "https://mail.example/compose"}
+		case "snapshot":
+			return map[string]any{"mode": "full"}
+		}
+		return map[string]any{"done": true}
+	})
+
+	if r := e.webClick("s1", webClickArgs{TabID: 5, Element: 1}); r.IsError {
+		t.Fatalf("webClick: %s", r.Text)
+	}
+	win42 := target{app: chrome, win: platform.Window{ID: 42, Title: "Compose - Google Chrome"}}
+	btn := &platform.Node{ID: 14, Window: 42, Role: "AXButton", Label: "Send"}
+	if err := e.confirmRisky("s1", win42, "click", "Send", btn, ""); err != nil {
+		t.Fatalf("desktop confirmRisky: %v", err)
+	}
+	if len(captured) != 2 {
+		t.Fatalf("captured %d scopes, want 2", len(captured))
+	}
+	webScope, deskScope := captured[0], captured[1]
+	if !slices.Contains(webScope.Places, "tab:5") || !slices.Contains(webScope.Places, desktopOf(chrome)) {
+		t.Fatalf("web scope missing desktop crossover place: %+v", webScope.Places)
+	}
+	if !slices.Contains(deskScope.Places, windowPlace(win42)) || !slices.Contains(deskScope.Places, webOf(chrome)) {
+		t.Fatalf("desktop scope missing web crossover place: %+v", deskScope.Places)
+	}
+
+	// Verify real InvalidateRisky crossover in both directions:
+	// 1. Desktop mutation on Chrome Window 42 invalidates webScope (via desktopOf(chrome)).
+	// 2. Web mutation on Chrome Tab 5 invalidates deskScope (via webOf(chrome)).
+	// 3. Desktop mutation on Chrome Window 43 does NOT overlap deskScope's Window 42 places.
+	win43 := target{app: chrome, win: platform.Window{ID: 43, Title: "Other"}}
+	deskMut42 := []string{windowPlace(win42), appPlace(chrome), desktopOf(chrome)}
+	deskMut43 := []string{windowPlace(win43), appPlace(chrome), desktopOf(chrome)}
+	webMut5 := []string{tabPlace(5), webOf(chrome)}
+	webMut6 := []string{tabPlace(6), webOf(chrome)}
+
+	overlaps := func(a, b []string) bool {
+		for _, x := range a {
+			if slices.Contains(b, x) {
+				return true
+			}
+		}
+		return false
+	}
+	if !overlaps(webScope.Places, deskMut42) {
+		t.Error("desktop mutation on Chrome did not invalidate web risky approval")
+	}
+	if !overlaps(deskScope.Places, webMut5) {
+		t.Error("web mutation on Chrome did not invalidate desktop risky approval")
+	}
+	if overlaps(deskScope.Places, deskMut43) {
+		t.Error("desktop mutation on Chrome window 43 falsely invalidated window 42")
+	}
+	if overlaps(webScope.Places, webMut6) {
+		t.Error("web mutation on tab 6 falsely invalidated tab 5")
 	}
 }

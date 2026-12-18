@@ -90,9 +90,7 @@ func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
 		}
 		var before *browserWindows
 		letBe, before = e.guardBrowser(tab)
-		if e.ctl != nil {
-			e.ctl.InvalidateRisky(tabPlace(at.TabID))
-		}
+		e.invalidateTab(at.TabID)
 		web := e.webWatching(session, before)
 		if w.mode == modePage {
 			pressed, hidden, err = e.webPressPage(web, session, at, w)

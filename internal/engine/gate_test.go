@@ -208,7 +208,7 @@ func TestDesktopRiskyConfirmScopesEachTarget(t *testing.T) {
 		if len(s.Subjects) != 1 || s.Subjects[0] != "com.apple.mail" {
 			t.Errorf("call %d subjects = %v", i, s.Subjects)
 		}
-		if s.Place == "" || s.Key == "" {
+		if len(s.Places) == 0 || s.Key == "" {
 			t.Errorf("call %d empty scope: %+v", i, s)
 		}
 		if seen[s.Key] {
@@ -216,7 +216,7 @@ func TestDesktopRiskyConfirmScopesEachTarget(t *testing.T) {
 		}
 		seen[s.Key] = true
 	}
-	if scopes[0].Place == scopes[1].Place {
-		t.Errorf("different windows shared place %q", scopes[0].Place)
+	if scopes[0].Places[0] == scopes[1].Places[0] {
+		t.Errorf("different windows shared place %q", scopes[0].Places[0])
 	}
 }

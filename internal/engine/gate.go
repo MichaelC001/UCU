@@ -327,6 +327,30 @@ func appPlace(app platform.App) string {
 	return ""
 }
 
+func desktopOf(app platform.App) string {
+	if id := appKey(app); id != "" {
+		return "desktop:" + id
+	}
+	return ""
+}
+
+func webOf(app platform.App) string {
+	if id := appKey(app); id != "" {
+		return "web:" + id
+	}
+	return ""
+}
+
+func nonEmpty(items ...string) []string {
+	var out []string
+	for _, s := range items {
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func windowPlace(t target) string {
 	if id := appKey(t.app); id != "" {
 		if t.win.ID != 0 {
@@ -369,7 +393,7 @@ func riskyScope(t target, verb, label string, node *platform.Node, detail string
 		}
 		fmt.Fprintf(&b, "\x00%d\x00%d\x00%s\x00%s\x00%s", node.ID, node.Window, node.Role, node.Sub, page)
 	}
-	return what, control.RiskyScope{Subjects: subjects, Key: b.String(), Place: windowPlace(t)}
+	return what, control.RiskyScope{Subjects: subjects, Key: b.String(), Places: nonEmpty(windowPlace(t), webOf(t.app))}
 }
 
 // confirmRisky asks before a click, action or menu command whose label names something

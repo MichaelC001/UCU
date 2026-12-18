@@ -145,8 +145,8 @@ type pending struct {
 	subject  string      // the app or site an approval is about: a rule the user makes may answer it
 	session  string      // the session that opened the prompt
 	subjects []string    // apps or sites that must stay allowed for non-approval prompts
-	place    string      // window or tab scope of a dangerous_action prompt
-	mutated  bool        // withdrawn because the window or tab mutated while waiting
+	places   []string    // window, tab, or cross-channel scopes of a dangerous_action prompt
+	mutated  bool        // withdrawn because a matching window or tab mutated while waiting
 }
 
 // prompt is a question for the user, on the Mac and to subscribers.
@@ -154,7 +154,7 @@ type prompt struct {
 	kind, title, message, icon, session string
 	subject                             string   // an approval's app or site
 	subjects                            []string // apps or sites that must stay allowed for non-approval prompts
-	place                               string   // window or tab scope of a dangerous_action prompt
+	places                              []string // window, tab, or cross-channel scopes of a dangerous_action prompt
 	badge, tint                         string  // the Mac's banner: the icon's corner, and a color for a warning
 	remoteBody                          string  // what subscribers read when it differs from the Mac's message
 	origin                              *Origin // who asked, when already known
@@ -209,7 +209,7 @@ func (c *Controller) open(p prompt) *pending {
 		expires = now.Add(connectedTimeout)
 	}
 	r := &pending{buttons: p.buttons, token: id, apply: p.apply, waiters: 1, done: make(chan struct{}), choice: -1,
-		subject: p.subject, session: p.session, subjects: slices.Clone(p.subjects), place: p.place}
+		subject: p.subject, session: p.session, subjects: slices.Clone(p.subjects), places: slices.Clone(p.places)}
 	body := p.remoteBody
 	if body == "" {
 		body = p.message

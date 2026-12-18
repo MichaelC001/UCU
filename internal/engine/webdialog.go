@@ -297,9 +297,7 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 		return errorResult("action must be accept or dismiss")
 	}
 
-	if e.ctl != nil {
-		e.ctl.InvalidateRisky(tabPlace(id))
-	}
+	e.invalidateTab(id)
 	in := platform.Target{PID: pid, Window: d.window.ID, Before: func() error { return e.dialogStands(session, id, origin, d) }}
 	letBe, before := e.guardBrowser(tab)
 	if a.Text != nil && d.field != nil && button.ID == d.accept.ID {

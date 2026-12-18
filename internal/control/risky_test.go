@@ -2,10 +2,13 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"ucu/internal/platform"
 )
 
 func nextEventOf(t *testing.T, sub *Subscription, typ string) Event {
@@ -44,7 +47,7 @@ func TestDenyingAppWithdrawsRiskyCard(t *testing.T) {
 	defer c.Unsubscribe(sub)
 	nextEventOf(t, sub, "snapshot")
 
-	scope := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00101\x00Draft A\x0014", Place: "app:" + appID + ":101"}
+	scope := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00101\x00Draft A\x0014", Places: []string{"app:" + appID + ":101"}}
 	done := make(chan error, 1)
 	go func() {
 		done <- c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send” in Mail", `click "Send"`, "/Applications/Mail.app", scope, nil)
@@ -129,8 +132,8 @@ func TestRiskyApprovalScopedToSingleAction(t *testing.T) {
 	defer c.Unsubscribe(sub)
 	nextEventOf(t, sub, "snapshot")
 
-	email1 := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00101\x00Draft A\x0014", Place: "app:" + appID + ":101"}
-	email2 := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00102\x00Draft B\x0029", Place: "app:" + appID + ":102"}
+	email1 := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00101\x00Draft A\x0014", Places: []string{"app:" + appID + ":101"}}
+	email2 := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00102\x00Draft B\x0029", Places: []string{"app:" + appID + ":102"}}
 
 	// Call 1 on Email 1 times out waiting for user; user approves it on phone.
 	if err := c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send” in Mail", `click "Send"`, "/Applications/Mail.app", email1, nil); err == nil {
@@ -168,14 +171,14 @@ func TestRiskyApprovalScopedToSingleAction(t *testing.T) {
 
 	// A mutating action on Email 1's window (even from another session) invalidates the unused
 	// approval for the same button and withdraws open cards (whether waiting or dangling).
-	c.InvalidateRisky(email1.Place)
+	c.InvalidateRisky(email1.Places[0])
 	if err := c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send” in Mail", `click "Send"`, "/Applications/Mail.app", email1, nil); err == nil {
 		t.Fatal("approval survived a mutating action on the same window")
 	}
 	ev4 := nextEventOf(t, sub, "request.opened")
 	b.next(t)
 	// A mutating action also withdraws an open dangling card (waiters == 0).
-	c.InvalidateRisky(email1.Place)
+	c.InvalidateRisky(email1.Places[0])
 	closed := nextEventOf(t, sub, "request.closed")
 	if closed.ID != ev4.Request.ID || closed.Reason != "withdrawn" {
 		t.Fatalf("mutating window did not withdraw dangling card: %+v", closed)
@@ -198,7 +201,7 @@ func TestMutationWithdrawsWaitingRiskyCardAcrossSessions(t *testing.T) {
 	defer c.Unsubscribe(sub)
 	nextEventOf(t, sub, "snapshot")
 
-	scope := RiskyScope{Subjects: []string{siteID}, Key: "tab:5\x0014\x00Send", Place: "tab:5"}
+	scope := RiskyScope{Subjects: []string{siteID}, Key: "tab:5\x0014\x00Send", Places: []string{"tab:5"}}
 	done := make(chan error, 1)
 	go func() {
 		done <- c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send”", `click "Send"`, "/Applications/Chrome.app", scope, nil)
@@ -225,6 +228,39 @@ func TestMutationWithdrawsWaitingRiskyCardAcrossSessions(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "another call used the app") {
 		t.Fatalf("unexpected error after mutation: %v", err)
+	}
+
+	// Bidirectional desktop <-> web crossover: desktop mutation withdraws a web card and
+	// web mutation withdraws a desktop card.
+	webScope := RiskyScope{Subjects: []string{siteID}, Key: "tab:5\x0014\x00Send", Places: []string{"tab:5", "desktop:com.google.Chrome"}}
+	doneWeb := make(chan error, 1)
+	go func() {
+		doneWeb <- c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send”", `click "Send"`, "/Applications/Chrome.app", webScope, nil)
+	}()
+	openedWeb := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	c.InvalidateRisky("app:com.google.Chrome:42", "app:com.google.Chrome", "desktop:com.google.Chrome")
+	if cl := nextEventOf(t, sub, "request.closed"); cl.ID != openedWeb.Request.ID || cl.Reason != "withdrawn" {
+		t.Fatalf("desktop mutation did not withdraw web card: %+v", cl)
+	}
+	if err := returned(t, doneWeb, "web call after desktop mutation"); err == nil {
+		t.Fatal("web call proceeded after desktop mutation on browser")
+	}
+
+	c.statusAction("allow", "com.google.Chrome")
+	deskScope := RiskyScope{Subjects: []string{"com.google.Chrome"}, Key: "win:42\x00Send", Places: []string{"app:com.google.Chrome:42", "web:com.google.Chrome"}}
+	doneDesk := make(chan error, 1)
+	go func() {
+		doneDesk <- c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send”", `click "Send"`, "/Applications/Chrome.app", deskScope, nil)
+	}()
+	openedDesk := nextEventOf(t, sub, "request.opened")
+	b.next(t)
+	c.InvalidateRisky("tab:5", "web:com.google.Chrome")
+	if cl := nextEventOf(t, sub, "request.closed"); cl.ID != openedDesk.Request.ID || cl.Reason != "withdrawn" {
+		t.Fatalf("web mutation did not withdraw desktop card: %+v", cl)
+	}
+	if err := returned(t, doneDesk, "desktop call after web mutation"); err == nil {
+		t.Fatal("desktop call proceeded after web mutation on browser")
 	}
 }
 
@@ -268,6 +304,73 @@ func TestPaymentApprovalScopedToApp(t *testing.T) {
 	nextEventOf(t, sub, "request.closed")
 }
 
+// Local (non-away) risky confirmation with "Go Ahead Now" or countdown completion must
+// succeed without panicking or leaving c.mu locked, and subsequent approval checks must work.
+func TestLocalRiskyCountdownProceedsAndKeepsLockHealthy(t *testing.T) {
+	_ = fakeBanners(t)
+	oldIdle := userIdle
+	userIdle = func() float64 { return 0 } // user is at the Mac -> local 2s countdown
+	t.Cleanup(func() { userIdle = oldIdle })
+
+	c := New()
+	const appID = "com.example.mail"
+	c.statusAction("allow", appID)
+
+	scope := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00101\x00Draft A\x0014", Places: []string{"app:" + appID + ":101"}}
+	for _, tc := range []struct {
+		name    string
+		choose  func(platform.PromptSpec) int
+		wantErr bool
+	}{
+		{"manual Go Ahead Now", func(platform.PromptSpec) int { return 1 }, false},
+		{"countdown completes with default", func(s platform.PromptSpec) int { return s.Default }, false},
+		{"manual Cancel", func(platform.PromptSpec) int { return 0 }, true},
+		{"mutated during local countdown returns errChanged", func(platform.PromptSpec) int {
+			c.InvalidateRisky(scope.Places[0])
+			return 1
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldShow := showPrompt
+			showPrompt = func(spec platform.PromptSpec, _ float64) int { return tc.choose(spec) }
+			t.Cleanup(func() { showPrompt = oldShow })
+
+			done := make(chan error, 1)
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						done <- &panicErr{r}
+					}
+				}()
+				done <- c.ConfirmRisky(context.Background(), "s1", "test", "About to click “Send” in Mail", `click "Send"`, "/Applications/Mail.app", scope, nil)
+			}()
+			err := returned(t, done, tc.name)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("cancelled local countdown returned nil")
+				}
+			} else if err != nil {
+				t.Fatalf("local countdown returned unexpected error: %v", err)
+			}
+			// Verify c.mu is not wedged after local countdown finishes.
+			lockOK := make(chan bool, 1)
+			go func() { lockOK <- c.Allowed("s1", appID) }()
+			select {
+			case ok := <-lockOK:
+				if !ok {
+					t.Fatal("app unexpectedly not allowed after local countdown")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("controller lock deadlocked after local risky countdown")
+			}
+		})
+	}
+}
+
+type panicErr struct{ v any }
+
+func (e *panicErr) Error() string { return "panic: " + strings.TrimSpace(fmt.Sprint(e.v)) }
+
 // When another call used the app while the user was deciding (!unchanged), the approval must
 // be dropped instead of left in c.once for a later call to consume.
 func TestRiskyApprovalNotLeftBehindAfterAppChanged(t *testing.T) {
@@ -283,7 +386,7 @@ func TestRiskyApprovalNotLeftBehindAfterAppChanged(t *testing.T) {
 	defer c.Unsubscribe(sub)
 	nextEventOf(t, sub, "snapshot")
 
-	scope := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00101\x00Draft A\x0014", Place: "app:" + appID + ":101"}
+	scope := RiskyScope{Subjects: []string{appID}, Key: "click\x00Send\x00101\x00Draft A\x0014", Places: []string{"app:" + appID + ":101"}}
 	changedAside := func() func() bool { return func() bool { return false } }
 	done := make(chan error, 1)
 	go func() {

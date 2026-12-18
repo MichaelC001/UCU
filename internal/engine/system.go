@@ -369,7 +369,7 @@ func (e *Engine) invokeMenuWindowless(session string, app platform.App, a menuAr
 		}
 	}
 	if e.ctl != nil {
-		e.ctl.InvalidateRisky(appPlace(app))
+		e.ctl.InvalidateRisky(appPlace(app), desktopOf(app))
 	}
 	if !a.AllowFocusChange {
 		guardFocus(target{app: app})
@@ -456,7 +456,7 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 			return errorResult("%v", err)
 		}
 		if e.ctl != nil {
-			e.ctl.InvalidateRisky(windowPlace(t))
+			e.ctl.InvalidateRisky(windowPlace(t), desktopOf(t.app))
 		}
 	}
 	if !a.AllowFocusChange {

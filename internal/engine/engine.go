@@ -369,7 +369,7 @@ func (e *Engine) stillAllowed(session, id, name string) error {
 func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 	e.acting()
 	if e.ctl != nil {
-		e.ctl.InvalidateRisky(windowPlace(t), appPlace(t.app))
+		e.ctl.InvalidateRisky(windowPlace(t), appPlace(t.app), desktopOf(t.app))
 	}
 	e.menus.touch(t.app.PID)
 	platform.KeysFor(t.app.PID, t.win.ID)

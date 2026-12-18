@@ -12,6 +12,7 @@ import (
 	"ucu/internal/browser"
 	"ucu/internal/control"
 	"ucu/internal/l10n"
+	"ucu/internal/platform"
 )
 
 func textDigest(text string) string {
@@ -97,11 +98,12 @@ func (e *Engine) webAsk(session string, at browser.At, name, what, scopeKey stri
 	}
 	s, _ := siteOf(at.ExpectOrigin)
 	subjects := webSubjects(at)
-	client, badge := e.clientOf(session), e.browserPath(at.TabID)
+	bapp := browserAppOf(e, at.TabID)
+	client, badge := e.clientOf(session), bapp.Path
 	if label, _ := webRisk(name, ""); label != "" {
 		agreed = webAgreed{true, name}
 		title := l10n.F("About to click “%[2]s” in %[1]s", s.name(), label)
-		scope := control.RiskyScope{Subjects: subjects, Key: scopeKey, Place: tabPlace(at.TabID)}
+		scope := control.RiskyScope{Subjects: subjects, Key: scopeKey, Places: nonEmpty(tabPlace(at.TabID), desktopOf(bapp))}
 		if err := e.heard(time.Now(), askRisky(e.ctl, e.ctx, session, client, title, what, badge, scope, nil)); err != nil {
 			return agreed, err
 		}
@@ -131,15 +133,26 @@ func webRisk(name, address string) (label, page string) {
 	return label, page
 }
 
-// browserPath is the browser's app, shown in the corner of a confirmation; "" when unknown.
-func (e *Engine) browserPath(tab int) string {
+var browserAppOf = (*Engine).browserApp // a variable for tests
+
+// browserApp resolves the browser application owning tab, or zero App when unknown.
+func (e *Engine) browserApp(tab int) platform.App {
 	pid := e.Browser.PIDOf(tab)
 	if pid == 0 {
-		return ""
+		return platform.App{}
 	}
 	app, err := resolveApp(strconv.Itoa(pid))
 	if err != nil {
-		return ""
+		return platform.App{}
 	}
-	return app.Path
+	return app
+}
+
+// invalidateTab invalidates risky approvals for tab and any desktop risky approvals in the
+// browser hosting tab, so alternating web and desktop mutations cannot reuse stale grants.
+func (e *Engine) invalidateTab(tab int) {
+	if e.ctl == nil {
+		return
+	}
+	e.ctl.InvalidateRisky(tabPlace(tab), webOf(browserAppOf(e, tab)))
 }

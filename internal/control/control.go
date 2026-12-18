@@ -46,11 +46,12 @@ var ErrPaused = errors.New("paused by the user: agents wait until they resume fr
 	"Tell the user what you were about to do and call again after they resume")
 
 // RiskyScope binds a one-time risky confirmation to the app or site that must stay allowed,
-// the exact action target it covers, and the window or tab whose changes invalidate it.
+// the exact action target it covers, and the window, tab, or cross-channel places whose
+// mutations invalidate it.
 type RiskyScope struct {
 	Subjects []string // apps or sites that must stay allowed
 	Key      string   // unclipped identity of the exact button, window/tab, title/URL or menu path
-	Place    string   // window or tab key: mutating it invalidates pending or unused grants
+	Places   []string // window, tab, or cross-channel keys: mutating any invalidates pending or unused grants
 }
 
 // grant is a time-limited approval kept for a session (one-time risky action or payment page).
@@ -58,7 +59,7 @@ type grant struct {
 	at       time.Time
 	session  string
 	subjects []string
-	place    string
+	places   []string
 }
 
 var userIdle = platform.UserIdleSeconds // a variable for tests
@@ -78,6 +79,7 @@ type Controller struct {
 	asking      map[string]*pending  // what is being asked, by what it is about
 	waiting     map[string]*pending  // the same, by request id
 	once        map[string]grant     // a dangerous action the user allowed from afar
+	placeSeq    map[string]uint64    // per-place mutation counter so local countdowns notice mutations too
 	handed      map[string]handed    // hand-offs the user answered between two calls
 	names       map[string]string    // subject's id -> app name, for the menu
 	subs        map[*Subscription]struct{}
@@ -114,7 +116,7 @@ func New() *Controller {
 	c := &Controller{
 		session: map[string]bool{}, declined: map[string]time.Time{},
 		payments: map[string]grant{}, asking: map[string]*pending{}, waiting: map[string]*pending{},
-		once: map[string]grant{}, handed: map[string]handed{}, names: map[string]string{}, subs: map[*Subscription]struct{}{}, callers: map[string]int{},
+		once: map[string]grant{}, placeSeq: map[string]uint64{}, handed: map[string]handed{}, names: map[string]string{}, subs: map[*Subscription]struct{}{}, callers: map[string]int{},
 		dialogs: map[uint32]*sysSeen{}, autoDialogs: map[uint32]*sysAuto{}, hosted: map[uint32]*hostedRead{}, activity: map[string]activity{},
 	}
 	c.reload()
@@ -449,24 +451,62 @@ func (c *Controller) waitAside(ctx context.Context, r *pending, rejoined bool, w
 	return back(), err
 }
 
+func placesOverlap(a, b []string) bool {
+	for _, p := range a {
+		if p != "" && slices.Contains(b, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// placeSnapshot records current mutation counters for places. c.mu is held.
+func (c *Controller) placeSnapshot(places []string) map[string]uint64 {
+	if len(places) == 0 {
+		return nil
+	}
+	snap := make(map[string]uint64, len(places))
+	for _, p := range places {
+		if p != "" {
+			snap[p] = c.placeSeq[p]
+		}
+	}
+	return snap
+}
+
+// placeChanged reports whether any place in snap mutated since the snapshot. c.mu is held.
+func (c *Controller) placeChanged(snap map[string]uint64) bool {
+	for p, seq := range snap {
+		if c.placeSeq[p] != seq {
+			return true
+		}
+	}
+	return false
+}
+
 // InvalidateRisky drops unused one-time risky approvals and withdraws any open risky card
-// (waiting or dangling, across every session) for a window or tab once any mutating action
-// runs there: an approval asked or given before the window or tab changed must not apply to
-// what is there now.
+// (waiting or dangling, across every session) for a window, tab, or cross-channel place
+// once any mutating action runs there: an approval asked or given before the window or tab
+// changed must not apply to what is there now.
 func (c *Controller) InvalidateRisky(places ...string) {
 	if len(places) == 0 {
 		return
 	}
-	matches := func(p string) bool {
-		return p != "" && slices.Contains(places, p)
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.placeSeq == nil {
+		c.placeSeq = map[string]uint64{}
+	}
+	for _, p := range places {
+		if p != "" {
+			c.placeSeq[p]++
+		}
+	}
 	maps.DeleteFunc(c.once, func(_ string, g grant) bool {
-		return matches(g.place)
+		return placesOverlap(g.places, places)
 	})
 	for _, r := range c.waiting {
-		if r.req.Kind == "dangerous_action" && matches(r.place) {
+		if r.req.Kind == "dangerous_action" && placesOverlap(r.places, places) {
 			r.mutated = true
 			if c.end(r, -1, "withdrawn") {
 				c.banners.dismiss(r.token)
@@ -520,12 +560,14 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 		return err
 	}
 	away := idle && c.covered(env)
+	places := slices.Clone(scope.Places)
+	startSeq := c.placeSnapshot(places)
 	var r *pending
 	rejoined := false
 	if away {
 		r, rejoined = c.ask(key, func() *pending {
 			return c.open(prompt{
-				kind: "dangerous_action", session: session, subjects: subjects, place: scope.Place,
+				kind: "dangerous_action", session: session, subjects: subjects, places: places,
 				origin: &origin, env: env,
 				icon: "exclamationmark.triangle.fill", tint: "yellow", badge: appPath,
 				def: 1, timeout: 2 * time.Minute, outlives: true,
@@ -533,7 +575,7 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 				buttons: []button{{id: "cancel", label: l10n.T("Cancel")}, {id: "run", label: l10n.T("Go Ahead"), style: "destructive"}},
 				apply: func(choice int) {
 					if choice == 1 && (len(subjects) == 0 || c.subjectsAllowed(session, subjects)) {
-						c.once[key] = grant{at: time.Now(), session: session, subjects: subjects, place: scope.Place}
+						c.once[key] = grant{at: time.Now(), session: session, subjects: subjects, places: places}
 					}
 				},
 			})
@@ -594,14 +636,14 @@ func (c *Controller) ConfirmRisky(ctx context.Context, session, client, title, w
 		}
 		c.mu.Lock()
 		c.reload()
-		mutated := r.mutated
+		changed := c.placeChanged(startSeq)
 		if len(subjects) > 0 && !c.subjectsAllowed(session, subjects) {
 			err := c.deniedErr(subjects)
 			c.mu.Unlock()
 			return err
 		}
 		c.mu.Unlock()
-		if mutated {
+		if changed {
 			return errChanged(what)
 		}
 		return nil

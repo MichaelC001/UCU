@@ -204,8 +204,8 @@ func (e *Engine) webAct(session string, s webStep) Result {
 		aimed = e.aim(session, at, int(s.element))
 		var before *browserWindows
 		letBe, before = e.guardBrowser(tab)
-		if e.ctl != nil && s.kind != actScroll {
-			e.ctl.InvalidateRisky(tabPlace(at.TabID))
+		if s.kind != actScroll {
+			e.invalidateTab(at.TabID)
 		}
 		done, err = s.act(e.webWatching(session, before), at)
 		if !agreed.again(err, at.Expect, try) {
@@ -576,9 +576,7 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 		return errorResult("%v", err)
 	}
 	at.Sites = []string{target}
-	if e.ctl != nil {
-		e.ctl.InvalidateRisky(tabPlace(at.TabID))
-	}
+	e.invalidateTab(at.TabID)
 	letBe, before := e.guardBrowser(tab)
 	went, err := e.webWatching(session, before).Navigate(at, a.URL)
 	var page browser.Page
@@ -638,9 +636,7 @@ func (e *Engine) webClose(session string, a webCloseArgs) Result {
 	}
 	e.unshow(shownBy(session, false), at.TabID)
 	e.unshow(shownBy(session, true), at.TabID)
-	if e.ctl != nil {
-		e.ctl.InvalidateRisky(tabPlace(at.TabID))
-	}
+	e.invalidateTab(at.TabID)
 	letBe, before := e.guardBrowser(tab)
 	if err := e.webWatching(session, before).Close(at); err != nil {
 		if held := e.hold(session, err, at, tab, webAgreed{}); held != nil {
