@@ -2,6 +2,18 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.3
+
+On Windows, the UCU window offers this version: click to install it.
+
+- Fixed working in Chrome when its windows are on another desktop: showing a tab in the agent's window, pressing keys and taking pictures of the page failed and asked you to move the window.
+- Fixed a click that sent a form being followed by advice to click again when the page did not change. The agent is now told the content may already have been sent.
+
+Windows 版会在 UCU 窗口里提醒这个新版，点一下就能安装。
+
+- 修复了 Chrome 窗口在别的桌面上时，在智能体窗口里显示标签页、按键和网页截图都会失败，还要你去挪窗口的问题。
+- 修复了点击提交表单后页面没变化时，提示智能体再点一次的问题。现在会提醒内容可能已经发出去了。
+
 ## 0.4.2
 
 On Windows, install this version by hand from the releases page. From this version on, the UCU window tells you when a new version is out.
