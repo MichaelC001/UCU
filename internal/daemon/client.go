@@ -235,7 +235,9 @@ func connect() (net.Conn, *json.Decoder, *json.Encoder, error) {
 	}
 	// While the Windows installer is replacing files, wait for it instead of respawning the
 	// old daemon mid-install. If the new daemon starts first, use it right away.
-	if conn, dec, enc := waitForInstall(); conn != nil {
+	if conn, dec, enc, err := waitForInstall(); err != nil {
+		return nil, nil, nil, err
+	} else if conn != nil {
 		return conn, dec, enc, nil
 	}
 	if err := spawn(resident); err != nil {
@@ -312,7 +314,7 @@ func replaced() bool {
 }
 
 func waitGone() {
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if locked() {
 			continue
 		}
@@ -327,14 +329,20 @@ func waitGone() {
 // installMarkerAge caps how long a stale .updating marker (left by a killed installer) is honored.
 const installMarkerAge = 2 * time.Minute
 
+// installMarkerPath locates the installer's .updating marker from exe's directory without
+// requiring UCU.exe or bin\ucu.exe to be present (they may be moved aside mid-install).
 func installMarkerPath() string {
 	exe, err := fileutil.Executable()
 	if err != nil {
 		return ""
 	}
-	dir, ok := fileutil.AppBundle(exe)
-	if !ok {
-		return ""
+	return installMarkerForExe(exe)
+}
+
+func installMarkerForExe(exe string) string {
+	dir := filepath.Dir(exe)
+	if strings.EqualFold(filepath.Base(dir), "bin") {
+		dir = filepath.Dir(dir)
 	}
 	return filepath.Join(dir, ".updating")
 }
@@ -348,24 +356,28 @@ func installInProgress(marker string) bool {
 }
 
 // waitForInstall waits briefly while an in-place installer replaces UCU's files, returning a
-// connection immediately if the newly installed daemon starts answering.
-func waitForInstall() (net.Conn, *json.Decoder, *json.Encoder) {
+// connection immediately if the newly installed daemon starts answering, or an error if the
+// install is still active past the wait window so clients never respawn the old daemon.
+func waitForInstall() (net.Conn, *json.Decoder, *json.Encoder, error) {
 	marker := installMarkerPath()
 	if !installInProgress(marker) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		if !installInProgress(marker) {
 			break
 		}
 		if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err == nil {
-			return conn, json.NewDecoder(conn), json.NewEncoder(conn)
+			return conn, json.NewDecoder(conn), json.NewEncoder(conn), nil
 		}
 	}
 	if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err == nil {
-		return conn, json.NewDecoder(conn), json.NewEncoder(conn)
+		return conn, json.NewDecoder(conn), json.NewEncoder(conn), nil
 	}
-	return nil, nil, nil
+	if installInProgress(marker) {
+		return nil, nil, nil, errors.New("UCU is updating; retry in a moment")
+	}
+	return nil, nil, nil, nil
 }
 
 // spawn starts a detached daemon, which stays after agents leave if resident.

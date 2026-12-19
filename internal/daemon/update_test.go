@@ -41,4 +41,13 @@ func TestInstallMarkerFreshness(t *testing.T) {
 	if installInProgress(marker) {
 		t.Fatal("stale marker wedged installInProgress")
 	}
+	// Locating .updating must work even while UCU.exe and bin/ucu.exe are moved aside.
+	root := t.TempDir()
+	want := filepath.Join(root, ".updating")
+	if got := installMarkerForExe(filepath.Join(root, "UCU.exe")); got != want {
+		t.Fatalf("installMarkerForExe(UCU.exe) = %q, want %q", got, want)
+	}
+	if got := installMarkerForExe(filepath.Join(root, "bin", "ucu.exe")); got != want {
+		t.Fatalf("installMarkerForExe(bin/ucu.exe) = %q, want %q", got, want)
+	}
 }

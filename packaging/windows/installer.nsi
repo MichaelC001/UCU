@@ -37,8 +37,10 @@ LangString CodexRestoreFailed ${LANG_ENGLISH} "Could not restore Codex settings.
 LangString CodexRestoreFailed ${LANG_SIMPCHINESE} "无法恢复 Codex 设置。卸载后会保留数据，重新安装 UCU 后可重试。$\r$\n$\r$\n$1"
 LangString FileInUse ${LANG_ENGLISH} "UCU is still in use and cannot be replaced. Close any agents using UCU and run the installer again."
 LangString FileInUse ${LANG_SIMPCHINESE} "UCU 仍在使用中，无法替换。请关闭正在使用 UCU 的智能体后重新运行安装程序。"
-LangString InstallFailed ${LANG_ENGLISH} "Could not write the new UCU files. Your previous version has been restored."
-LangString InstallFailed ${LANG_SIMPCHINESE} "无法写入新版 UCU 文件，已恢复原来的版本。"
+LangString InstallFailed ${LANG_ENGLISH} "Could not write the new UCU files. Your previous version was kept."
+LangString InstallFailed ${LANG_SIMPCHINESE} "无法写入新版 UCU 文件，已保留原来的版本。"
+LangString ReplaceFailed ${LANG_ENGLISH} "Could not replace UCU files cleanly. Reinstall UCU if it does not start."
+LangString ReplaceFailed ${LANG_SIMPCHINESE} "替换 UCU 文件时出错。如果 UCU 无法启动，请重新运行安装程序。"
 LangString UninstallIncomplete ${LANG_ENGLISH} "Some UCU files could not be removed because they are still in use. Close any agents using UCU and delete the remaining folder(s):$\r$\n$\r$\n$3"
 LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使用中，未能删除。请关闭正在使用 UCU 的智能体后手动删除以下文件夹：$\r$\n$\r$\n$3"
 
@@ -74,9 +76,12 @@ LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使�
           Rename "${ROLLBACK_BACKUP}" "${ROLLBACK_ORIG}"
         ${EndIf}
       ${EndIf}
+      SetOutPath "$INSTDIR"
+      RMDir /r "$INSTDIR\.new"
       Delete "$INSTDIR\.updating"
-      IfSilent +2
+      ${IfNot} ${Silent}
         MessageBox MB_OK|MB_ICONEXCLAMATION "$(FileInUse)"
+      ${EndIf}
       Abort
     ${EndIf}
   ${EndIf}
@@ -103,36 +108,116 @@ LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使�
 !macroend
 
 Section
-  ; Mark installation in progress so reconnecting MCP clients wait instead of respawning the
-  ; old daemon while binaries are being replaced.
+  ; Stage the complete new release into a sibling subfolder on the same volume first. If
+  ; extraction fails (e.g. disk full), nothing in the working installation has been touched.
   CreateDirectory "$INSTDIR"
+  RMDir /r "$INSTDIR\.new"
+  SetOutPath "$INSTDIR\.new"
+  ClearErrors
+  File /r "${SOURCE}/*"
+  ${If} ${Errors}
+    SetOutPath "$INSTDIR"
+    RMDir /r "$INSTDIR\.new"
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
+    ${EndIf}
+    Abort
+  ${EndIf}
+
+  ; Mark installation in progress so reconnecting MCP clients wait instead of respawning the
+  ; old daemon while binaries and resources are swapped on the same volume.
   FileOpen $0 "$INSTDIR\.updating" w
   FileClose $0
 
   !insertmacro StopDaemon
   !insertmacro MoveAwayInstall "$INSTDIR\bin\ucu.exe" $R0 "" ""
   !insertmacro MoveAwayInstall "$INSTDIR\UCU.exe" $R1 "$INSTDIR\bin\ucu.exe" "$R0"
-  RMDir /r "$INSTDIR\chrome-extension"
-  RMDir /r "$INSTDIR\l10n"
-  SetOutPath "$INSTDIR"
+
+  ; Swap directories and executables on the same volume; roll back everything if any rename fails.
+  RMDir /r "$INSTDIR\.old-ext"
+  RMDir /r "$INSTDIR\.old-l10n"
+  StrCpy $R2 ""
+  StrCpy $R3 ""
+  ${If} ${FileExists} "$INSTDIR\chrome-extension\*.*"
+    ClearErrors
+    Rename "$INSTDIR\chrome-extension" "$INSTDIR\.old-ext"
+    ${IfNot} ${Errors}
+      StrCpy $R2 "$INSTDIR\.old-ext"
+    ${EndIf}
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\l10n\*.*"
+    ClearErrors
+    Rename "$INSTDIR\l10n" "$INSTDIR\.old-l10n"
+    ${IfNot} ${Errors}
+      StrCpy $R3 "$INSTDIR\.old-l10n"
+    ${EndIf}
+  ${EndIf}
+
+  CreateDirectory "$INSTDIR\bin"
   ClearErrors
-  File /r "${SOURCE}/*"
+  Rename "$INSTDIR\.new\UCU.exe" "$INSTDIR\UCU.exe"
+  ${IfNot} ${Errors}
+    Rename "$INSTDIR\.new\bin\ucu.exe" "$INSTDIR\bin\ucu.exe"
+  ${EndIf}
+  ${IfNot} ${Errors}
+    Rename "$INSTDIR\.new\chrome-extension" "$INSTDIR\chrome-extension"
+  ${EndIf}
+  ${IfNot} ${Errors}
+    Rename "$INSTDIR\.new\l10n" "$INSTDIR\l10n"
+  ${EndIf}
+
   ${If} ${Errors}
-    ; Restore the previous executables if writing the new files failed (e.g. disk full).
+    StrCpy $R4 1
     ${If} $R0 != ""
       Delete "$INSTDIR\bin\ucu.exe"
+      ClearErrors
       Rename "$R0" "$INSTDIR\bin\ucu.exe"
+      ${If} ${Errors}
+        StrCpy $R4 0
+      ${EndIf}
     ${EndIf}
     ${If} $R1 != ""
       Delete "$INSTDIR\UCU.exe"
+      ClearErrors
       Rename "$R1" "$INSTDIR\UCU.exe"
+      ${If} ${Errors}
+        StrCpy $R4 0
+      ${EndIf}
     ${EndIf}
+    ${If} $R2 != ""
+      RMDir /r "$INSTDIR\chrome-extension"
+      ClearErrors
+      Rename "$R2" "$INSTDIR\chrome-extension"
+      ${If} ${Errors}
+        StrCpy $R4 0
+      ${EndIf}
+    ${EndIf}
+    ${If} $R3 != ""
+      RMDir /r "$INSTDIR\l10n"
+      ClearErrors
+      Rename "$R3" "$INSTDIR\l10n"
+      ${If} ${Errors}
+        StrCpy $R4 0
+      ${EndIf}
+    ${EndIf}
+    SetOutPath "$INSTDIR"
+    RMDir /r "$INSTDIR\.new"
     Delete "$INSTDIR\.updating"
-    IfSilent +2
-      MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
+    ${IfNot} ${Silent}
+      ${If} $R4 == 1
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
+      ${Else}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(ReplaceFailed)"
+      ${EndIf}
+    ${EndIf}
     Abort
   ${EndIf}
-  ; Remove old backup binaries only after the new ones are safely in place.
+
+  ; All new files are in place; remove staging and old backup copies.
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\.new"
+  RMDir /r "$INSTDIR\.old-ext"
+  RMDir /r "$INSTDIR\.old-l10n"
   Delete "$INSTDIR\ucu-replaced-*.ucu-old"
   Delete "$TEMP\ucu-replaced-*.ucu-old"
   Delete "$TEMP\ns*.tmp.ucu-old"

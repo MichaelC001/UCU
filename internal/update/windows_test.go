@@ -22,16 +22,43 @@ func sha256Digest(b []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// minimalPE builds a valid minimal PE32 executable header (DOS header with e_lfanew ->
-// PE\0\0 signature -> COFF header) plus an arbitrary trailing payload, matching NSIS's layout.
+// minimalPE builds a valid minimal PE32 executable image (DOS header -> PE\0\0 -> COFF
+// FileHeader with IMAGE_FILE_EXECUTABLE_IMAGE -> PE32 OptionalHeader -> 1 section header)
+// plus an arbitrary trailing payload, matching NSIS's layout.
 func minimalPE(payload []byte) []byte {
+	const (
+		peOffset   = 0x40
+		coffSize   = 20
+		optSize    = 224 // sizeof(pe.OptionalHeader32)
+		sectSize   = 40  // sizeof(pe.SectionHeader32)
+		headerSize = peOffset + 4 + coffSize + optSize + sectSize
+	)
+	buf := make([]byte, headerSize)
+	buf[0], buf[1] = 'M', 'Z'
+	binary.LittleEndian.PutUint32(buf[0x3c:0x40], peOffset)
+	copy(buf[peOffset:peOffset+4], []byte{'P', 'E', 0, 0})
+	coff := buf[peOffset+4:]
+	binary.LittleEndian.PutUint16(coff[0:2], 0x014c) // IMAGE_FILE_MACHINE_I386
+	binary.LittleEndian.PutUint16(coff[2:4], 1)      // NumberOfSections
+	binary.LittleEndian.PutUint16(coff[16:18], optSize)
+	binary.LittleEndian.PutUint16(coff[18:20], 0x0002) // IMAGE_FILE_EXECUTABLE_IMAGE
+	opt := buf[peOffset+4+coffSize:]
+	binary.LittleEndian.PutUint16(opt[0:2], 0x010b) // PE32 magic
+	binary.LittleEndian.PutUint32(opt[92:96], 16)   // NumberOfRvaAndSizes (16 * 8 = 128 bytes)
+	sect := buf[peOffset+4+coffSize+optSize:]
+	copy(sect[0:5], ".text")
+	return append(buf, payload...)
+}
+
+// headerOnlyPE builds a PE with only a COFF header (no executable flag or optional header),
+// which pe.Open parses as an object-like header but is not a runnable Windows executable.
+func headerOnlyPE(payload []byte) []byte {
 	const peOffset = 0x40
-	// DOS header (64 bytes) + "PE\0\0" (4 bytes) + COFF FileHeader (20 bytes)
 	buf := make([]byte, peOffset+4+20)
 	buf[0], buf[1] = 'M', 'Z'
 	binary.LittleEndian.PutUint32(buf[0x3c:0x40], peOffset)
 	copy(buf[peOffset:peOffset+4], []byte{'P', 'E', 0, 0})
-	binary.LittleEndian.PutUint16(buf[peOffset+4:peOffset+6], 0x014c) // IMAGE_FILE_MACHINE_I386
+	binary.LittleEndian.PutUint16(buf[peOffset+4:peOffset+6], 0x014c)
 	return append(buf, payload...)
 }
 
@@ -141,6 +168,7 @@ func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) 
 	tamperedPayload := minimalPE(bytes.Repeat([]byte("evil-installer"), 128))
 	nonPEPayload := []byte("<html>not an executable</html>")
 	fakeMZPayload := append([]byte("MZ"), bytes.Repeat([]byte("not-a-real-pe"), 16)...)
+	objPEPayload := headerOnlyPE(bytes.Repeat([]byte("object"), 16))
 
 	cases := []struct {
 		name       string
@@ -186,6 +214,14 @@ func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) 
 			name:       "two-byte MZ prefix without PE header is rejected",
 			served:     fakeMZPayload,
 			advertised: fakeMZPayload,
+			status:     http.StatusOK,
+			wantErr:    true,
+			wantVerify: true,
+		},
+		{
+			name:       "COFF header without executable optional header is rejected",
+			served:     objPEPayload,
+			advertised: objPEPayload,
 			status:     http.StatusOK,
 			wantErr:    true,
 			wantVerify: true,

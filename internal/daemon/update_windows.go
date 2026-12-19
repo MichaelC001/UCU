@@ -87,11 +87,11 @@ func startInstaller(installer, targetDir string) (*exec.Cmd, error) {
 	}
 	// If this process is in a restricted job that forbids breakaway, launch as a child of
 	// the user's desktop shell (Explorer) so exiting UCU cannot terminate the installer.
+	// Never fall back to launching inside a restricted job that would kill the installer.
 	if shell, err := shellProcess(); err == nil {
 		defer windows.CloseHandle(shell)
 		ways = append(ways, &syscall.SysProcAttr{CreationFlags: flags, ParentProcess: syscall.Handle(shell), CmdLine: cmdLine})
 	}
-	ways = append(ways, &syscall.SysProcAttr{CreationFlags: flags, CmdLine: cmdLine})
 	env := installerEnv(userEnviron(os.Environ()))
 	dir, _ := os.UserHomeDir()
 	var lastErr error

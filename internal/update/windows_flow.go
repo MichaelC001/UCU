@@ -201,13 +201,20 @@ func (u *Updater) downloadWindows(ctx context.Context) (string, error) {
 	return dest, nil
 }
 
-// verifyPEExecutable confirms the downloaded file has a valid Windows PE header (DOS
-// stub pointing to a PE\0\0 COFF header), not just a two-byte "MZ" prefix.
+// verifyPEExecutable confirms the downloaded file is a runnable Windows PE executable
+// image (not an object file, DLL, or arbitrary bytes with an "MZ" prefix).
 func verifyPEExecutable(path string) error {
 	f, err := pe.Open(path)
 	if err != nil {
 		return fmt.Errorf("%w: downloaded file is not a valid Windows executable: %v", ErrVerify, err)
 	}
-	_ = f.Close()
+	defer f.Close()
+	if f.FileHeader.Characteristics&pe.IMAGE_FILE_EXECUTABLE_IMAGE == 0 ||
+		f.FileHeader.Characteristics&pe.IMAGE_FILE_DLL != 0 {
+		return fmt.Errorf("%w: downloaded file is not an executable image", ErrVerify)
+	}
+	if f.OptionalHeader == nil || len(f.Sections) == 0 {
+		return fmt.Errorf("%w: downloaded file is missing PE image headers", ErrVerify)
+	}
 	return nil
 }
