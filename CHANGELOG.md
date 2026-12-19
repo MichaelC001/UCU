@@ -2,6 +2,16 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.6
+
+On Windows, the UCU window offers this version: click to install it.
+
+- Fixed the cursor not showing, or showing over your own window, when the agent worked in a page in its own browser window.
+
+Windows 版会在 UCU 窗口里提醒这个新版，点一下就能安装。
+
+- 修复了智能体在自己的浏览器窗口里操作网页时，光标不出现或出现在你自己窗口上的问题。
+
 ## 0.4.5
 
 On Windows, the UCU window offers this version: click to install it.
