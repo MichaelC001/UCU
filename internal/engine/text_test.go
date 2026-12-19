@@ -258,3 +258,40 @@ func TestTypedIntoChecksWebField(t *testing.T) {
 		t.Error("typedInto missed a value change in the web field")
 	}
 }
+
+// A web field in a window covered by others took the write, but its accessibility still
+// read the old value; the text was then sent again as keys and the field held it twice
+// (cursor.com in Chrome, 2026-12-19). An accepted write is not sent again.
+func TestWebWriteNotRepeatedWhileUnread(t *testing.T) {
+	origSee := seeNode
+	t.Cleanup(func() { seeNode = origSee })
+	node := &platform.Node{ID: 1, Role: "AXTextField", TextInput: true, Web: true, Value: ""}
+	seeNode = func(target, int) (*platform.Node, error) { n := *node; return &n, nil }
+	field := &fakeField{}
+	_, shown, err := writePlainLines(field, target{}, node, "orzen-cloud-host")
+	if err != nil || shown {
+		t.Fatalf("shown=%v err=%v", shown, err)
+	}
+	if !slices.Equal(field.writes, []string{"splice:orzen-cloud-host"}) {
+		t.Fatalf("writes %v", field.writes)
+	}
+	// set_value on the same field: not "did not take the value", which made the agent write again.
+	other, err := wroteValue(target{}, node, "orzen-cloud-host")
+	if err != nil || other == "" {
+		t.Fatalf("set_value readback: other=%q err=%v", other, err)
+	}
+}
+
+// A terminal's tab button and its input had the same name, and type_text named by it typed
+// onto the tab (Grok Build in Chrome, 2026-12-19): the field comes first.
+func TestTypingTargetPrefersField(t *testing.T) {
+	nodes := []platform.Node{
+		{ID: 1, Role: "AXButton", Label: "终端 1，终端", Actions: []string{"AXPress"}, W: 80, H: 20},
+		{ID: 2, Role: "AXTextField", Label: "终端 1，终端", TextInput: true, W: 600, H: 20},
+	}
+	found := findMatches(nodes, "终端 1，终端", "")
+	fieldsFirst(found)
+	if found[0].node.ID != 2 {
+		t.Fatalf("picked %d", found[0].node.ID)
+	}
+}

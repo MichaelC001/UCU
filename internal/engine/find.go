@@ -179,11 +179,30 @@ func recognize(png []byte) ([]textBox, error) {
 // locateText resolves the element an action names by its text (target, optional role):
 // the best match.
 func locateText(t target, text, role string) (*platform.Node, error) {
+	return locate(t, text, role, false)
+}
+
+// locateField is locateText for text to be typed: a field that takes it comes before what
+// does not. "终端 1，终端" named a terminal's tab button and its input alike, and the text
+// went to the tab (Grok Build in Chrome, 2026-12-19).
+func locateField(t target, text string) (*platform.Node, error) {
+	return locate(t, text, "", true)
+}
+
+func fieldsFirst(found []match) {
+	takes := func(m match) bool { return m.node.TextInput && m.node.W > 0 }
+	sort.SliceStable(found, func(i, j int) bool { return takes(found[i]) && !takes(found[j]) })
+}
+
+func locate(t target, text, role string, field bool) (*platform.Node, error) {
 	snap, err := platform.AXSnapshot(t.app.PID, t.win.ID, maxNodes, 0, 0)
 	if err != nil {
 		return nil, err
 	}
 	found := findMatches(snap.Nodes, text, role)
+	if field {
+		fieldsFirst(found)
+	}
 	if len(found) == 0 || found[0].node.W <= 0 {
 		return nil, fmt.Errorf("no element matching %q in %s; scroll if it may be further down a list, use find, or get_app_state with ocr=true for text that is not an element", text, t.app.Name)
 	}

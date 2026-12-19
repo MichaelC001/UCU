@@ -5,6 +5,7 @@
 <input id="seats" type="number" value="1" aria-label="Seats"><br>
 <select id="session" aria-label="Session"><option>None</option><option>Morning</option><option>Evening</option></select><br>
 <input id="restless" aria-label="Restless"> <input id="next" aria-label="Next"> <input id="closed" aria-label="Closed" disabled><br>
+<input id="terminal" aria-label="Terminal"><br>
 <script>
 const host = new URLSearchParams(location.search).get('host') || '?';
 const log = (type, extra) => fetch('/log', {method: 'POST', body: JSON.stringify(Object.assign({host, type}, extra))});
@@ -12,6 +13,10 @@ for (const id of ['notes', 'seats', 'session', 'restless', 'next']) {
   const field = document.getElementById(id);
   field.addEventListener('input', e => log(id, {trusted: e.isTrusted, value: field.value}));
 }
+// Like a web terminal, it hands each input on and empties itself.
+let received = '';
+const terminal = document.getElementById('terminal');
+terminal.addEventListener('input', e => { received += terminal.value; terminal.value = ''; log('terminal', {trusted: e.isTrusted, value: received}); });
 const held = e => (e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey ? 'shift+' : '');
 document.getElementById('notes').addEventListener('keydown', e => log('keydown', {trusted: e.isTrusted, key: held(e) + e.key + ' ' + e.code + (e.isComposing ? ' composing' : '')}));
 // The page moves the focus on as this field gets it.

@@ -83,7 +83,12 @@ func (e *Engine) typeText(session string, a typeArgs) (result Result) {
 	named := a.Element != 0 || a.Target != ""
 	var node *platform.Node
 	if named {
-		if node, err = elementFor(t, a.Element, a.Target, ""); err != nil {
+		if a.Element != 0 {
+			node, err = elementFor(t, a.Element, "", "")
+		} else {
+			node, err = locateField(t, a.Target)
+		}
+		if err != nil {
 			return errorResult("%v", err)
 		}
 	}
@@ -426,6 +431,12 @@ func writePlainLines(f textField, t target, n *platform.Node, text string) (how 
 					method = "accessibility value (the field passed it on to the page; the screenshot shows the result)"
 					continue
 				}
+			}
+			// A page takes a write it accepted, but a window covered by others may tell of it
+			// seconds late: typed again, the text was there twice (Chrome on cursor.com,
+			// 2026-12-19, accessibility still behind after more than a second).
+			if n.Web {
+				return "accessibility value (the page does not show it yet; read the field before typing again)", false, nil
 			}
 		}
 		if err := f.ready(); err != nil {

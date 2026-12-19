@@ -111,6 +111,11 @@ func wroteValue(t target, n *platform.Node, want string) (other string, err erro
 		if asShown(now.Value) != asShown(n.Value) && !numberRoles[n.Role] {
 			return fmt.Sprintf(" It now shows %q.", shown), nil
 		}
+		if n.Web && asShown(now.Value) == asShown(n.Value) {
+			// A covered window may tell of the write seconds late (Chrome, 2026-12-19): the
+			// page held the value while its accessibility still read the old one.
+			return " The page does not show it yet: read it before writing again.", nil
+		}
 		how := byHand(n)
 		if n.TextInput {
 			how = "type_text may do it."

@@ -67,6 +67,15 @@ func TestFieldsThatRefuse(t *testing.T) {
 				if events.count(host, "next") > 0 {
 					t.Errorf("the text went into the next field: %s", out)
 				}
+				// A field that hands the text on and empties itself took it, and the text was
+				// sent again as keys: twice in a web terminal (2026-12-19).
+				callMaybe(t, "type_text", map[string]any{"app": app, "target": "Terminal", "text": "ab"})
+				time.Sleep(time.Second)
+				if events.find(host, "terminal", func(ev map[string]any) bool { v, _ := ev["value"].(string); return len(v) > len("ab") }) {
+					t.Errorf("the terminal got the text more than once: %v", events.values(host, "terminal", "value"))
+				} else if !events.find(host, "terminal", func(ev map[string]any) bool { return ev["value"] == "ab" }) {
+					t.Errorf("the terminal did not get the text: %v", events.values(host, "terminal", "value"))
+				}
 				if out, ok := callMaybe(t, "type_text", map[string]any{"app": app, "target": "Closed", "text": "17"}); ok || !strings.Contains(out, "is disabled") {
 					t.Errorf("a disabled field: %s", out)
 				}
