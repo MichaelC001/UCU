@@ -113,8 +113,7 @@ func AXFocusedWindow(pid int) uint32 {
 
 // AXKeysTo has the app's keys go to a window, when they go to another, and returns the
 // window that still takes them, or 0 when it is this one or nobody can tell. The app stays
-// behind and its windows keep their order. Without change it only looks, as for a window
-// on another desktop.
+// behind and its windows keep their order. Without change it only looks.
 func AXKeysTo(pid int, wid uint32, change bool) uint32 {
 	if Quiet(pid) {
 		return 0

@@ -22,3 +22,11 @@ func DrawPages(wid uint32) {}
 
 // HoldOrder is for Windows, where a browser may raise its other windows as it makes one.
 func HoldOrder(pid int) (restore func()) { return func() {} }
+
+// DesktopScreens are the screens that show an ordinary desktop now, without the menu bar and
+// Dock: where a window the browser makes for the agent draws (drawn.m).
+func DesktopScreens() []Screen {
+	var out []Screen
+	_ = decode(C.ucu_desktop_screens_json(), &out)
+	return out
+}

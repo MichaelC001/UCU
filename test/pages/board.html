@@ -24,5 +24,6 @@ const tip = document.getElementById("tip");
 tip.addEventListener("close", (e) => log("closed", {}, e));
 addEventListener("scroll", () => log("scrolled", { y: scrollY }), { passive: true });
 document.getElementById("notes").addEventListener("scroll", (e) => log("notes", { y: e.target.scrollTop }), { passive: true });
+document.getElementById("notes").addEventListener("click", (e) => log("clicked", {}, e));
 tip.showModal();
 </script></body></html>

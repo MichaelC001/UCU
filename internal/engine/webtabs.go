@@ -437,12 +437,15 @@ func (e *Engine) webShow(session string, a webShowArgs) Result {
 		return e.webFailed(err)
 	}
 	pid := e.Browser.PIDOf(at.TabID)
-	v := browserWindow(pid, tab.Window)
-	if v.win.ID == 0 {
-		return errorResult("the window of tab %d was not found on the screen: it may be minimized or on another desktop, or another window of the browser lies in the same place with a tab of the same title. list_windows shows the browser's windows", at.TabID)
+	notFound := errorResult("the window of tab %d was not found: it may be minimized, or another window of the browser lies in the same place with a tab of the same title. list_windows shows the browser's windows", at.TabID)
+	v := tabWindow(at.TabID, pid, tab.Window)
+	// Windows in the same place with the same title are told apart once the tab shows, by its
+	// own title: two full-screen windows of the user's on another desktop were (2026-12-19).
+	if v.win.ID == 0 && (tab.Active || inFront(pid)) {
+		return notFound
 	}
 	if !tab.Active {
-		if inFront(pid) && frontWindow(pid) == v.win.ID {
+		if v.win.ID != 0 && inFront(pid) && frontWindow(pid) == v.win.ID {
 			return errorResult("the user is looking at another tab of this window, so it was left as it is. Go on with the page tools, try again when they are elsewhere, or ask them to show tab %d", at.TabID)
 		}
 		before, err := e.web(session).Show(at)
@@ -453,9 +456,15 @@ func (e *Engine) webShow(session string, a webShowArgs) Result {
 			noteShown(shownBy(session, e.prog != nil), tab, pid, before)
 		}
 		// What the page loads only once it shows is there now.
-		now, _, err := e.tabAt(session, at.TabID)
+		now, shown, err := e.tabAt(session, at.TabID)
 		if err == nil {
 			err = e.webKept(session, now)
+		}
+		if err == nil && v.win.ID == 0 {
+			if v = tabWindow(at.TabID, pid, shown.Window); v.win.ID == 0 {
+				e.unshow(shownBy(session, e.prog != nil), at.TabID)
+				return notFound
+			}
 		}
 		if err != nil {
 			e.unshow(shownBy(session, e.prog != nil), at.TabID)

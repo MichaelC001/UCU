@@ -100,6 +100,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         window.orderFrontRegardless()
         if ProcessInfo.processInfo.environment["UCU_TEST_SECOND_WINDOW"] != nil { openSecond() }
         dump()
+        // With UCU_TEST_FULLSCREEN, full screen, on a desktop of its own, as an app the user
+        // keeps that way: their other windows are then on a desktop they are not looking at.
+        if ProcessInfo.processInfo.environment["UCU_TEST_FULLSCREEN"] != nil {
+            window.styleMask.insert(.resizable)
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [unowned self] in window.toggleFullScreen(nil) }
+        }
         // With UCU_TEST_OTHER_SPACE, moved onto a desktop the user is not looking at.
         if ProcessInfo.processInfo.environment["UCU_TEST_OTHER_SPACE"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [unowned self] in if !moveToOtherSpace(window) { exit(3) } }

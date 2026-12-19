@@ -572,12 +572,13 @@ type Staged struct {
 // Stage shows the session's tab in a window of its own, behind the user's: for a picture of
 // the page, or keys from outside it: one in its group, or one it opened (a group may not have
 // been made). The tab leaves the session's group until Unstage.
-func (c Calls) Stage(at At, group Group, opened bool) (Staged, error) {
+func (c Calls) Stage(at At, group Group, opened bool, drawn []Rect) (Staged, error) {
 	var r Staged
 	at.group = &group
 	_, err := c.do("stage", at, struct {
-		Opened bool `json:"opened"`
-	}{opened}, &r)
+		Opened bool   `json:"opened"`
+		Drawn  []Rect `json:"drawn,omitempty"` // where a window made now draws; none: anywhere
+	}{opened, drawn}, &r)
 	return r, err
 }
 

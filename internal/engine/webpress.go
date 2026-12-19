@@ -57,11 +57,14 @@ type webPress struct {
 // webUnchanged is the advice when a press left the page's text as it was. A card dragged by
 // events sent to the window was not dropped, two times of two, and a long press there did
 // nothing, with no word of either (Edge on Windows, 2026-12-12).
+// What a press sent may show nowhere at once: a message sent on a site reached it, the page
+// told nothing, and the agent pressed again two other ways (2026-12-19).
 var webUnchanged = map[webMode]string{
-	modePage: "If the page should have reacted (a canvas, a slider, a check that the input is real), " +
+	modePage: "What it sent may have gone all the same (a message, a form): check that before pressing again. " +
+		"If the page should have reacted (a canvas, a slider, a check that the input is real), " +
 		"retry with mode=window (real events sent to the browser window from the background; the tab is shown for a moment) " +
 		"or mode=foreground (the real pointer: waits for the user to pause and brings the browser forward for the moment).",
-	modeWindow: "The page shows no change, so it has probably not taken this. Drag and drop (cards, rows to sort) does not work " +
+	modeWindow: "The page shows no change, so it has probably not taken this, unless what it sent shows nowhere: check before pressing again. Drag and drop (cards, rows to sort) does not work " +
 		"this way: leave out mode for it. For a long press, hold longer. Otherwise retry with mode=foreground " +
 		"(the real pointer: waits for the user to pause and brings the browser forward for the moment).",
 	modeForeground: "The page shows no change. Look at it before trying again: what it did may show in no text.",
@@ -261,7 +264,7 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 		if spots.Scale.X <= 0 || spots.Scale.Y <= 0 {
 			return spots, browserView{}, errors.New("reload the UCU extension on the browser’s extensions page before using window coordinates")
 		}
-		return spots, findBrowserWindow(pid, spots.Window), nil
+		return spots, tabWindow(at.TabID, pid, spots.Window), nil
 	}
 	_, v, err := look()
 	if err != nil {
@@ -334,7 +337,7 @@ func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At
 			if !now.Visible {
 				return errors.New("the tab is no longer showing; the drag had already started and was cancelled before release — check the page before retrying")
 			}
-			nowWin := findBrowserWindow(pid, now.Window)
+			nowWin := tabWindow(at.TabID, pid, now.Window)
 			if nowWin.win.ID != t.win.ID || nowWin.win.X != t.win.X || nowWin.win.Y != t.win.Y ||
 				now.Origin != spots.Origin || now.Zoom != spots.Zoom || now.Scale != spots.Scale ||
 				!sameDrop(now.Drop, spots.Drop) {

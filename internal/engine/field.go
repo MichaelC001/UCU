@@ -23,7 +23,9 @@ func aimKeys(t target, a appArgs) error {
 	}
 	front := inFront(t.app.PID)
 	guardFocus(t)
-	other := platform.AXKeysTo(t.app.PID, t.win.ID, t.win.Onscreen && !front)
+	// A window on another desktop takes them too: made main there, it stays there and the
+	// user stays on theirs (Chrome, macOS 27.2, 2026-12-19).
+	other := platform.AXKeysTo(t.app.PID, t.win.ID, !front)
 	switch {
 	case other == 0:
 		return nil

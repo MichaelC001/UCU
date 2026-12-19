@@ -56,3 +56,6 @@ func (h hwnd) shownAbove() hwnd {
 		}
 	}
 }
+
+// DesktopScreens is for the Mac, where a window made off the shown desktops is not drawn.
+func DesktopScreens() []Screen { return nil }

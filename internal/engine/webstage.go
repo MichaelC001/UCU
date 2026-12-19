@@ -41,7 +41,11 @@ func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, 
 	pid := e.Browser.PIDOf(at.TabID)
 	before, _ := platform.Windows(pid)
 	order := platform.HoldOrder(pid)
-	s, err := e.web(session).Stage(at, e.tabGroup(session), openedBy(session, at.TabID))
+	var drawn []browser.Rect
+	for _, d := range platform.DesktopScreens() {
+		drawn = append(drawn, browser.Rect{X: d.X, Y: d.Y, W: d.W, H: d.H})
+	}
+	s, err := e.web(session).Stage(at, e.tabGroup(session), openedBy(session, at.TabID), drawn)
 	if err != nil {
 		if browser.Code(err) == "not_own" {
 			err = fmt.Errorf("tab %d is the user's, and it is not moved out of their window: it can be pictured only while its window shows it. "+
@@ -75,6 +79,24 @@ func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, 
 	}
 	st.back.Reset(stageHold)
 	return st.pid, st.win, nil
+}
+
+// tabWindow is the window a tab is in, at b: the one made for it when it is staged, known by
+// its number. Two of them in the same place with the same title were not told apart by where
+// they lie (2026-12-19).
+func tabWindow(tab, pid int, b browser.Rect) browserView {
+	webStaged.Lock()
+	st := webStaged.of[tab]
+	webStaged.Unlock()
+	if st != nil {
+		wins, _ := platform.Windows(pid)
+		for _, w := range wins {
+			if w.ID == st.win.ID {
+				return browserView{win: w, ext: b, scale: platform.BrowserScale(w.ID)}
+			}
+		}
+	}
+	return findBrowserWindow(pid, b)
 }
 
 // newWindow is the browser's window at b that was not among before: the one made for a tab

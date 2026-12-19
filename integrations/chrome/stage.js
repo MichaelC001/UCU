@@ -19,22 +19,23 @@ async function stageOf(tab) {
 /**
  * Shows the agent's tab in a window of its own, the size of the one it was in and where that
  * is, so that the page is laid out as there and the user's window hides it. fresh: the window
- * was just made.
+ * was just made. drawn: the screens a window made now is drawn on (the daemon's DesktopScreens);
+ * a window on a screen that shows a full-screen app goes on another desktop, where it is not.
  */
-export async function stage(tab, groupId, opened) {
+export async function stage(tab, groupId, opened, drawn) {
   if (await stageOf(tab)) return { windowId: tab.windowId, fresh: false };
   if (!opened && (groupId == null || tab.groupId !== groupId)) {
     throw new CommandError("not_own", "the tab is not one this session opened");
   }
   const from = await chrome.windows.get(tab.windowId);
-  const win = await chrome.windows.create({
-    tabId: tab.id,
-    focused: false,
-    left: from.left,
-    top: from.top,
-    width: from.width,
-    height: from.height,
-  });
+  let frame = { left: from.left, top: from.top, width: from.width, height: from.height };
+  const x = from.left + from.width / 2, y = from.top + from.height / 2;
+  const on = (s) => x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h;
+  if (drawn?.length && !drawn.some(on)) {
+    const s = drawn[0];
+    frame = { left: Math.round(s.x), top: Math.round(s.y), width: Math.round(Math.min(from.width, s.w)), height: Math.round(Math.min(from.height, s.h)) };
+  }
+  const win = await chrome.windows.create({ tabId: tab.id, focused: false, ...frame });
   staged.set(tab.id, { windowId: win.id, from: from.id, index: tab.index });
   return { windowId: win.id, fresh: true };
 }
