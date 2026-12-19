@@ -168,7 +168,7 @@ func (e *Engine) waitUserIdle() error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if err := wordFinished(platform.KeyboardPID(), deadline); err != nil {
+	if err := wordFinished(keyboardPID(), deadline); err != nil {
 		return err
 	}
 	return e.ended()

@@ -617,14 +617,17 @@ func TestInForegroundDoesNotRunTargetEndedBeforeActivate(t *testing.T) {
 	oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn := userIdle, fgAdminHolds, fgActivate, fgKeyboardIn, fgPointIn
 	oldOnly, oldKept, oldRel, oldWarp, oldPtr := fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgWarpMouse, pointerNow
 	oldKbPID, oldKbWin, oldFront, oldHasKb := keyboardPID, keyboardWindow, frontmostPID, fgHasKeyboard
-	oldStays, oldInt, oldGuard := keyboardStays, interrupted, fgGuardFocus
+	oldStays, oldInt, oldGuard, oldComp := keyboardStays, interrupted, fgGuardFocus, composing
 	t.Cleanup(func() {
 		userIdle, fgAdminHolds, fgActivate, fgKeyboardIn, fgPointIn = oldIdle, oldAdmin, oldAct, oldKbIn, oldPtIn
 		fgKeysOnlyTo, fgKeysKept, fgReleaseMods, fgWarpMouse, pointerNow = oldOnly, oldKept, oldRel, oldWarp, oldPtr
 		keyboardPID, keyboardWindow, frontmostPID, fgHasKeyboard = oldKbPID, oldKbWin, oldFront, oldHasKb
-		keyboardStays, interrupted, fgGuardFocus = oldStays, oldInt, oldGuard
+		keyboardStays, interrupted, fgGuardFocus, composing = oldStays, oldInt, oldGuard, oldComp
 	})
 
+	// The real call asks the app with the keyboard on the main thread, which no run loop serves
+	// in a test: with the user's caret in a Chrome field it waited for good (2026-12-19).
+	composing = func(int) bool { return false }
 	userIdle = func() float64 { return 2.0 }
 	fgAdminHolds = func() error { return nil }
 	fgKeyboardIn = func(int, uint32) bool { return true }
