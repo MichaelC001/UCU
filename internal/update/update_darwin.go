@@ -24,10 +24,15 @@ func New(dir, current string) *Updater {
 	if feed == "" {
 		return nil
 	}
-	u := &Updater{dir: dir, current: current, feed: feed, http: newHTTPClient(), verify: Verify}
+	return newDarwin(dir, current, feed, Verify)
+}
+
+func newDarwin(dir, current, feed string, verify func(app, version string) error) *Updater {
+	u := &Updater{dir: dir, current: current, feed: feed, http: newHTTPClient(), verify: verify}
 	if exe, err := os.Executable(); err == nil {
 		u.running, _ = os.Stat(exe)
 	}
+	u.cleanupDarwinTempFiles()
 	staged := u.staged()
 	if v, err := bundleVersion(staged); err == nil && Newer(v, current) && v != u.failed() {
 		if err := u.verify(staged, v); err == nil {
@@ -45,8 +50,25 @@ func New(dir, current string) *Updater {
 // AutoInstall reports that macOS installs verified updates when agents are idle.
 func (u *Updater) AutoInstall() bool { return true }
 
-// Cleanup is a no-op on macOS; install.go removes staged files once the new version takes over.
-func (u *Updater) Cleanup() {}
+// Cleanup removes leftover temporary files from an interrupted download without touching an
+// active Check or an already verified staged UCU.app.
+func (u *Updater) Cleanup() {
+	if !u.opMu.TryLock() {
+		return
+	}
+	defer u.opMu.Unlock()
+	u.cleanupDarwinTempFiles()
+}
+
+func (u *Updater) cleanupDarwinTempFiles() {
+	for _, pattern := range []string{"download-*.tmp", "download.zip"} {
+		matches, _ := filepath.Glob(filepath.Join(u.dir, pattern))
+		for _, p := range matches {
+			_ = os.Remove(p)
+		}
+	}
+	_ = os.RemoveAll(filepath.Join(u.dir, "unpacked"))
+}
 
 func (u *Updater) staged() string      { return filepath.Join(u.dir, appName) }
 func (u *Updater) manualPath() string  { return filepath.Join(u.dir, "manual") }
@@ -78,6 +100,10 @@ func (u *Updater) failed() string {
 // build and than what is already waiting. A download that fails a check is deleted, and
 // the error says which check.
 func (u *Updater) Check(ctx context.Context) error {
+	if !u.opMu.TryLock() {
+		return nil
+	}
+	defer u.opMu.Unlock()
 	if err := os.MkdirAll(u.dir, 0o700); err != nil {
 		return err
 	}

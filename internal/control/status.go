@@ -133,7 +133,7 @@ func (c *Controller) statusAction(action, arg string) {
 		return
 	case "update_now":
 		if c.hooks.UpdateNow != nil {
-			go c.hooks.UpdateNow()
+			go c.hooks.UpdateNow(arg)
 		}
 		return
 	case "extension_setup":

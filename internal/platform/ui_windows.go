@@ -398,7 +398,8 @@ func panelView() {
 							ui.Text(tr("Updating…"))
 						})
 					default:
-						ui.Button(tr("Update Now")).OnClick(func() { uiSend("update_now", "") })
+						ver := st.Update
+						ui.Button(tr("Update Now")).OnClick(func() { uiSend("update_now", ver) })
 					}
 				})
 				if errText != "" {

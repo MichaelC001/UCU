@@ -265,7 +265,7 @@ func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) 
 			if err := u.checkWindows(context.Background()); err != nil {
 				t.Fatalf("checkWindows: %v", err)
 			}
-			path, err := u.downloadWindows(context.Background())
+			path, err := u.downloadWindows(context.Background(), "0.4.2")
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("downloadWindows succeeded with path %q, want error", path)
@@ -305,7 +305,7 @@ func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) 
 			Size:    int64(len(validPayload)),
 			Digest:  sha256Digest(validPayload),
 		}
-		if _, err := u.downloadWindows(context.Background()); !errors.Is(err, ErrVerify) {
+		if _, err := u.downloadWindows(context.Background(), "0.4.2"); !errors.Is(err, ErrVerify) {
 			t.Fatalf("expected ErrVerify for HTTP asset URL on HTTPS feed, got %v", err)
 		}
 	})
@@ -347,7 +347,7 @@ func TestWindowsCleanupAndCheckSkipActiveDownload(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := u.downloadWindows(context.Background())
+		_, err := u.downloadWindows(context.Background(), "0.4.2")
 		done <- err
 	}()
 	<-started
@@ -401,7 +401,7 @@ func TestWindowsUpdatePreservesSiblingSettingsAndCleansUpAfterUpgrade(t *testing
 	if err := old.checkWindows(context.Background()); err != nil {
 		t.Fatalf("checkWindows: %v", err)
 	}
-	if _, err := old.downloadWindows(context.Background()); err != nil {
+	if _, err := old.downloadWindows(context.Background(), "0.4.2"); err != nil {
 		t.Fatalf("downloadWindows: %v", err)
 	}
 
@@ -422,5 +422,80 @@ func TestWindowsUpdatePreservesSiblingSettingsAndCleansUpAfterUpgrade(t *testing
 	gotCodex, err := os.ReadFile(codexPath)
 	if err != nil || !bytes.Equal(gotCodex, codexBytes) {
 		t.Fatalf("codex-integration.json changed across update: err=%v got=%q", err, gotCodex)
+	}
+}
+
+// Guards against installing a different version than the one the user clicked when a
+// background check discovers a newer release while the click waits for opMu.
+func TestWindowsDownloadRefusesMismatchedVersionAfterConcurrentCheck(t *testing.T) {
+	payload42 := minimalPE(bytes.Repeat([]byte("v042"), 64))
+	payload43 := minimalPE(bytes.Repeat([]byte("v043"), 64))
+	var downloads atomic.Int32
+	checkStarted := make(chan struct{})
+	releaseCheck := make(chan struct{})
+	var serve43 atomic.Bool
+
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		if serve43.Load() {
+			close(checkStarted)
+			<-releaseCheck
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v0.4.3",
+				"assets": []map[string]any{{
+					"name":                 "UCU-Setup-amd64.exe",
+					"browser_download_url": srv.URL + "/UCU-Setup-amd64.exe",
+					"size":                 len(payload43),
+					"digest":               sha256Digest(payload43),
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v0.4.2",
+			"assets": []map[string]any{{
+				"name":                 "UCU-Setup-amd64.exe",
+				"browser_download_url": srv.URL + "/UCU-Setup-amd64.exe",
+				"size":                 len(payload42),
+				"digest":               sha256Digest(payload42),
+			}},
+		})
+	})
+	mux.HandleFunc("/UCU-Setup-amd64.exe", func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		_, _ = w.Write(payload43)
+	})
+
+	u := newTestWindowsUpdater(t.TempDir(), "0.4.1", srv.URL+"/latest")
+	if err := u.checkWindows(context.Background()); err != nil || u.Ready() != "0.4.2" {
+		t.Fatalf("initial checkWindows = %v, Ready = %q", err, u.Ready())
+	}
+
+	serve43.Store(true)
+	checkDone := make(chan error, 1)
+	go func() { checkDone <- u.checkWindows(context.Background()) }()
+	<-checkStarted
+
+	dlDone := make(chan error, 1)
+	go func() {
+		_, err := u.downloadWindows(context.Background(), "0.4.2")
+		dlDone <- err
+	}()
+	close(releaseCheck)
+
+	if err := <-checkDone; err != nil {
+		t.Fatalf("second checkWindows: %v", err)
+	}
+	if err := <-dlDone; !errors.Is(err, ErrVersionChanged) {
+		t.Fatalf("downloadWindows(0.4.2) = %v, want ErrVersionChanged", err)
+	}
+	if downloads.Load() != 0 {
+		t.Fatalf("downloaded %d times despite version mismatch, want 0", downloads.Load())
+	}
+	if u.Ready() != "0.4.3" {
+		t.Fatalf("Ready = %q, want 0.4.3", u.Ready())
 	}
 }

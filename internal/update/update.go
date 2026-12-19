@@ -40,6 +40,10 @@ func FeedURL() string {
 // ErrVerify reports that a release asset failed metadata, size, digest, or binary checks.
 var ErrVerify = errors.New("update verification failed")
 
+// ErrVersionChanged reports that a newer release replaced the version the user clicked on
+// while an update check was in flight; the UI refreshes so the user confirms the new version.
+var ErrVersionChanged = errors.New("a newer update version became available")
+
 const (
 	every           = 24 * time.Hour
 	maxDownloadSize = 256 << 20

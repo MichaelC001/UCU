@@ -156,8 +156,10 @@ func (u *Updater) clearWindowsAvailable() {
 
 // downloadWindows downloads the available Windows installer into u.dir, verifies its exact
 // size, SHA-256 digest from the GitHub release metadata, and PE executable structure, and
-// returns the verified installer path. On any failure, no partial file is left behind.
-func (u *Updater) downloadWindows(ctx context.Context) (string, error) {
+// returns the verified installer path. When wantVersion is non-empty and a concurrent check
+// updated the available release to another version, it returns ErrVersionChanged without
+// downloading so the UI can refresh and let the user confirm the newer version.
+func (u *Updater) downloadWindows(ctx context.Context, wantVersion string) (string, error) {
 	u.opMu.Lock()
 	defer u.opMu.Unlock()
 	u.mu.Lock()
@@ -169,6 +171,9 @@ func (u *Updater) downloadWindows(ctx context.Context) (string, error) {
 	u.mu.Unlock()
 	if avail == nil {
 		return "", errors.New("no update is available")
+	}
+	if wantVersion != "" && avail.Version != wantVersion {
+		return "", fmt.Errorf("%w: requested %s, available %s", ErrVersionChanged, wantVersion, avail.Version)
 	}
 	if err := u.validateWindowsAvailable(avail); err != nil {
 		return "", err

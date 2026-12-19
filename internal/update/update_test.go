@@ -257,3 +257,36 @@ func TestInstallAfterManualReinstall(t *testing.T) {
 		t.Error("obsolete backup remains")
 	}
 }
+
+// Guards against interrupted macOS downloads leaking download-*.tmp files on disk while
+// keeping any already verified staged UCU.app intact.
+func TestNewCleansUpInterruptedDownloadWhileKeepingStagedApp(t *testing.T) {
+	u := ready(t)
+	staleTmp := filepath.Join(u.dir, "download-interrupted.tmp")
+	staleZip := filepath.Join(u.dir, "download.zip")
+	staleUnpacked := filepath.Join(u.dir, "unpacked")
+	if err := os.WriteFile(staleTmp, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staleZip, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(staleUnpacked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleUnpacked, "partial"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newDarwin(u.dir, "0.1.0", u.feed, func(app, version string) error { return nil })
+	if restarted.Ready() != "9.9.9" {
+		t.Fatalf("Ready = %q after restart, want 9.9.9", restarted.Ready())
+	}
+	for _, p := range []string{staleTmp, staleZip, staleUnpacked} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("interrupted download artifact %s was not cleaned up on startup", p)
+		}
+	}
+	if _, err := os.Stat(restarted.staged()); err != nil {
+		t.Fatalf("verified staged app was lost: %v", err)
+	}
+}

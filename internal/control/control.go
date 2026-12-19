@@ -112,7 +112,7 @@ type Hooks struct {
 	Quit           func()       // the user quit UCU
 	Opened         func()       // the user opened UCU.app
 	ExtensionSetup func(string) // an action from the extension status row
-	UpdateNow      func()       // the user asked for the downloaded update now
+	UpdateNow      func(string) // the user asked for the update now (selected version on Windows)
 }
 
 // New loads the settings. Nothing shows until Start.

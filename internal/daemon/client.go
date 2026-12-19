@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -319,8 +320,10 @@ func replaced() bool {
 	return err == nil && !os.SameFile(started, now)
 }
 
+var stopWait = 5 * time.Second
+
 func waitGone() bool {
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(stopWait); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if locked() {
 			continue
 		}
@@ -353,9 +356,12 @@ func WaitForInstall() error {
 // installMarkerAge caps how long a stale .updating marker (left by a killed installer) is honored.
 const installMarkerAge = 2 * time.Minute
 
-// installMarkerPath locates the installer's .updating marker from exe's directory without
-// requiring UCU.exe or bin\ucu.exe to be present (they may be moved aside mid-install).
+// installMarkerPath locates the Windows installer's .updating marker from exe's directory
+// without requiring UCU.exe or bin\ucu.exe to be present (they may be moved aside mid-install).
 func installMarkerPath() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
 	exe, err := fileutil.Executable()
 	if err != nil {
 		return ""

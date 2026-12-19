@@ -348,7 +348,8 @@ func footer(st uiState) {
 						ui.Text(tr("Updating…"))
 					})
 				default:
-					ui.Button(tr("Update to %@", st.Update)).OnClick(func() { uiSend("update_now", "") })
+					ver := st.Update
+					ui.Button(tr("Update to %@", st.Update)).OnClick(func() { uiSend("update_now", ver) })
 				}
 			}
 		})

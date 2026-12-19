@@ -65,16 +65,16 @@ func (d *daemon) updateWhenIdle() bool {
 		time.Since(time.Unix(0, d.lastCall.Load())) < updateIdle {
 		return false
 	}
-	return d.installUpdate(true)
+	return d.installUpdate(true, "")
 }
 
 // update starts installing the available update right away. Calls still running fail once
 // the daemon stops for the new version.
-func (d *daemon) update() bool {
-	return d.installUpdate(false)
+func (d *daemon) update(wantVersion string) bool {
+	return d.installUpdate(false, wantVersion)
 }
 
-func (d *daemon) installUpdate(ifIdle bool) bool {
+func (d *daemon) installUpdate(ifIdle bool, wantVersion string) bool {
 	if d.updater == nil {
 		return false
 	}
@@ -91,5 +91,5 @@ func (d *daemon) installUpdate(ifIdle bool) bool {
 		return false
 	}
 	bundle, _ := fileutil.AppBundle(exe)
-	return d.runInstall(bundle)
+	return d.runInstall(bundle, wantVersion)
 }

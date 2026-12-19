@@ -34,18 +34,25 @@ func (d *daemon) updateStatus() string {
 // detached into bundle. The installer stops this daemon (failing any in-flight agent calls
 // and releasing held keys, matching macOS), replaces the program files while keeping user
 // settings in %USERPROFILE%\.ucu, and starts the new UCU.exe.
-func (d *daemon) runInstall(bundle string) bool {
-	v := d.updater.Ready()
+func (d *daemon) runInstall(bundle, wantVersion string) bool {
+	v := wantVersion
+	if v == "" {
+		v = d.updater.Ready()
+	}
 	if v == "" {
 		return false
 	}
 	d.ctl.SetUpdateProgress("downloading", "")
-	installer, err := d.updater.Download(context.Background())
+	installer, err := d.updater.Download(context.Background(), wantVersion)
 	if err != nil {
 		log.Printf("update: %v", err)
-		if errors.Is(err, update.ErrVerify) {
+		switch {
+		case errors.Is(err, update.ErrVersionChanged):
+			d.ctl.SetUpdateProgress("", "")
+			d.ctl.SetUpdate(d.updater.Ready(), d.updater.Manual())
+		case errors.Is(err, update.ErrVerify):
 			d.ctl.SetUpdateProgress("", "verify")
-		} else {
+		default:
 			d.ctl.SetUpdateProgress("", "download")
 		}
 		return false

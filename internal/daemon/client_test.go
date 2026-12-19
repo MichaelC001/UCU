@@ -160,3 +160,34 @@ func TestUnreachableDaemonIsNotCalledStopped(t *testing.T) {
 		t.Errorf("after %s: %v", time.Since(start), err)
 	}
 }
+
+// Guards ucu stop: if a hung daemon still holds ucu.lock without answering on the socket,
+// Stop must report an error instead of letting the installer overwrite a locked daemon.
+func TestStopFailsWhenLockStillHeld(t *testing.T) {
+	dir, err := os.MkdirTemp("", "us")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("UCU_HOME", dir)
+	oldWait := stopWait
+	stopWait = 200 * time.Millisecond
+	t.Cleanup(func() { stopWait = oldWait })
+
+	lock, err := os.OpenFile(filepath.Join(dir, lockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if !tryLock(lock) {
+		t.Fatal("could not acquire test lock")
+	}
+	var c Client
+	if err := c.Stop(); err == nil {
+		t.Fatal("Stop succeeded while ucu.lock was still held")
+	}
+	unlock(lock)
+	if err := c.Stop(); err != nil {
+		t.Fatalf("Stop failed after lock was released: %v", err)
+	}
+}

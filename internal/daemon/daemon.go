@@ -180,7 +180,7 @@ func Serve(app bool) error {
 		RealInput:      d.eng.RealInputToDialog,
 		Opened:         func() { d.resident.Store(true) },
 		ExtensionSetup: d.browserSetupAction,
-		UpdateNow:      func() { d.update() },
+		UpdateNow:      func(version string) { d.update(version) },
 		Quit: func() {
 			_ = os.WriteFile(quitPath(), nil, 0o600) // the user's choice: a subscriber does not start it again
 			d.stop()

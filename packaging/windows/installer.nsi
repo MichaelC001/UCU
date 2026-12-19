@@ -100,10 +100,10 @@ LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使�
   ${EndIf}
 !macroend
 
-!macro StopDaemon
+!macro StopDaemon EXE
   StrCpy $0 "0"
-  ${If} ${FileExists} "$INSTDIR\bin\ucu.exe"
-    nsExec::Exec '"$INSTDIR\bin\ucu.exe" stop'
+  ${If} ${FileExists} "${EXE}"
+    nsExec::Exec '"${EXE}" stop'
     Pop $0
   ${EndIf}
 !macroend
@@ -148,7 +148,9 @@ Section
   ${EndIf}
   FileClose $0
 
-  !insertmacro StopDaemon
+  ; Use the newly staged ucu.exe to stop any running daemon: older 0.4.1 binaries did not
+  ; check ucu.lock or fail on timeout.
+  !insertmacro StopDaemon "$INSTDIR\.new\bin\ucu.exe"
   ${If} $0 != "0"
     SetOutPath "$INSTDIR"
     RMDir /r "$INSTDIR\.new"
@@ -161,7 +163,9 @@ Section
   !insertmacro MoveAwayInstall "$INSTDIR\bin\ucu.exe" $R0 "" ""
   !insertmacro MoveAwayInstall "$INSTDIR\UCU.exe" $R1 "$INSTDIR\bin\ucu.exe" "$R0"
 
-  ; Swap directories and executables on the same volume; roll back everything if any rename fails.
+  ; Swap directories and executables on the same volume. Every Rename checks IfErrors
+  ; immediately and jumps to swap_rollback so an earlier failure can never be cleared by a
+  ; later check and fall through to cleanup.
   RMDir /r "$INSTDIR\.old-ext"
   RMDir /r "$INSTDIR\.old-l10n"
   StrCpy $R2 ""
@@ -169,78 +173,75 @@ Section
   ${If} ${FileExists} "$INSTDIR\chrome-extension\*.*"
     ClearErrors
     Rename "$INSTDIR\chrome-extension" "$INSTDIR\.old-ext"
-    ${IfNot} ${Errors}
-      StrCpy $R2 "$INSTDIR\.old-ext"
-    ${EndIf}
+    IfErrors swap_rollback
+    StrCpy $R2 "$INSTDIR\.old-ext"
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\l10n\*.*"
     ClearErrors
     Rename "$INSTDIR\l10n" "$INSTDIR\.old-l10n"
-    ${IfNot} ${Errors}
-      StrCpy $R3 "$INSTDIR\.old-l10n"
-    ${EndIf}
+    IfErrors swap_rollback
+    StrCpy $R3 "$INSTDIR\.old-l10n"
   ${EndIf}
 
   CreateDirectory "$INSTDIR\bin"
   ClearErrors
   Rename "$INSTDIR\.new\UCU.exe" "$INSTDIR\UCU.exe"
-  ${IfNot} ${Errors}
-    Rename "$INSTDIR\.new\bin\ucu.exe" "$INSTDIR\bin\ucu.exe"
-  ${EndIf}
-  ${IfNot} ${Errors}
-    Rename "$INSTDIR\.new\chrome-extension" "$INSTDIR\chrome-extension"
-  ${EndIf}
-  ${IfNot} ${Errors}
-    Rename "$INSTDIR\.new\l10n" "$INSTDIR\l10n"
-  ${EndIf}
+  IfErrors swap_rollback
+  Rename "$INSTDIR\.new\bin\ucu.exe" "$INSTDIR\bin\ucu.exe"
+  IfErrors swap_rollback
+  Rename "$INSTDIR\.new\chrome-extension" "$INSTDIR\chrome-extension"
+  IfErrors swap_rollback
+  Rename "$INSTDIR\.new\l10n" "$INSTDIR\l10n"
+  IfErrors swap_rollback
+  Goto swap_ok
 
-  ${If} ${Errors}
-    StrCpy $R4 1
-    ${If} $R0 != ""
-      Delete "$INSTDIR\bin\ucu.exe"
-      ClearErrors
-      Rename "$R0" "$INSTDIR\bin\ucu.exe"
-      ${If} ${Errors}
-        StrCpy $R4 0
-      ${EndIf}
+swap_rollback:
+  StrCpy $R4 1
+  ${If} $R0 != ""
+    Delete "$INSTDIR\bin\ucu.exe"
+    ClearErrors
+    Rename "$R0" "$INSTDIR\bin\ucu.exe"
+    ${If} ${Errors}
+      StrCpy $R4 0
     ${EndIf}
-    ${If} $R1 != ""
-      Delete "$INSTDIR\UCU.exe"
-      ClearErrors
-      Rename "$R1" "$INSTDIR\UCU.exe"
-      ${If} ${Errors}
-        StrCpy $R4 0
-      ${EndIf}
-    ${EndIf}
-    ${If} $R2 != ""
-      RMDir /r "$INSTDIR\chrome-extension"
-      ClearErrors
-      Rename "$R2" "$INSTDIR\chrome-extension"
-      ${If} ${Errors}
-        StrCpy $R4 0
-      ${EndIf}
-    ${EndIf}
-    ${If} $R3 != ""
-      RMDir /r "$INSTDIR\l10n"
-      ClearErrors
-      Rename "$R3" "$INSTDIR\l10n"
-      ${If} ${Errors}
-        StrCpy $R4 0
-      ${EndIf}
-    ${EndIf}
-    SetOutPath "$INSTDIR"
-    RMDir /r "$INSTDIR\.new"
-    Delete "$INSTDIR\.updating"
-    ${IfNot} ${Silent}
-      ${If} $R4 == 1
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
-      ${Else}
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(ReplaceFailed)"
-      ${EndIf}
-    ${EndIf}
-    Abort
   ${EndIf}
+  ${If} $R1 != ""
+    Delete "$INSTDIR\UCU.exe"
+    ClearErrors
+    Rename "$R1" "$INSTDIR\UCU.exe"
+    ${If} ${Errors}
+      StrCpy $R4 0
+    ${EndIf}
+  ${EndIf}
+  ${If} $R2 != ""
+    RMDir /r "$INSTDIR\chrome-extension"
+    ClearErrors
+    Rename "$R2" "$INSTDIR\chrome-extension"
+    ${If} ${Errors}
+      StrCpy $R4 0
+    ${EndIf}
+  ${EndIf}
+  ${If} $R3 != ""
+    RMDir /r "$INSTDIR\l10n"
+    ClearErrors
+    Rename "$R3" "$INSTDIR\l10n"
+    ${If} ${Errors}
+      StrCpy $R4 0
+    ${EndIf}
+  ${EndIf}
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\.new"
+  Delete "$INSTDIR\.updating"
+  ${IfNot} ${Silent}
+    ${If} $R4 == 1
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(ReplaceFailed)"
+    ${EndIf}
+  ${EndIf}
+  Abort
 
+swap_ok:
   ; All new files are in place; remove staging and old backup copies.
   SetOutPath "$INSTDIR"
   RMDir /r "$INSTDIR\.new"
@@ -272,7 +273,7 @@ Function .onInstSuccess
 FunctionEnd
 
 Section "Uninstall"
-  !insertmacro StopDaemon
+  !insertmacro StopDaemon "$INSTDIR\bin\ucu.exe"
   StrCpy $2 0
   StrCpy $1 ""
   ${If} ${FileExists} "$INSTDIR\bin\ucu.exe"
