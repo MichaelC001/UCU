@@ -2,6 +2,20 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.5
+
+On Windows, the UCU window offers this version: click to install it.
+
+- Fixed real key presses and clicks in the agent's browser window when every screen shows an app full screen.
+- Fixed a click or drag in a page the agent opened switching your own Chrome window.
+- Fixed the agent's browser window being taken for the window you were looking at.
+
+Windows 版会在 UCU 窗口里提醒这个新版，点一下就能安装。
+
+- 修复了每块屏幕都在显示全屏应用时，智能体的浏览器窗口收不到真实按键和点击的问题。
+- 修复了在智能体打开的网页里点击或拖动时，会切换你自己的 Chrome 窗口的问题。
+- 修复了把智能体的浏览器窗口当成你正在看的窗口的问题。
+
 ## 0.4.4
 
 On Windows, the UCU window offers this version: click to install it.

@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the release version. make VERSION=x.y.z builds another, for trying updates.
-var Version = "0.4.4"
+var Version = "0.4.5"
 
 // Build is set at link time (make build) to the commit and build time.
 var Build string
