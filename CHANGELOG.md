@@ -2,6 +2,22 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.1
+
+Windows updates are installed by hand: download and run the new installer from the releases page.
+
+- Fixed text typed into a web page being typed a second time when the browser window was behind others, such as in a web terminal that empties its field after taking the text.
+- Fixed setting a value in a web page reporting that it was not taken when the page had taken it.
+- Fixed text going to a button with the same name as the field it was meant for.
+- Fixed Chrome's extensions page naming 0.3.1 for the extension of UCU 0.4.0.
+
+Windows 版需要手动更新，请从发布页下载并运行新版安装包。
+
+- 修复了浏览器窗口在其他窗口后面时，打进网页的文字被再打一遍的问题，例如收下文字后会清空输入框的网页终端。
+- 修复了网页已经收下设置的值，却报告没有接受的问题。
+- 修复了文字打到和目标输入框同名的按钮上的问题。
+- 修复了 Chrome 扩展页把 UCU 0.4.0 的扩展显示成 0.3.1 的问题。
+
 ## 0.4.0
 
 Windows updates are installed by hand: download and run the new installer from the releases page.
