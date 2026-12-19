@@ -176,11 +176,14 @@ func (c *Client) Subscribe(env []string, f func(line []byte) error) error {
 	}
 }
 
-// Stop shuts the daemon down and waits until it has exited.
-func (c *Client) Stop() {
+// Stop shuts the daemon down and waits until its socket and lock are both released.
+func (c *Client) Stop() error {
 	conn, err := net.DialTimeout("unix", SocketPath(), time.Second)
 	if err != nil {
-		return
+		if !waitGone() {
+			return errors.New("daemon is still running")
+		}
+		return nil
 	}
 	_ = conn.SetDeadline(time.Now().Add(handshake))
 	var resp Response
@@ -188,7 +191,10 @@ func (c *Client) Stop() {
 		_ = json.NewDecoder(conn).Decode(&resp)
 	}
 	_ = conn.Close()
-	waitGone()
+	if !waitGone() {
+		return errors.New("daemon did not stop in time")
+	}
+	return nil
 }
 
 // Close drops the connection at once; calls still waiting on it fail, and later ones are
@@ -313,17 +319,35 @@ func replaced() bool {
 	return err == nil && !os.SameFile(started, now)
 }
 
-func waitGone() {
+func waitGone() bool {
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if locked() {
 			continue
 		}
 		if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err != nil {
-			return
+			return true
 		} else {
 			conn.Close()
 		}
 	}
+	if locked() {
+		return false
+	}
+	if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err == nil {
+		conn.Close()
+		return false
+	}
+	return true
+}
+
+// WaitForInstall pauses while an in-place installer is replacing UCU's files so launching
+// UCU from the Start menu mid-update does not start the old daemon or remove backups.
+func WaitForInstall() error {
+	conn, _, _, err := waitForInstall()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return err
 }
 
 // installMarkerAge caps how long a stale .updating marker (left by a killed installer) is honored.

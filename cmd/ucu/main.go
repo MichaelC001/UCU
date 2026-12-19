@@ -125,7 +125,7 @@ func main() {
 		fmt.Printf("agents %sd\n", os.Args[1])
 	case "stop":
 		var c daemon.Client
-		c.Stop()
+		exitOn(c.Stop())
 		fmt.Println("daemon stopped")
 	case "version", "--version", "-v":
 		fmt.Println("ucu", version.Version)
@@ -313,6 +313,9 @@ func showLog(args []string) int {
 // that one to show its window.
 func runApp() {
 	leaveProgramFolder()
+	if err := daemon.WaitForInstall(); err != nil {
+		return
+	}
 	if !daemon.Answers() && !daemon.Packaged() {
 		removeReplaced()
 		if err := daemon.Serve(true); !errors.Is(err, daemon.ErrRunning) {

@@ -101,11 +101,21 @@ LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使�
 !macroend
 
 !macro StopDaemon
+  StrCpy $0 "0"
   ${If} ${FileExists} "$INSTDIR\bin\ucu.exe"
     nsExec::Exec '"$INSTDIR\bin\ucu.exe" stop'
     Pop $0
   ${EndIf}
 !macroend
+
+Function .onInit
+  ; Keep two installer instances from clobbering each other's staging and backup folders.
+  System::Call 'kernel32::CreateMutex(p 0, i 0, t "Local\UCU-Installer") p .r0 ?e'
+  Pop $1
+  ${If} $1 == 183 ; ERROR_ALREADY_EXISTS
+    Abort
+  ${EndIf}
+FunctionEnd
 
 Section
   ; Stage the complete new release into a sibling subfolder on the same volume first. If
@@ -126,10 +136,28 @@ Section
 
   ; Mark installation in progress so reconnecting MCP clients wait instead of respawning the
   ; old daemon while binaries and resources are swapped on the same volume.
+  ClearErrors
   FileOpen $0 "$INSTDIR\.updating" w
+  ${If} ${Errors}
+    SetOutPath "$INSTDIR"
+    RMDir /r "$INSTDIR\.new"
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
+    ${EndIf}
+    Abort
+  ${EndIf}
   FileClose $0
 
   !insertmacro StopDaemon
+  ${If} $0 != "0"
+    SetOutPath "$INSTDIR"
+    RMDir /r "$INSTDIR\.new"
+    Delete "$INSTDIR\.updating"
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(FileInUse)"
+    ${EndIf}
+    Abort
+  ${EndIf}
   !insertmacro MoveAwayInstall "$INSTDIR\bin\ucu.exe" $R0 "" ""
   !insertmacro MoveAwayInstall "$INSTDIR\UCU.exe" $R1 "$INSTDIR\bin\ucu.exe" "$R0"
 
