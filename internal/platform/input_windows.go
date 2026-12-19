@@ -440,3 +440,4 @@ func paired(h hwnd, units ...uint16) {
 func KeyTouch(wid uint32)           {}
 func KeyWindow(pid int, wid uint32) {}
 func KeyReleaseAll()                { flushTaskButtons() }
+func KeyReleasePID(pid int)         {}

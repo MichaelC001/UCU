@@ -2,6 +2,8 @@
 // when an agent shows a tab for a moment and puts the other one back; those switches are
 // announced here first (byAgent) and do not count.
 
+import { stagedWindows } from "./stage.js";
+
 const used = new Map(); // tab id -> ms since 1970, where Chrome's time is not the user's
 const expected = new Map(); // tab id -> until when its activation is the agent's
 let focused = null; // the window the user is in: { id, tab }
@@ -31,13 +33,24 @@ export const lastUsed = (tab) => used.get(tab.id) ?? tab.lastAccessed ?? 0;
  * seconds ago they were in it: 0 while they are, -1 when that is not known.
  */
 export async function lookedAt() {
+  const own = stagedWindows();
   const id = told === undefined ? undefined : (focused?.id ?? left?.id);
   const known = id === undefined ? null : await chrome.windows.get(id, { populate: true }).catch(() => null);
   if (known) {
     const tab = known.tabs.find((one) => one.active && !one.incognito);
     return { tab, away: focused ? 0 : Math.round((Date.now() - left.at) / 1000) };
   }
-  const win = await chrome.windows.getLastFocused({ populate: true }).catch(() => null);
+  let win = await chrome.windows.getLastFocused({ populate: true }).catch(() => null);
+  // A staged window made key for background input becomes Chrome's last focused window even
+  // though the user never looked at it (Mac, 2026-12-19).
+  if (win && own.has(win.id)) {
+    win = left && !own.has(left.id) ? await chrome.windows.get(left.id, { populate: true }).catch(() => null) : null;
+    if (!win) {
+      win = (await chrome.windows.getAll({ populate: true }))
+        .filter((w) => !own.has(w.id) && !w.incognito)
+        .sort((a, b) => Math.max(0, ...b.tabs.map(lastUsed)) - Math.max(0, ...a.tabs.map(lastUsed)))[0] ?? null;
+    }
+  }
   const tab = win?.tabs?.find((one) => one.active && !one.incognito);
   if (win?.focused && told === undefined) return { tab, away: 0 };
   const last = tab ? lastUsed(tab) : 0;
@@ -85,6 +98,7 @@ export async function front(title) {
 
 async function lookAt(windowId) {
   if (told !== undefined) return;
+  if (stagedWindows().has(windowId)) return;
   leave();
   if (windowId === chrome.windows.WINDOW_ID_NONE) return;
   const [tab] = await chrome.tabs.query({ active: true, windowId });
@@ -97,6 +111,7 @@ chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
     expected.delete(tabId);
     return;
   }
+  if (stagedWindows().has(windowId)) return;
   if (focused?.id !== windowId) {
     used.set(tabId, Date.now());
     return;

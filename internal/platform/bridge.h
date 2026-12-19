@@ -118,6 +118,7 @@ void ucu_unicode_event(int pid, const uint16_t *chars, int len);
 void ucu_key_touch(uint32_t wid);
 void ucu_key_window(int pid, uint32_t wid);
 void ucu_key_release_all(void);
+void ucu_key_release_pid(int pid);
 
 // foreground.m: explicit foreground fallback with real HID events.
 int ucu_activate(int pid, uint32_t wid, char **err);

@@ -203,5 +203,9 @@ func KeyWindow(pid int, wid uint32) { C.ucu_key_window(C.int(pid), C.uint32_t(wi
 // KeyReleaseAll tells every window that was made key for an agent that it no longer is.
 func KeyReleaseAll() { C.ucu_key_release_all() }
 
+// KeyReleasePID ends any key hold on pid so the app sees itself as inactive again before
+// opening an unfocused window off any shown desktop.
+func KeyReleasePID(pid int) { C.ucu_key_release_pid(C.int(pid)) }
+
 // KeepBackgroundFileKeys is specific to File Explorer on Windows.
 func KeepBackgroundFileKeys(wid uint32) func() { return nil }

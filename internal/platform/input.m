@@ -242,6 +242,36 @@ void ucu_key_release_all(void) {
     [gKeyLock unlock];
 }
 
+// Ends every hold on pid so the app sees itself as inactive again. A Chromium window made
+// without focus while its app still takes itself for active, off any shown desktop, is
+// never accepted as its main or key window afterwards (Chrome 154, macOS 27.2, 2026-12-19).
+void ucu_key_release_pid(int pid) {
+    if (pid <= 0) return;
+    UCU_POOL;
+    ucu_sl_load();
+    BOOL released = NO;
+    [gKeyLock lock];
+    for (NSNumber *wid in gKeyHolds.allKeys) {
+        if (gKeyHolds[wid].pid == pid) {
+            ucu_key_end(wid);
+            released = YES;
+        }
+    }
+    [gKeyLock unlock];
+    if (!released || ucu_frontmost_pid() == pid) return;
+    if (ucu_ax_quiet(pid)) {
+        usleep(60000);
+        return;
+    }
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 0.25);
+    for (int i = 0; i < 20; i++) {
+        if (![ucu_attr(app, kAXFrontmostAttribute) boolValue]) break;
+        usleep(15000);
+    }
+    CFRelease(app);
+}
+
 // The first press in a Chromium page's window without its app's keys is lost, so one goes
 // outside the window before it. Once the window had that one, it only needs the keys back when
 // another window of the app got them since. WebKit takes the first press as soon as the window

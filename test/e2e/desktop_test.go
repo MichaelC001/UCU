@@ -58,8 +58,7 @@ func TestBrowserOtherDesktop(t *testing.T) {
 		}
 		t.Fatal("the browser is still on the user's desktop")
 	}
-	// keys: also sent keys and clicked through its window.
-	tools := func(t *testing.T, run string, keys bool) {
+	tools := func(t *testing.T, run string) int {
 		mx, my := platform.MouseLocation()
 		mine := openedTab(t, call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "board", run)}))
 		eventually(t, "the agent's page", func() bool { return events.count(run, "load") == 1 })
@@ -79,9 +78,7 @@ func TestBrowserOtherDesktop(t *testing.T) {
 			t.Errorf("after the page turned blue the board pictured %s", c)
 		}
 		paint(0)
-		if keys {
-			sendKeys(t, run, mine)
-		}
+		sendKeys(t, run, mine)
 		wins, _ := platform.Windows(standIn)
 		on := false
 		for _, w := range wins {
@@ -93,21 +90,23 @@ func TestBrowserOtherDesktop(t *testing.T) {
 		if x, y := platform.MouseLocation(); x != mx || y != my {
 			t.Error("the pointer moved")
 		}
+		return mine
 	}
 
 	away()
-	t.Run("Windows", func(t *testing.T) { tools(t, "windows", true) })
+	t.Run("Windows", func(t *testing.T) { tools(t, "windows") })
 	for _, w := range windows {
 		user.eval(t, fmt.Sprintf(`chrome.windows.update(%d, { state: "fullscreen" }).then(() => true)`, w), new(bool))
 		time.Sleep(3500 * time.Millisecond)
 	}
 	away()
-	t.Run("FullScreen", func(t *testing.T) { tools(t, "full", true) })
+	t.Run("FullScreen", func(t *testing.T) { tools(t, "full") })
 
 	// Every screen shows an app full screen, as the user's three mostly do: no desktop shows
-	// anywhere for the agent's window to go on. Its pictures are new all the same; keys are
-	// not sent, as Chrome does not make a window it made out of sight its main one (AXMain
-	// set, raised, told key: Chrome for Testing 154, macOS 27.2, 2026-12-19).
+	// anywhere for the agent's window to go on. Releasing any prior key hold on Chrome before
+	// creating the unfocused staged window lets Chrome accept it as its main/key window
+	// afterwards (Chrome for Testing 154, macOS 27.2, 2026-12-19), so pictures, real keys,
+	// switching back to an earlier staged tab, and window clicks all work undisturbed.
 	t.Run("EveryScreen", func(t *testing.T) {
 		screens, _ := platform.Screens()
 		app := fixtureApp("EvalNotes", "notes.swift")
@@ -125,7 +124,33 @@ func TestBrowserOtherDesktop(t *testing.T) {
 			}
 		}
 		away()
-		tools(t, "every", false)
+		first := tools(t, "every")
+		// A second tab staged right after, while the first tab's key hold is still active.
+		tools(t, "every2")
+		// Keys still reach the first staged tab after switching away to the second.
+		call(t, "browser_key", map[string]any{"tab_id": first, "key": "j"})
+		if c := boardColor(t, first); c != "blue" {
+			t.Errorf("after second j the first board pictured %s, not blue", c)
+		}
+		// A direct window click on a fresh unstaged tab in the user's full-screen window.
+		mx, my := platform.MouseLocation()
+		page := call(t, "browser_open", map[string]any{"url": webURL + "?host=every-unstaged"})
+		unstaged := openedTab(t, page)
+		if out, ok := callMaybe(t, "browser_click", map[string]any{"tab_id": unstaged, "element": webElement(t, page, "button", "Increment"), "mode": "window"}); !ok {
+			t.Errorf("unstaged window click: %s", out)
+		}
+		eventually(t, "the unstaged click", func() bool { return events.count("every-unstaged", "click") == 1 })
+		wins, _ := platform.Windows(standIn)
+		on := false
+		for _, w := range wins {
+			on = on || w.ID == standWin.ID && w.Onscreen
+		}
+		if platform.FrontmostPID() != standIn || !on {
+			t.Error("the user's app is no longer in front after unstaged click")
+		}
+		if x, y := platform.MouseLocation(); x != mx || y != my {
+			t.Error("the pointer moved during unstaged click")
+		}
 	})
 }
 

@@ -613,6 +613,7 @@ const handlers = {
   async stage(args, job) {
     const tab = await requireOrigin(args);
     job.go();
+    await byAgent(tab.id);
     const staged = await stage(tab, args.group?.id, args.opened === true, args.drawn);
     if (staged.fresh) await sleep(300); // the page is laid out and drawn anew in the window
     const win = await chrome.windows.get(staged.windowId);

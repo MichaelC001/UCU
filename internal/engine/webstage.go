@@ -39,6 +39,15 @@ var webStaged = struct {
 // window.
 func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, error) {
 	pid := e.Browser.PIDOf(at.TabID)
+	webStaged.Lock()
+	existing := webStaged.of[at.TabID]
+	webStaged.Unlock()
+	// A browser window made without focus off any shown desktop while the browser still
+	// takes itself for active (from a prior key hold) is never accepted as its main or key
+	// window afterwards (Chrome 154, macOS 27.2, 2026-12-19).
+	if pid > 0 && (existing == nil || !platform.WindowOf(pid, existing.win.ID)) {
+		platform.KeyReleasePID(pid)
+	}
 	before, _ := platform.Windows(pid)
 	order := platform.HoldOrder(pid)
 	var drawn []browser.Rect

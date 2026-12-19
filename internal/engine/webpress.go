@@ -232,8 +232,10 @@ func sameDrop(a, b *browser.Subject) bool {
 		a.DropID == b.DropID && sameOptString(a.About, b.About)
 }
 
-// webPressWindow presses through the browser's window: the tab is shown for the press and
-// the one its window showed is put back after. What gets the press is whatever is under the
+// webPressWindow presses through the browser's window: a session's own tab is staged in a
+// window of its own for mode=window so the user's window is left alone (and works even when
+// every screen shows a full-screen app); otherwise the tab is shown for the press and the
+// one its window showed is put back after. What gets the press is whatever is under the
 // point then, so it is looked at again right before: that the window still shows the tab,
 // the element is what the user was asked about, where it was, and nothing lies over it.
 var (
@@ -242,9 +244,17 @@ var (
 )
 
 func (e *Engine) webPressWindow(web browser.Calls, session string, at browser.At, tab browser.TabNow, w webPress, agreed *webAgreed) (string, bool, error) {
-	before, err := web.Show(at)
-	if err != nil {
-		return "", false, err
+	var before int
+	if w.mode == modeWindow && openedBy(session, at.TabID) {
+		if _, _, err := e.stageTab(session, at); err != nil {
+			return "", false, err
+		}
+	} else {
+		var err error
+		before, err = web.Show(at)
+		if err != nil {
+			return "", false, err
+		}
 	}
 	skipShowBack := false
 	defer func() {
