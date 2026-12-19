@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"debug/pe"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,9 +79,22 @@ func (u *Updater) cleanupWindowsFiles() {
 	}
 }
 
+// tryCleanupWindowsFiles removes stale files only when no check or download holds opMu.
+func (u *Updater) tryCleanupWindowsFiles() {
+	if !u.opMu.TryLock() {
+		return
+	}
+	defer u.opMu.Unlock()
+	u.cleanupWindowsFiles()
+}
+
 // checkWindows queries the release feed for a newer formal release and saves its metadata
 // without downloading the installer. The installer is downloaded only when the user clicks Update.
 func (u *Updater) checkWindows(ctx context.Context) error {
+	if !u.opMu.TryLock() {
+		return nil
+	}
+	defer u.opMu.Unlock()
 	if err := os.MkdirAll(u.dir, 0o700); err != nil {
 		return err
 	}
@@ -141,9 +155,11 @@ func (u *Updater) clearWindowsAvailable() {
 }
 
 // downloadWindows downloads the available Windows installer into u.dir, verifies its exact
-// size, SHA-256 digest from the GitHub release metadata, and PE executable header, and
+// size, SHA-256 digest from the GitHub release metadata, and PE executable structure, and
 // returns the verified installer path. On any failure, no partial file is left behind.
 func (u *Updater) downloadWindows(ctx context.Context) (string, error) {
+	u.opMu.Lock()
+	defer u.opMu.Unlock()
 	u.mu.Lock()
 	var avail *availableRelease
 	if u.available != nil {
@@ -172,7 +188,7 @@ func (u *Updater) downloadWindows(ctx context.Context) (string, error) {
 	if err := u.fetch(ctx, avail.URL, staged, avail.Size, avail.Digest, true); err != nil {
 		return "", fmt.Errorf("downloading %s: %w", avail.Version, err)
 	}
-	if err := verifyPEHeader(staged); err != nil {
+	if err := verifyPEExecutable(staged); err != nil {
 		return "", fmt.Errorf("verifying %s: %w", avail.Version, err)
 	}
 	dest := u.installerPath(avail.Name)
@@ -185,19 +201,13 @@ func (u *Updater) downloadWindows(ctx context.Context) (string, error) {
 	return dest, nil
 }
 
-// verifyPEHeader confirms the downloaded file begins with a Windows PE executable signature ("MZ").
-func verifyPEHeader(path string) error {
-	f, err := os.Open(path)
+// verifyPEExecutable confirms the downloaded file has a valid Windows PE header (DOS
+// stub pointing to a PE\0\0 COFF header), not just a two-byte "MZ" prefix.
+func verifyPEExecutable(path string) error {
+	f, err := pe.Open(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: downloaded file is not a valid Windows executable: %v", ErrVerify, err)
 	}
-	defer f.Close()
-	var hdr [2]byte
-	if _, err := f.Read(hdr[:]); err != nil {
-		return fmt.Errorf("%w: could not read installer header: %v", ErrVerify, err)
-	}
-	if hdr[0] != 'M' || hdr[1] != 'Z' {
-		return fmt.Errorf("%w: downloaded file is not a Windows executable", ErrVerify)
-	}
+	_ = f.Close()
 	return nil
 }

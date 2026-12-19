@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,19 @@ import (
 func sha256Digest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// minimalPE builds a valid minimal PE32 executable header (DOS header with e_lfanew ->
+// PE\0\0 signature -> COFF header) plus an arbitrary trailing payload, matching NSIS's layout.
+func minimalPE(payload []byte) []byte {
+	const peOffset = 0x40
+	// DOS header (64 bytes) + "PE\0\0" (4 bytes) + COFF FileHeader (20 bytes)
+	buf := make([]byte, peOffset+4+20)
+	buf[0], buf[1] = 'M', 'Z'
+	binary.LittleEndian.PutUint32(buf[0x3c:0x40], peOffset)
+	copy(buf[peOffset:peOffset+4], []byte{'P', 'E', 0, 0})
+	binary.LittleEndian.PutUint16(buf[peOffset+4:peOffset+6], 0x014c) // IMAGE_FILE_MACHINE_I386
+	return append(buf, payload...)
 }
 
 func newTestWindowsUpdater(dir, current, feed string) *Updater {
@@ -53,7 +67,7 @@ func assertNoInstallerOrTempFiles(t *testing.T, dir string) {
 // Guards on-demand Windows updates: checking GitHub records the newer formal release without
 // pre-downloading the installer, persists across restarts, and ignores drafts/prereleases.
 func TestWindowsCheckRecordsMetadataWithoutDownloading(t *testing.T) {
-	payload := append([]byte("MZ"), bytes.Repeat([]byte("installer"), 64)...)
+	payload := minimalPE(bytes.Repeat([]byte("installer"), 64))
 	var downloads atomic.Int32
 	var releaseObj map[string]any
 
@@ -123,9 +137,10 @@ func TestWindowsCheckRecordsMetadataWithoutDownloading(t *testing.T) {
 // Guards against running a corrupted, tampered, truncated, non-PE, or insecurely fetched
 // Windows installer, and guarantees no partial files are left behind on failure.
 func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) {
-	validPayload := append([]byte("MZ"), bytes.Repeat([]byte("good-installer"), 128)...)
-	tamperedPayload := append([]byte("MZ"), bytes.Repeat([]byte("evil-installer"), 128)...)
+	validPayload := minimalPE(bytes.Repeat([]byte("good-installer"), 128))
+	tamperedPayload := minimalPE(bytes.Repeat([]byte("evil-installer"), 128))
 	nonPEPayload := []byte("<html>not an executable</html>")
+	fakeMZPayload := append([]byte("MZ"), bytes.Repeat([]byte("not-a-real-pe"), 16)...)
 
 	cases := []struct {
 		name       string
@@ -168,7 +183,15 @@ func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) 
 			wantVerify: true,
 		},
 		{
-			name:       "valid installer passes verification",
+			name:       "two-byte MZ prefix without PE header is rejected",
+			served:     fakeMZPayload,
+			advertised: fakeMZPayload,
+			status:     http.StatusOK,
+			wantErr:    true,
+			wantVerify: true,
+		},
+		{
+			name:       "valid PE installer passes verification",
 			served:     validPayload,
 			advertised: validPayload,
 			status:     http.StatusOK,
@@ -230,7 +253,6 @@ func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) 
 			if !bytes.Equal(got, validPayload) {
 				t.Fatal("verified installer contents differ from release asset")
 			}
-			// No .tmp files remain once renamed.
 			matches, _ := filepath.Glob(filepath.Join(dir, "*.tmp"))
 			if len(matches) != 0 {
 				t.Fatalf("temp files left behind: %v", matches)
@@ -253,6 +275,56 @@ func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) 
 	})
 }
 
+// Guards against a periodic check or cleanup deleting temp files of an active download.
+func TestWindowsCleanupAndCheckSkipActiveDownload(t *testing.T) {
+	payload := minimalPE(bytes.Repeat([]byte("chunk"), 64))
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v0.4.2",
+			"assets": []map[string]any{{
+				"name":                 "UCU-Setup-amd64.exe",
+				"browser_download_url": srv.URL + "/UCU-Setup-amd64.exe",
+				"size":                 len(payload),
+				"digest":               sha256Digest(payload),
+			}},
+		})
+	})
+	mux.HandleFunc("/UCU-Setup-amd64.exe", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload[:32])
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		close(started)
+		<-release
+		_, _ = w.Write(payload[32:])
+	})
+
+	u := newTestWindowsUpdater(t.TempDir(), "0.4.1", srv.URL+"/latest")
+	if err := u.checkWindows(context.Background()); err != nil {
+		t.Fatalf("checkWindows: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := u.downloadWindows(context.Background())
+		done <- err
+	}()
+	<-started
+	u.tryCleanupWindowsFiles()
+	if err := u.checkWindows(context.Background()); err != nil {
+		t.Fatalf("concurrent checkWindows returned error: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("downloadWindows failed after concurrent cleanup/check: %v", err)
+	}
+}
+
 // Guards settings preservation and post-upgrade cleanup: updating leaves config and agent
 // files in the parent data directory untouched, and starting the new version clears the
 // update badge and removes downloaded installers.
@@ -269,7 +341,7 @@ func TestWindowsUpdatePreservesSiblingSettingsAndCleansUpAfterUpgrade(t *testing
 		t.Fatal(err)
 	}
 
-	payload := append([]byte("MZ"), bytes.Repeat([]byte("v042"), 64)...)
+	payload := minimalPE(bytes.Repeat([]byte("v042"), 64))
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

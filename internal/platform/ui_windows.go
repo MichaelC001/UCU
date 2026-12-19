@@ -426,8 +426,10 @@ func updateErrorText(kind string) string {
 		return tr("Download failed")
 	case "verify":
 		return tr("Update verification failed")
-	case "install":
+	case "install_start":
 		return tr("Could not start installer")
+	case "install_failed":
+		return tr("Update did not complete")
 	default:
 		return ""
 	}

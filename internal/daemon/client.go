@@ -233,6 +233,11 @@ func connect() (net.Conn, *json.Decoder, *json.Encoder, error) {
 	if barred(err) && locked() {
 		return nil, nil, nil, unreachable(err)
 	}
+	// While the Windows installer is replacing files, wait for it instead of respawning the
+	// old daemon mid-install. If the new daemon starts first, use it right away.
+	if conn, dec, enc := waitForInstall(); conn != nil {
+		return conn, dec, enc, nil
+	}
 	if err := spawn(resident); err != nil {
 		return nil, nil, nil, err
 	}
@@ -308,12 +313,59 @@ func replaced() bool {
 
 func waitGone() {
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if locked() {
+			continue
+		}
 		if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err != nil {
 			return
 		} else {
 			conn.Close()
 		}
 	}
+}
+
+// installMarkerAge caps how long a stale .updating marker (left by a killed installer) is honored.
+const installMarkerAge = 2 * time.Minute
+
+func installMarkerPath() string {
+	exe, err := fileutil.Executable()
+	if err != nil {
+		return ""
+	}
+	dir, ok := fileutil.AppBundle(exe)
+	if !ok {
+		return ""
+	}
+	return filepath.Join(dir, ".updating")
+}
+
+func installInProgress(marker string) bool {
+	if marker == "" {
+		return false
+	}
+	info, err := os.Stat(marker)
+	return err == nil && time.Since(info.ModTime()) < installMarkerAge
+}
+
+// waitForInstall waits briefly while an in-place installer replaces UCU's files, returning a
+// connection immediately if the newly installed daemon starts answering.
+func waitForInstall() (net.Conn, *json.Decoder, *json.Encoder) {
+	marker := installMarkerPath()
+	if !installInProgress(marker) {
+		return nil, nil, nil
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if !installInProgress(marker) {
+			break
+		}
+		if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err == nil {
+			return conn, json.NewDecoder(conn), json.NewEncoder(conn)
+		}
+	}
+	if conn, err := net.DialTimeout("unix", SocketPath(), 200*time.Millisecond); err == nil {
+		return conn, json.NewDecoder(conn), json.NewEncoder(conn)
+	}
+	return nil, nil, nil
 }
 
 // spawn starts a detached daemon, which stays after agents leave if resident.

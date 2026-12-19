@@ -36,5 +36,6 @@ func (u *Updater) Check(ctx context.Context) error { return u.checkWindows(ctx) 
 // Download fetches and verifies the available Windows installer and returns its path.
 func (u *Updater) Download(ctx context.Context) (string, error) { return u.downloadWindows(ctx) }
 
-// Cleanup removes any leftover temporary files or previously downloaded installers.
-func (u *Updater) Cleanup() { u.cleanupWindowsFiles() }
+// Cleanup removes any leftover temporary files or previously downloaded installers when no
+// check or download is in progress.
+func (u *Updater) Cleanup() { u.tryCleanupWindowsFiles() }

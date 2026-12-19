@@ -37,6 +37,8 @@ LangString CodexRestoreFailed ${LANG_ENGLISH} "Could not restore Codex settings.
 LangString CodexRestoreFailed ${LANG_SIMPCHINESE} "无法恢复 Codex 设置。卸载后会保留数据，重新安装 UCU 后可重试。$\r$\n$\r$\n$1"
 LangString FileInUse ${LANG_ENGLISH} "UCU is still in use and cannot be replaced. Close any agents using UCU and run the installer again."
 LangString FileInUse ${LANG_SIMPCHINESE} "UCU 仍在使用中，无法替换。请关闭正在使用 UCU 的智能体后重新运行安装程序。"
+LangString InstallFailed ${LANG_ENGLISH} "Could not write the new UCU files. Your previous version has been restored."
+LangString InstallFailed ${LANG_SIMPCHINESE} "无法写入新版 UCU 文件，已恢复原来的版本。"
 LangString UninstallIncomplete ${LANG_ENGLISH} "Some UCU files could not be removed because they are still in use. Close any agents using UCU and delete the remaining folder(s):$\r$\n$\r$\n$3"
 LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使用中，未能删除。请关闭正在使用 UCU 的智能体后手动删除以下文件夹：$\r$\n$\r$\n$3"
 
@@ -72,6 +74,7 @@ LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使�
           Rename "${ROLLBACK_BACKUP}" "${ROLLBACK_ORIG}"
         ${EndIf}
       ${EndIf}
+      Delete "$INSTDIR\.updating"
       IfSilent +2
         MessageBox MB_OK|MB_ICONEXCLAMATION "$(FileInUse)"
       Abort
@@ -100,16 +103,39 @@ LangString UninstallIncomplete ${LANG_SIMPCHINESE} "部分 UCU 文件仍在使�
 !macroend
 
 Section
+  ; Mark installation in progress so reconnecting MCP clients wait instead of respawning the
+  ; old daemon while binaries are being replaced.
+  CreateDirectory "$INSTDIR"
+  FileOpen $0 "$INSTDIR\.updating" w
+  FileClose $0
+
   !insertmacro StopDaemon
   !insertmacro MoveAwayInstall "$INSTDIR\bin\ucu.exe" $R0 "" ""
   !insertmacro MoveAwayInstall "$INSTDIR\UCU.exe" $R1 "$INSTDIR\bin\ucu.exe" "$R0"
-  Delete "$INSTDIR\ucu-replaced-*.ucu-old"
-  Delete "$TEMP\ucu-replaced-*.ucu-old"
-  Delete "$TEMP\ns*.tmp.ucu-old"
   RMDir /r "$INSTDIR\chrome-extension"
   RMDir /r "$INSTDIR\l10n"
   SetOutPath "$INSTDIR"
+  ClearErrors
   File /r "${SOURCE}/*"
+  ${If} ${Errors}
+    ; Restore the previous executables if writing the new files failed (e.g. disk full).
+    ${If} $R0 != ""
+      Delete "$INSTDIR\bin\ucu.exe"
+      Rename "$R0" "$INSTDIR\bin\ucu.exe"
+    ${EndIf}
+    ${If} $R1 != ""
+      Delete "$INSTDIR\UCU.exe"
+      Rename "$R1" "$INSTDIR\UCU.exe"
+    ${EndIf}
+    Delete "$INSTDIR\.updating"
+    IfSilent +2
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(InstallFailed)"
+    Abort
+  ${EndIf}
+  ; Remove old backup binaries only after the new ones are safely in place.
+  Delete "$INSTDIR\ucu-replaced-*.ucu-old"
+  Delete "$TEMP\ucu-replaced-*.ucu-old"
+  Delete "$TEMP\ns*.tmp.ucu-old"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\UCU.lnk" "$INSTDIR\UCU.exe"
   WriteRegStr HKCU "${ENTRY}" "DisplayName" "UCU"
@@ -123,6 +149,7 @@ Section
   WriteRegDWORD HKCU "${ENTRY}" "NoRepair" 1
   SectionGetSize 0 $0
   WriteRegDWORD HKCU "${ENTRY}" "EstimatedSize" $0
+  Delete "$INSTDIR\.updating"
 SectionEnd
 
 Function .onInstSuccess

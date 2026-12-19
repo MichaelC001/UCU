@@ -56,7 +56,7 @@ func (d *daemon) runInstall(bundle string) bool {
 	if err != nil {
 		log.Printf("update: starting installer: %v", err)
 		_ = os.Remove(installer)
-		d.ctl.SetUpdateProgress("", "install")
+		d.ctl.SetUpdateProgress("", "install_start")
 		return false
 	}
 	err = cmd.Wait()
@@ -65,7 +65,7 @@ func (d *daemon) runInstall(bundle string) bool {
 	}
 	log.Printf("update: installer exited without replacing UCU: %v", err)
 	_ = os.Remove(installer)
-	d.ctl.SetUpdateProgress("", "install")
+	d.ctl.SetUpdateProgress("", "install_failed")
 	return false
 }
 
@@ -84,8 +84,14 @@ func startInstaller(installer, targetDir string) (*exec.Cmd, error) {
 	cmdLine := installerCmdLine(installer, targetDir)
 	ways := []*syscall.SysProcAttr{
 		{CreationFlags: flags | windows.CREATE_BREAKAWAY_FROM_JOB, CmdLine: cmdLine},
-		{CreationFlags: flags, CmdLine: cmdLine},
 	}
+	// If this process is in a restricted job that forbids breakaway, launch as a child of
+	// the user's desktop shell (Explorer) so exiting UCU cannot terminate the installer.
+	if shell, err := shellProcess(); err == nil {
+		defer windows.CloseHandle(shell)
+		ways = append(ways, &syscall.SysProcAttr{CreationFlags: flags, ParentProcess: syscall.Handle(shell), CmdLine: cmdLine})
+	}
+	ways = append(ways, &syscall.SysProcAttr{CreationFlags: flags, CmdLine: cmdLine})
 	env := installerEnv(userEnviron(os.Environ()))
 	dir, _ := os.UserHomeDir()
 	var lastErr error

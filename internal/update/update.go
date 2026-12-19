@@ -56,6 +56,7 @@ type Updater struct {
 	arch    string                          // windows: target installer arch (defaults to runtime.GOARCH)
 
 	mu        sync.Mutex
+	opMu      sync.Mutex        // serializes check, download, and cleanup so temp files are never removed mid-download
 	ready     string            // darwin: version downloaded & verified; windows: version available to download
 	available *availableRelease // windows: metadata of the available release asset
 }

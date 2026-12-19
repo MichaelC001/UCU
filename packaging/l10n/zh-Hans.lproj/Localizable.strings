@@ -122,6 +122,7 @@
 "Download failed" = "下载失败";
 "Update verification failed" = "安装包核对未通过";
 "Could not start installer" = "无法启动安装程序";
+"Update did not complete" = "安装未完成";
 "UCU is paused" = "UCU 已暂停";
 
 /* 横幅 */

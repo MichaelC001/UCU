@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"ucu/internal/engine"
 )
@@ -16,5 +19,26 @@ func TestRecordStartRefusedWhileUpdating(t *testing.T) {
 	}
 	if d.eng.Recording() {
 		t.Fatal("recording became active while update was in progress")
+	}
+}
+
+// Guards the in-place install marker: fresh markers pause client respawns, stale markers do not wedge reconnects.
+func TestInstallMarkerFreshness(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), ".updating")
+	if installInProgress(marker) {
+		t.Fatal("missing marker reported in progress")
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !installInProgress(marker) {
+		t.Fatal("fresh marker was not detected")
+	}
+	old := time.Now().Add(-installMarkerAge - time.Minute)
+	if err := os.Chtimes(marker, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if installInProgress(marker) {
+		t.Fatal("stale marker wedged installInProgress")
 	}
 }
