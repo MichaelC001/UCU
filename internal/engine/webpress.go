@@ -171,7 +171,7 @@ func (e *Engine) webPressPage(web browser.Calls, session string, at browser.At, 
 	e.invalidateTab(at.TabID)
 	p := w.path(spots)
 	// The cursor shows the press where the user can see the page.
-	if v := browserWindow(e.Browser.PIDOf(at.TabID), spots.Window); spots.Visible && v.win.ID != 0 && e.cursor {
+	if v := tabWindow(at.TabID, e.Browser.PIDOf(at.TabID), spots.Window); spots.Visible && v.win.ID != 0 && e.cursor {
 		shown := onScreen(p, spots, v)
 		x, y := shown.start()
 		e.moveCursor(session, x, y, v.win.ID)

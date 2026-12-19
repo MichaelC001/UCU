@@ -323,7 +323,7 @@ func (e *Engine) aim(session string, at browser.At, element int) bool {
 	if err != nil || !spot.Visible {
 		return false
 	}
-	v := browserWindow(e.Browser.PIDOf(at.TabID), spot.Window)
+	v := tabWindow(at.TabID, e.Browser.PIDOf(at.TabID), spot.Window)
 	if v.win.ID == 0 {
 		return false
 	}

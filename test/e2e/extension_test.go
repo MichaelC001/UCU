@@ -271,9 +271,13 @@ func lastTabsKeepWindow(t *testing.T, user *devtools) {
 	t.Fatalf("the session's tab closes and its window stays, with a new tab; the windows have %q", windows)
 }
 
-// The agent cursor on a web page: browser_click glides it onto the element, in the tab the
-// window shows, where the page's accessibility tree puts that element. Chrome activates
-// itself as it opens a window, so this needs the Mac to itself.
+// The agent cursor on a web page: browser_click and browser_type glide it onto the element,
+// in the tab its window shows, where the page's accessibility tree puts that element. A tab
+// of the agent's that no window shows takes no cursor. Once the tab is in a window of its own
+// (staged for keys), the cursor goes onto that window, known by its number: it lies in the same
+// place as the user's window and shows the same page, and on 2026-12-19 the cursor was matched
+// to a window by place and title, so it went nowhere. Chrome activates itself as it opens a
+// window, so this needs the Mac to itself.
 func TestBrowserCursor(t *testing.T) {
 	needsFocus(t)
 	if err := browser.WriteHostManifest(filepath.Join(work, "cursor-profile", "NativeMessagingHosts"), ucuBin); err != nil {
@@ -293,29 +297,78 @@ func TestBrowserCursor(t *testing.T) {
 	if tab == 0 {
 		t.Fatal("the extension did not link, or the tab is not listed")
 	}
-	page := call(t, "browser_read", map[string]any{"tab_id": tab})
-	call(t, "browser_click", map[string]any{"tab_id": tab, "element": webElement(t, page, "button", "Increment")})
-	time.Sleep(500 * time.Millisecond) // the spring settles
-
 	app := strconv.Itoa(pid)
-	st := getState(t, app)
-	m := regexp.MustCompile(`Window (\d+):`).FindStringSubmatch(st.text)
-	var win platform.Window
-	wins, _ := platform.Windows(pid)
-	for _, w := range wins {
-		if m != nil && strconv.Itoa(int(w.ID)) == m[1] {
-			win = w
+	// landed checks that the cursor points at the element of window wid, as accessibility has it.
+	landed := func(wid uint32, role, label string) {
+		t.Helper()
+		time.Sleep(500 * time.Millisecond) // the spring settles
+		st := parseState(call(t, "get_app_state", map[string]any{"app": app, "window": strconv.Itoa(int(wid))}))
+		var win platform.Window
+		wins, _ := platform.Windows(pid)
+		for _, w := range wins {
+			if w.ID == wid {
+				win = w
+			}
+		}
+		el := st.find(t, role, label)
+		want := toGlobal(win, st, el.X, el.Y)
+		tip, ok := cursorTip()
+		if !ok {
+			t.Fatalf("no cursor window on screen after acting on %s %q", role, label)
+		}
+		if d := math.Hypot(tip[0]-want[0], tip[1]-want[1]); d > 6 {
+			t.Errorf("the cursor landed at %.0f,%.0f, %.0f pt from %s %q at %.0f,%.0f", tip[0], tip[1], d, role, label, want[0], want[1])
 		}
 	}
-	inc := st.find(t, "button", "Increment")
-	want := toGlobal(win, st, inc.X, inc.Y)
-	tip, ok := cursorTip()
-	if !ok {
-		t.Fatal("no cursor window on screen")
+	ids := func() map[uint32]bool {
+		wins, _ := platform.Windows(pid)
+		m := map[uint32]bool{}
+		for _, w := range wins {
+			if w.W > 300 && w.H > 300 && w.Title != "" {
+				m[w.ID] = true
+			}
+		}
+		return m
 	}
-	if d := math.Hypot(tip[0]-want[0], tip[1]-want[1]); d > 6 {
-		t.Errorf("the cursor landed at %.0f,%.0f, %.0f pt from the button at %.0f,%.0f", tip[0], tip[1], d, want[0], want[1])
+	before := ids()
+	if len(before) != 1 {
+		t.Fatalf("the browser has %d windows, not one", len(before))
 	}
+	var user uint32
+	for id := range before {
+		user = id
+	}
+
+	page := call(t, "browser_read", map[string]any{"tab_id": tab})
+	call(t, "browser_click", map[string]any{"tab_id": tab, "element": webElement(t, page, "button", "Increment")})
+	landed(user, "button", "Increment")
+	call(t, "browser_type", map[string]any{"tab_id": tab, "element": webElement(t, page, "textfield", "Name field"), "text": "abc"})
+	landed(user, "textfield", "Name field")
+
+	// The agent's own tab, behind the user's in the same window: nobody sees it, nor the cursor.
+	mine := openedTab(t, call(t, "browser_open", map[string]any{"url": webURL + "?host=cursor-agent"}))
+	eventually(t, "the agent's page", func() bool { return events.count("cursor-agent", "load") > 0 })
+	still, _ := cursorTip()
+	page = call(t, "browser_read", map[string]any{"tab_id": mine})
+	call(t, "browser_click", map[string]any{"tab_id": mine, "element": webElement(t, page, "button", "Increment")})
+	time.Sleep(500 * time.Millisecond)
+	if tip, ok := cursorTip(); ok && math.Hypot(tip[0]-still[0], tip[1]-still[1]) > 1 {
+		t.Errorf("the cursor went to %.0f,%.0f for a tab no window shows", tip[0], tip[1])
+	}
+
+	// Keys stage the tab in a window of its own; the cursor follows it there.
+	call(t, "browser_key", map[string]any{"tab_id": mine, "key": "Tab"})
+	var staged uint32
+	for id := range ids() {
+		if !before[id] {
+			staged = id
+		}
+	}
+	if staged == 0 {
+		t.Fatal("the agent's tab was not given a window of its own")
+	}
+	call(t, "browser_type", map[string]any{"tab_id": mine, "element": webElement(t, page, "textarea", "Notes area"), "text": "x"})
+	landed(staged, "textarea", "Notes area")
 }
 
 // cursorTip is where the test daemon's cursor points: its window is 132 pt square with
