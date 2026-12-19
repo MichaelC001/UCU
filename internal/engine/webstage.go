@@ -83,20 +83,29 @@ func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, 
 
 // tabWindow is the window a tab is in, at b: the one made for it when it is staged, known by
 // its number. Two of them in the same place with the same title were not told apart by where
-// they lie (2026-12-19).
+// they lie, nor one made for another tab from the user's window it came from (2026-12-19).
 func tabWindow(tab, pid int, b browser.Rect) browserView {
 	webStaged.Lock()
 	st := webStaged.of[tab]
+	var others []uint32
+	for t, o := range webStaged.of {
+		if t != tab && o.pid == pid {
+			others = append(others, o.win.ID)
+		}
+	}
 	webStaged.Unlock()
+	if st == nil && len(others) == 0 {
+		return findBrowserWindow(pid, b)
+	}
+	wins, _ := platform.Windows(pid)
 	if st != nil {
-		wins, _ := platform.Windows(pid)
 		for _, w := range wins {
 			if w.ID == st.win.ID {
 				return browserView{win: w, ext: b, scale: platform.BrowserScale(w.ID)}
 			}
 		}
 	}
-	return findBrowserWindow(pid, b)
+	return matchWindow(slices.DeleteFunc(wins, func(w platform.Window) bool { return slices.Contains(others, w.ID) }), b)
 }
 
 // newWindow is the browser's window at b that was not among before: the one made for a tab
@@ -149,15 +158,23 @@ func (e *Engine) webShot(session string, at browser.At, tab browser.TabNow) ([]b
 		return nil, err
 	}
 	web := e.web(session)
-	for try := 0; ; try++ {
+	// A tab its window shows is pictured there. The session's own tab is staged when it is not,
+	// or when that window is not drawn: one browser_show turned the user's window to, on a
+	// desktop out of sight (2026-12-19).
+	staged, fresh := !tab.Active, false
+	var shown error
+	for {
 		var win platform.Window
-		if tab.Active {
-			win = browserWindow(e.Browser.PIDOf(at.TabID), tab.Window).win
-		} else {
+		if staged {
 			var err error
 			if _, win, err = e.stageTab(session, at); err != nil {
+				if shown != nil {
+					return nil, shown
+				}
 				return nil, err
 			}
+		} else {
+			win = browserWindow(e.Browser.PIDOf(at.TabID), tab.Window).win
 		}
 		if win.ID != 0 {
 			platform.DrawPages(win.ID)
@@ -166,12 +183,17 @@ func (e *Engine) webShot(session string, at browser.At, tab browser.TabNow) ([]b
 		if err == nil {
 			return shot.Image, nil
 		}
-		// A window the user uncovered for a moment and covered again before KeepDrawn: a new one
-		// draws from the start.
-		if browser.Code(err) != "not_drawn" || tab.Active || try > 0 {
+		switch {
+		case browser.Code(err) != "not_drawn" || fresh:
 			return nil, err
+		case !staged:
+			staged, shown = true, err
+		default:
+			// A window the user uncovered for a moment and covered again before KeepDrawn: a new
+			// one draws from the start.
+			e.unstage(at.TabID)
+			fresh = true
 		}
-		e.unstage(at.TabID)
 	}
 }
 

@@ -17,7 +17,7 @@ import { cancelCall, changesSince } from "./collect.js";
 import { instance } from "./numbers.js";
 import { clickElement, coverOf, focusElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
 import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
-import { capture, stage, unstage } from "./stage.js";
+import { capture, stage, stagedWindows, unstage } from "./stage.js";
 
 const NATIVE_HOST = "UCU_BROWSER_HOST";
 
@@ -321,6 +321,19 @@ const inTab = async (args, point) => {
   });
 };
 
+/**
+ * The window a page the agent opens goes into when its session has no group: the one last
+ * used, but not a window made for a staged tab, where Chrome put it once a staged window had
+ * taken keys, and its group with it (2026-12-19). None when the user has no window.
+ */
+async function usersWindow() {
+  const own = stagedWindows();
+  const mine = (win) => win && !own.has(win.id) && !win.incognito;
+  const last = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+  if (mine(last)) return last.id;
+  return (await chrome.windows.getAll({ windowTypes: ["normal"] })).find(mine)?.id;
+}
+
 const handlers = {
   /** Which browser profile this is, so that a tab chosen here is not looked for in another. */
   async hello() {
@@ -384,12 +397,13 @@ const handlers = {
    * that group once the tab is in it with its name, groupError why it is not.
    */
   async open({ url, group }, job) {
-    const windowId = group ? await groupWindow(group) : undefined;
+    const windowId = (group ? await groupWindow(group) : undefined) ?? (await usersWindow());
     job.go();
     // Chrome may be running without a window, above all on a Mac: one is opened for the tab.
-    const tab = await chrome.tabs
-      .create({ url, active: false, ...(windowId === undefined ? {} : { windowId }) })
-      .catch(async () => (await chrome.windows.create({ url, focused: false })).tabs[0]);
+    const tab = await (windowId === undefined
+      ? Promise.reject()
+      : chrome.tabs.create({ url, active: false, windowId })
+    ).catch(async () => (await chrome.windows.create({ url, focused: false })).tabs[0]);
     openedByAgent(tab.id);
     const grouping = await grouped(tab.id, group);
     await settle(tab.id);

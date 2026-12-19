@@ -8,6 +8,9 @@ import { CommandError } from "./frames.js";
 
 const staged = new Map(); // tab id -> { windowId, from, index }: its own window, and where it was
 
+/** The windows made for staged tabs: a page an agent opens goes into none of them. */
+export const stagedWindows = () => new Set([...staged.values()].map((s) => s.windowId));
+
 /** The window of a tab staged before, while the tab is still alone in it. */
 async function stageOf(tab) {
   const s = staged.get(tab.id);
@@ -35,6 +38,9 @@ export async function stage(tab, groupId, opened, drawn) {
     const s = drawn[0];
     frame = { left: Math.round(s.x), top: Math.round(s.y), width: Math.round(Math.min(from.width, s.w)), height: Math.round(Math.min(from.height, s.h)) };
   }
+  // Its group goes with it otherwise, and the next page the agent opens into that group with it
+  // (2026-12-19); unstaging puts it back in the group.
+  if (tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) await chrome.tabs.ungroup(tab.id);
   const win = await chrome.windows.create({ tabId: tab.id, focused: false, ...frame });
   staged.set(tab.id, { windowId: win.id, from: from.id, index: tab.index });
   return { windowId: win.id, fresh: true };

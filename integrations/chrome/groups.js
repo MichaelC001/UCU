@@ -40,7 +40,10 @@ function inTurn(step) {
 export function addToGroup(tabId, { session, title, color, id }) {
   return inTurn(async () => {
     const group = await liveGroup(session, id);
-    const groupId = await chrome.tabs.group(group ? { groupId: group.id, tabIds: tabId } : { tabIds: tabId });
+    // A new group goes in Chrome's current window unless told: once a staged window had taken
+    // keys that was it, and the page went with the group into it (2026-12-19).
+    const { windowId } = await chrome.tabs.get(tabId);
+    const groupId = await chrome.tabs.group(group ? { groupId: group.id, tabIds: tabId } : { tabIds: tabId, createProperties: { windowId } });
     groups.set(session, groupId);
     if (!group?.title) await chrome.tabGroups.update(groupId, { title, color });
     return groupId;
