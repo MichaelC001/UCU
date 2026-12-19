@@ -118,7 +118,7 @@ func windowView() {
 			ap.section()
 			redrawOn(func() any { return gui.state.Get().Rules }, rulesSection)
 			redrawOn(func() any { return gui.state.Get().Integrations }, integrationsSection)
-			redrawOn(func() any { st := gui.state.Get(); return []any{st.Version, st.Update} }, footer)
+			redrawOn(func() any { st := gui.state.Get(); return []any{st.Version, st.Update, st.UpdateState, st.UpdateError} }, footer)
 		})
 	})
 }
@@ -332,10 +332,28 @@ func extensionRow(st uiState) {
 }
 
 func footer(st uiState) {
-	ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.Width(s.Fill))).Children(func() {
-		ui.Text(tr("Version %@", st.Version)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75))
-		if st.Update != "" {
-			ui.Button(tr("Update to %@", st.Update)).OnClick(func() { uiSend("update_now", "") })
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(4))).Children(func() {
+		ui.Row().Style(s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.Width(s.Fill))).Children(func() {
+			ui.Text(tr("Version %@", st.Version)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Opacity(0.75))
+			if st.Update != "" {
+				switch st.UpdateState {
+				case "downloading":
+					ui.Button("").Disabled(true).Children(func() {
+						ui.Spinner().Style(s.Width(13), s.Height(13))
+						ui.Text(tr("Downloading…"))
+					})
+				case "installing":
+					ui.Button("").Disabled(true).Children(func() {
+						ui.Spinner().Style(s.Width(13), s.Height(13))
+						ui.Text(tr("Updating…"))
+					})
+				default:
+					ui.Button(tr("Update to %@", st.Update)).OnClick(func() { uiSend("update_now", "") })
+				}
+			}
+		})
+		if errText := updateErrorText(st.UpdateError); st.Update != "" && errText != "" {
+			ui.Text(errText).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		}
 	})
 }

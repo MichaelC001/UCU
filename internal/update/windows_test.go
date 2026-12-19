@@ -1,0 +1,318 @@
+package update
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func sha256Digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func newTestWindowsUpdater(dir, current, feed string) *Updater {
+	u := &Updater{
+		dir:     dir,
+		current: current,
+		feed:    feed,
+		http:    newHTTPClient(),
+		arch:    "amd64",
+	}
+	u.initWindows()
+	return u
+}
+
+func assertNoInstallerOrTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".exe") {
+			t.Fatalf("leftover download/installer file %q in %s", name, dir)
+		}
+	}
+}
+
+// Guards on-demand Windows updates: checking GitHub records the newer formal release without
+// pre-downloading the installer, persists across restarts, and ignores drafts/prereleases.
+func TestWindowsCheckRecordsMetadataWithoutDownloading(t *testing.T) {
+	payload := append([]byte("MZ"), bytes.Repeat([]byte("installer"), 64)...)
+	var downloads atomic.Int32
+	var releaseObj map[string]any
+
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(releaseObj)
+	})
+	mux.HandleFunc("/UCU-Setup-amd64.exe", func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		_, _ = w.Write(payload)
+	})
+
+	dir := t.TempDir()
+	releaseObj = map[string]any{
+		"tag_name":   "v0.4.2",
+		"draft":      false,
+		"prerelease": false,
+		"assets": []map[string]any{
+			{"name": "UCU.zip", "browser_download_url": srv.URL + "/UCU.zip", "size": 100, "digest": sha256Digest([]byte("mac"))},
+			{"name": "UCU-Setup-amd64.exe", "browser_download_url": srv.URL + "/UCU-Setup-amd64.exe", "size": len(payload), "digest": sha256Digest(payload)},
+		},
+	}
+
+	u := newTestWindowsUpdater(dir, "0.4.1", srv.URL+"/latest")
+	if err := u.checkWindows(context.Background()); err != nil {
+		t.Fatalf("checkWindows: %v", err)
+	}
+	if u.Ready() != "0.4.2" {
+		t.Fatalf("Ready = %q, want 0.4.2", u.Ready())
+	}
+	if downloads.Load() != 0 {
+		t.Fatalf("checkWindows downloaded the installer %d times, want 0", downloads.Load())
+	}
+	assertNoInstallerOrTempFiles(t, dir)
+
+	// Restarting UCU restores the notification without re-querying GitHub.
+	restarted := newTestWindowsUpdater(dir, "0.4.1", srv.URL+"/latest")
+	if restarted.Ready() != "0.4.2" {
+		t.Fatalf("after restart Ready = %q, want 0.4.2", restarted.Ready())
+	}
+
+	// Prereleases and drafts are not advertised.
+	releaseObj["prerelease"] = true
+	if err := u.checkWindows(context.Background()); err != nil {
+		t.Fatalf("checkWindows prerelease: %v", err)
+	}
+	if u.Ready() != "" {
+		t.Fatalf("prerelease was advertised: Ready = %q", u.Ready())
+	}
+
+	// An asset without a valid SHA-256 digest is rejected at check time.
+	releaseObj["prerelease"] = false
+	releaseObj["assets"] = []map[string]any{
+		{"name": "UCU-Setup-amd64.exe", "browser_download_url": srv.URL + "/UCU-Setup-amd64.exe", "size": len(payload), "digest": ""},
+	}
+	if err := u.checkWindows(context.Background()); !errors.Is(err, ErrVerify) {
+		t.Fatalf("missing digest checkWindows = %v, want ErrVerify", err)
+	}
+	if u.Ready() != "" {
+		t.Fatalf("release without digest was advertised: Ready = %q", u.Ready())
+	}
+}
+
+// Guards against running a corrupted, tampered, truncated, non-PE, or insecurely fetched
+// Windows installer, and guarantees no partial files are left behind on failure.
+func TestWindowsDownloadRejectsBadInstallerAndLeavesNoPartialFile(t *testing.T) {
+	validPayload := append([]byte("MZ"), bytes.Repeat([]byte("good-installer"), 128)...)
+	tamperedPayload := append([]byte("MZ"), bytes.Repeat([]byte("evil-installer"), 128)...)
+	nonPEPayload := []byte("<html>not an executable</html>")
+
+	cases := []struct {
+		name       string
+		served     []byte
+		advertised []byte
+		status     int
+		wantErr    bool
+		wantVerify bool
+	}{
+		{
+			name:       "wrong SHA-256 digest",
+			served:     tamperedPayload,
+			advertised: validPayload,
+			status:     http.StatusOK,
+			wantErr:    true,
+			wantVerify: true,
+		},
+		{
+			name:       "truncated download",
+			served:     validPayload[:64],
+			advertised: validPayload,
+			status:     http.StatusOK,
+			wantErr:    true,
+			wantVerify: true,
+		},
+		{
+			name:       "server error",
+			served:     nil,
+			advertised: validPayload,
+			status:     http.StatusInternalServerError,
+			wantErr:    true,
+			wantVerify: false,
+		},
+		{
+			name:       "non-PE file even with matching digest",
+			served:     nonPEPayload,
+			advertised: nonPEPayload,
+			status:     http.StatusOK,
+			wantErr:    true,
+			wantVerify: true,
+		},
+		{
+			name:       "valid installer passes verification",
+			served:     validPayload,
+			advertised: validPayload,
+			status:     http.StatusOK,
+			wantErr:    false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"tag_name": "v0.4.2",
+					"assets": []map[string]any{{
+						"name":                 "UCU-Setup-amd64.exe",
+						"browser_download_url": srv.URL + "/UCU-Setup-amd64.exe",
+						"size":                 len(tc.advertised),
+						"digest":               sha256Digest(tc.advertised),
+					}},
+				})
+			})
+			mux.HandleFunc("/UCU-Setup-amd64.exe", func(w http.ResponseWriter, r *http.Request) {
+				if tc.status != http.StatusOK {
+					http.Error(w, "boom", tc.status)
+					return
+				}
+				_, _ = w.Write(tc.served)
+			})
+
+			dir := t.TempDir()
+			u := newTestWindowsUpdater(dir, "0.4.1", srv.URL+"/latest")
+			if err := u.checkWindows(context.Background()); err != nil {
+				t.Fatalf("checkWindows: %v", err)
+			}
+			path, err := u.downloadWindows(context.Background())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("downloadWindows succeeded with path %q, want error", path)
+				}
+				if tc.wantVerify && !errors.Is(err, ErrVerify) {
+					t.Fatalf("downloadWindows error = %v, want ErrVerify", err)
+				}
+				if !tc.wantVerify && errors.Is(err, ErrVerify) {
+					t.Fatalf("downloadWindows error = %v, should be download error rather than ErrVerify", err)
+				}
+				assertNoInstallerOrTempFiles(t, dir)
+				return
+			}
+			if err != nil {
+				t.Fatalf("downloadWindows: %v", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading verified installer: %v", err)
+			}
+			if !bytes.Equal(got, validPayload) {
+				t.Fatal("verified installer contents differ from release asset")
+			}
+			// No .tmp files remain once renamed.
+			matches, _ := filepath.Glob(filepath.Join(dir, "*.tmp"))
+			if len(matches) != 0 {
+				t.Fatalf("temp files left behind: %v", matches)
+			}
+		})
+	}
+
+	t.Run("HTTPS feed refuses HTTP asset URL", func(t *testing.T) {
+		u := newTestWindowsUpdater(t.TempDir(), "0.4.1", "https://api.github.com/repos/example/UCU/releases/latest")
+		u.available = &availableRelease{
+			Version: "0.4.2",
+			Name:    "UCU-Setup-amd64.exe",
+			URL:     "http://example.com/UCU-Setup-amd64.exe",
+			Size:    int64(len(validPayload)),
+			Digest:  sha256Digest(validPayload),
+		}
+		if _, err := u.downloadWindows(context.Background()); !errors.Is(err, ErrVerify) {
+			t.Fatalf("expected ErrVerify for HTTP asset URL on HTTPS feed, got %v", err)
+		}
+	})
+}
+
+// Guards settings preservation and post-upgrade cleanup: updating leaves config and agent
+// files in the parent data directory untouched, and starting the new version clears the
+// update badge and removes downloaded installers.
+func TestWindowsUpdatePreservesSiblingSettingsAndCleansUpAfterUpgrade(t *testing.T) {
+	home := t.TempDir()
+	configBytes := []byte("{\n  \"pause_shortcut\": \"esc2\",\n  \"allow\": [\"notepad.exe\", \"site:https://example.com\"],\n  \"deny\": [\"calc.exe\"]\n}\n")
+	codexBytes := []byte("{\"disabled\":true}\n")
+	configPath := filepath.Join(home, "config.json")
+	codexPath := filepath.Join(home, "codex-integration.json")
+	if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(codexPath, codexBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := append([]byte("MZ"), bytes.Repeat([]byte("v042"), 64)...)
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v0.4.2",
+			"assets": []map[string]any{{
+				"name":                 "UCU-Setup-amd64.exe",
+				"browser_download_url": srv.URL + "/UCU-Setup-amd64.exe",
+				"size":                 len(payload),
+				"digest":               sha256Digest(payload),
+			}},
+		})
+	})
+	mux.HandleFunc("/UCU-Setup-amd64.exe", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	})
+
+	updateDir := filepath.Join(home, "update")
+	old := newTestWindowsUpdater(updateDir, "0.4.1", srv.URL+"/latest")
+	if err := old.checkWindows(context.Background()); err != nil {
+		t.Fatalf("checkWindows: %v", err)
+	}
+	if _, err := old.downloadWindows(context.Background()); err != nil {
+		t.Fatalf("downloadWindows: %v", err)
+	}
+
+	// Simulate starting the newly installed 0.4.2 version against the same data directory.
+	upgraded := newTestWindowsUpdater(updateDir, "0.4.2", srv.URL+"/latest")
+	if upgraded.Ready() != "" {
+		t.Fatalf("after upgrading to 0.4.2, Ready = %q, want empty", upgraded.Ready())
+	}
+	assertNoInstallerOrTempFiles(t, updateDir)
+	if _, err := os.Stat(upgraded.availablePath()); !os.IsNotExist(err) {
+		t.Fatal("available.json was not removed after upgrade")
+	}
+
+	gotConfig, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(gotConfig, configBytes) {
+		t.Fatalf("config.json changed across update: err=%v got=%q", err, gotConfig)
+	}
+	gotCodex, err := os.ReadFile(codexPath)
+	if err != nil || !bytes.Equal(gotCodex, codexBytes) {
+		t.Fatalf("codex-integration.json changed across update: err=%v got=%q", err, gotCodex)
+	}
+}

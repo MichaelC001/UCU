@@ -65,7 +65,7 @@ windows-installer: windows
 
 # Check the payload before compression as well as the final installer.
 windows-release:
-	$(MAKE) windows-installer VERSION=$(VERSION) WINARCH=amd64 LDFLAGS="-s -w"
+	$(MAKE) windows-installer VERSION=$(VERSION) WINARCH=amd64 LDFLAGS="-s -w -X ucu/internal/update.Feed=https://api.github.com/repos/$(UCU_RELEASES)/releases/latest"
 	scripts/check-public.sh files bin/windows
 	scripts/check-public.sh archive bin/UCU-Setup-amd64.exe
 

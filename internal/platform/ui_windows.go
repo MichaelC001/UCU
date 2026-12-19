@@ -34,6 +34,8 @@ type uiState struct {
 	Integrations      []uiIntegration
 	Version           string
 	Update            string
+	UpdateState       string
+	UpdateError       string
 	ExtensionOutdated bool
 	Extension         ExtensionView
 }
@@ -250,7 +252,11 @@ func uiRefresh() {
 			log.Printf("tray icon: %v", err)
 		}
 	}
-	gui.tray.SetToolTip(st.statusLine())
+	tip := st.statusLine()
+	if st.Update != "" {
+		tip += " · " + tr("Update Available")
+	}
+	gui.tray.SetToolTip(tip)
 }
 
 // uiSend hands a choice to the daemon, off the main thread, as ucuStatusAction does.
@@ -372,11 +378,34 @@ func panelView() {
 				ui.Box().Style(popGapAfter)
 			}
 			if st.Update != "" {
-				ui.Row().Style(s.Of(popLine(30), popGapAfter)).Children(func() {
+				errText := updateErrorText(st.UpdateError)
+				rowStyle := popLine(30)
+				if errText == "" {
+					rowStyle = s.Of(rowStyle, popGapAfter)
+				}
+				ui.Row().Style(rowStyle).Children(func() {
 					ui.Text(tr("Version %@ Available", st.Update)).Style(popText)
 					ui.Spacer()
-					ui.Button(tr("Update Now")).OnClick(func() { closePanel(); uiSend("update_now", "") })
+					switch st.UpdateState {
+					case "downloading":
+						ui.Button("").Disabled(true).Children(func() {
+							ui.Spinner().Style(s.Width(13), s.Height(13))
+							ui.Text(tr("Downloading…"))
+						})
+					case "installing":
+						ui.Button("").Disabled(true).Children(func() {
+							ui.Spinner().Style(s.Width(13), s.Height(13))
+							ui.Text(tr("Updating…"))
+						})
+					default:
+						ui.Button(tr("Update Now")).OnClick(func() { uiSend("update_now", "") })
+					}
 				})
+				if errText != "" {
+					ui.Row().Style(s.Of(popLine(22), popGapAfter)).Children(func() {
+						ui.Text(errText).Style(popNote)
+					})
+				}
 			}
 		})
 		popItemRow(tr("Open UCU…"), func() { closePanel(); showWindow() })
@@ -389,4 +418,17 @@ func popItemRow(title string, action func()) {
 	ui.ButtonBase().Group().Label(title).Style(popItem).OnClick(action).Children(func() {
 		ui.Text(title).Style(popItemText)
 	})
+}
+
+func updateErrorText(kind string) string {
+	switch kind {
+	case "download":
+		return tr("Download failed")
+	case "verify":
+		return tr("Update verification failed")
+	case "install":
+		return tr("Could not start installer")
+	default:
+		return ""
+	}
 }

@@ -2,7 +2,8 @@
 # Builds a release: UCU.app signed with the team's Developer ID (hardened runtime, secure
 # timestamp), notarized by Apple and stapled, in dist/UCU.zip and dist/UCU.dmg. The app checks
 # GitHub's latest release of UCU_RELEASES for updates (internal/update, docs/updates.md).
-# Also builds an unsigned Windows installer, dist/UCU-Setup-amd64.exe.
+# Also builds an unsigned Windows installer, dist/UCU-Setup-amd64.exe, with the same update
+# feed (it notifies and downloads on click; it does not install on its own).
 # With --publish it uploads all three to the GitHub release v<version> of UCU_RELEASES, with
 # the section "## <version>" of CHANGELOG.md as its notes.
 #

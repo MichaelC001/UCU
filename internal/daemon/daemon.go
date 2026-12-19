@@ -141,6 +141,7 @@ type daemon struct {
 	subscribers atomic.Int32
 	last        atomic.Int64 // when a client last did something (Unix nanoseconds)
 	stopping    sync.Once
+	stopped     atomic.Bool
 }
 
 // Serve runs the daemon. It must be called on the main OS thread, which it gives to AppKit.
@@ -263,7 +264,7 @@ func (d *daemon) exitWhenIdle() {
 		if d.updateWhenIdle() {
 			return
 		}
-		if !d.resident.Load() && d.agents.Load() == 0 && d.subscribers.Load() == 0 && (d.eng == nil || !d.eng.Recording()) && time.Since(time.Unix(0, d.last.Load())) > idleExit {
+		if !d.resident.Load() && !d.updating.Load() && d.agents.Load() == 0 && d.subscribers.Load() == 0 && (d.eng == nil || !d.eng.Recording()) && time.Since(time.Unix(0, d.last.Load())) > idleExit {
 			log.Printf("idle for %s, exiting", idleExit)
 			d.stop()
 			return
@@ -287,6 +288,7 @@ func (d *daemon) accept() {
 // believing it is the key window.
 func (d *daemon) stop() {
 	d.stopping.Do(func() {
+		d.stopped.Store(true)
 		d.cancelBrowserSetup()
 		_ = d.ln.Close()
 		platform.KeyReleaseAll()

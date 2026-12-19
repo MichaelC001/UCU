@@ -32,6 +32,8 @@ type status struct {
 	ExtensionOutdated    bool                   `json:"extensionOutdated"`
 	ManualUpdate         string                 `json:"manualUpdate"`
 	Update               string                 `json:"update"` // a newer version ready to install
+	UpdateState          string                 `json:"updateState,omitempty"`
+	UpdateError          string                 `json:"updateError,omitempty"`
 }
 
 // approval is an app, site, whole domain, the screen or window titles, always or never allowed.
@@ -57,7 +59,7 @@ func (c *Controller) push() {
 	defer c.pushMu.Unlock()
 	c.mu.Lock()
 	stale, extension := c.extensionOutdated, c.extensionView
-	cfg, paused, activities, names, rules, update, manual := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows(), c.update, c.manualUpdate
+	cfg, paused, activities, names, rules, update, manual, updateState, updateError := c.cfg.clone(), c.paused, c.activities(), maps.Clone(c.names), c.ruleRows(), c.update, c.manualUpdate, c.updateState, c.updateError
 	c.mu.Unlock()
 	approvals := []approval{} // an empty list, never null
 	for _, list := range []struct {
@@ -89,7 +91,7 @@ func (c *Controller) push() {
 		Paused: paused, Shortcut: cfg.PauseShortcut, Shortcuts: shortcuts, Confirm: cfg.confirmRisky(),
 		Approvals: approvals, AllSites: slices.Contains(cfg.Allow, AllSites), Activity: activities, Rules: rules,
 		NeedsInputMonitoring: !platform.InputMonitoringGranted(), Integrations: agents.List(), Version: version.Version,
-		Update: update, ManualUpdate: manual, ExtensionOutdated: stale, Extension: extension,
+		Update: update, ManualUpdate: manual, UpdateState: updateState, UpdateError: updateError, ExtensionOutdated: stale, Extension: extension,
 	})
 }
 
@@ -216,9 +218,26 @@ func (c *Controller) SetExtensionOutdated(stale bool) {
 // SetUpdate shows that a newer version is ready to install ("" when none).
 func (c *Controller) SetUpdate(version, manual string) {
 	c.mu.Lock()
-	changed := c.update != version || c.manualUpdate != manual
+	versionChanged := c.update != version
+	changed := versionChanged || c.manualUpdate != manual
+	if versionChanged {
+		c.updateError = ""
+	}
 	c.manualUpdate = manual
 	c.update = version
+	c.mu.Unlock()
+	if changed {
+		c.push()
+	}
+}
+
+// SetUpdateProgress updates the in-progress state ("downloading", "installing") and any
+// honest failure kind ("download", "verify", "install") for on-demand updates.
+func (c *Controller) SetUpdateProgress(state, errKind string) {
+	c.mu.Lock()
+	changed := c.updateState != state || c.updateError != errKind
+	c.updateState = state
+	c.updateError = errKind
 	c.mu.Unlock()
 	if changed {
 		c.push()

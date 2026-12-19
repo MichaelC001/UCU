@@ -1,0 +1,203 @@
+package update
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"ucu/internal/fileutil"
+)
+
+func windowsAssetName(arch string) string {
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return "UCU-Setup-" + arch + ".exe"
+}
+
+func (u *Updater) availablePath() string { return filepath.Join(u.dir, "available.json") }
+
+func (u *Updater) installerPath(name string) string { return filepath.Join(u.dir, name) }
+
+func (u *Updater) windowsAsset() string { return windowsAssetName(u.arch) }
+
+func (u *Updater) validateWindowsAvailable(a *availableRelease) error {
+	if a == nil {
+		return fmt.Errorf("%w: no release metadata", ErrVerify)
+	}
+	if !Newer(a.Version, u.current) {
+		return fmt.Errorf("%w: release %s is not newer than %s", ErrVerify, a.Version, u.current)
+	}
+	want := u.windowsAsset()
+	if a.Name != want {
+		return fmt.Errorf("%w: asset %q is not %s", ErrVerify, a.Name, want)
+	}
+	if err := sameOrSecureScheme(u.feed, a.URL); err != nil {
+		return fmt.Errorf("%w: %v", ErrVerify, err)
+	}
+	if a.Size <= 0 || a.Size > maxDownloadSize {
+		return fmt.Errorf("%w: asset size %d is invalid", ErrVerify, a.Size)
+	}
+	if _, err := parseSHA256Digest(a.Digest); err != nil {
+		return fmt.Errorf("%w: %v", ErrVerify, err)
+	}
+	return nil
+}
+
+// initWindows restores a previously discovered newer release and cleans up any stale
+// downloaded installers or partial temporary files left in the update directory.
+func (u *Updater) initWindows() {
+	u.cleanupWindowsFiles()
+	b, err := os.ReadFile(u.availablePath())
+	if err != nil {
+		return
+	}
+	var avail availableRelease
+	if err := json.Unmarshal(b, &avail); err != nil || u.validateWindowsAvailable(&avail) != nil {
+		_ = os.Remove(u.availablePath())
+		return
+	}
+	u.ready = avail.Version
+	u.available = &avail
+}
+
+// cleanupWindowsFiles removes partial downloads and previously downloaded installers.
+// A file still held open by an exiting installer is skipped and removed on a later pass.
+func (u *Updater) cleanupWindowsFiles() {
+	for _, pattern := range []string{"download-*.tmp", "staged-*.tmp", "UCU-Setup-*.exe"} {
+		matches, _ := filepath.Glob(filepath.Join(u.dir, pattern))
+		for _, p := range matches {
+			_ = os.Remove(p)
+		}
+	}
+}
+
+// checkWindows queries the release feed for a newer formal release and saves its metadata
+// without downloading the installer. The installer is downloaded only when the user clicks Update.
+func (u *Updater) checkWindows(ctx context.Context) error {
+	if err := os.MkdirAll(u.dir, 0o700); err != nil {
+		return err
+	}
+	u.cleanupWindowsFiles()
+	u.touchChecked()
+
+	var rel release
+	if err := u.getJSON(ctx, u.feed, &rel); err != nil {
+		return fmt.Errorf("asking for the latest release: %w", err)
+	}
+	if rel.Draft || rel.Prerelease {
+		u.clearWindowsAvailable()
+		return nil
+	}
+	v := strings.TrimPrefix(rel.Tag, "v")
+	if !Newer(v, u.current) {
+		u.clearWindowsAvailable()
+		return nil
+	}
+	want := u.windowsAsset()
+	for _, a := range rel.Assets {
+		if a.Name != want {
+			continue
+		}
+		avail := availableRelease{
+			Version: v,
+			Name:    a.Name,
+			URL:     a.URL,
+			Size:    a.Size,
+			Digest:  a.Digest,
+		}
+		if err := u.validateWindowsAvailable(&avail); err != nil {
+			return fmt.Errorf("release %s %s rejected: %w", v, want, err)
+		}
+		b, err := json.Marshal(avail)
+		if err != nil {
+			return err
+		}
+		if err := fileutil.WriteWhole(u.availablePath(), b); err != nil {
+			return err
+		}
+		u.mu.Lock()
+		u.ready = v
+		u.available = &avail
+		u.mu.Unlock()
+		log.Printf("update: %s available (%s)", v, want)
+		return nil
+	}
+	return fmt.Errorf("release %s has no %s", v, want)
+}
+
+func (u *Updater) clearWindowsAvailable() {
+	u.mu.Lock()
+	u.ready = ""
+	u.available = nil
+	u.mu.Unlock()
+	_ = os.Remove(u.availablePath())
+}
+
+// downloadWindows downloads the available Windows installer into u.dir, verifies its exact
+// size, SHA-256 digest from the GitHub release metadata, and PE executable header, and
+// returns the verified installer path. On any failure, no partial file is left behind.
+func (u *Updater) downloadWindows(ctx context.Context) (string, error) {
+	u.mu.Lock()
+	var avail *availableRelease
+	if u.available != nil {
+		cp := *u.available
+		avail = &cp
+	}
+	u.mu.Unlock()
+	if avail == nil {
+		return "", errors.New("no update is available")
+	}
+	if err := u.validateWindowsAvailable(avail); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(u.dir, 0o700); err != nil {
+		return "", err
+	}
+	u.cleanupWindowsFiles()
+
+	staged := filepath.Join(u.dir, "staged-"+avail.Name+".tmp")
+	keepStaged := false
+	defer func() {
+		if !keepStaged {
+			_ = os.Remove(staged)
+		}
+	}()
+	if err := u.fetch(ctx, avail.URL, staged, avail.Size, avail.Digest, true); err != nil {
+		return "", fmt.Errorf("downloading %s: %w", avail.Version, err)
+	}
+	if err := verifyPEHeader(staged); err != nil {
+		return "", fmt.Errorf("verifying %s: %w", avail.Version, err)
+	}
+	dest := u.installerPath(avail.Name)
+	_ = os.Remove(dest)
+	if err := os.Rename(staged, dest); err != nil {
+		return "", err
+	}
+	keepStaged = true
+	log.Printf("update: %s installer downloaded and verified", avail.Version)
+	return dest, nil
+}
+
+// verifyPEHeader confirms the downloaded file begins with a Windows PE executable signature ("MZ").
+func verifyPEHeader(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var hdr [2]byte
+	if _, err := f.Read(hdr[:]); err != nil {
+		return fmt.Errorf("%w: could not read installer header: %v", ErrVerify, err)
+	}
+	if hdr[0] != 'M' || hdr[1] != 'Z' {
+		return fmt.Errorf("%w: downloaded file is not a Windows executable", ErrVerify)
+	}
+	return nil
+}

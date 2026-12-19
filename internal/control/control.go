@@ -96,7 +96,9 @@ type Controller struct {
 	extensionOutdated bool
 	extensionView     platform.ExtensionView
 	manualUpdate      string
-	update            string // a newer version, downloaded and checked
+	update            string // a newer version ready to install (macOS) or available to download (Windows)
+	updateState       string // "", "downloading", "installing"
+	updateError       string // "", "download", "verify", "install"
 	onPause           []func()
 	hooks             Hooks
 }

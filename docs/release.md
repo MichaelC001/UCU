@@ -42,7 +42,7 @@ Mac 和 Windows 共用 `internal/version/version.go` 里的版本号。发布脚
 "$HOME/Library/Application Support/BuildQueue/bin/buildqueue" run --release -- make windows-release
 ```
 
-这个目标生成 `bin/UCU-Setup-amd64.exe`。Go 编译去掉本机路径，检查脚本会扫描压缩前的程序和资源，也会扫描最终安装包。安装包的压缩数据有时会随机拼出像邮箱的字串，通用邮箱规则用于压缩前的文件；安装包仍检查本机路径、明确列出的个人信息和密钥。Windows 安装包没有代码签名，Windows 版没有自动更新。
+这个目标生成 `bin/UCU-Setup-amd64.exe`。Go 编译去掉本机路径并写入检查更新的地址（GitHub“最新版”接口，见 [updates.md](updates.md)），检查脚本会扫描压缩前的程序和资源，也会扫描最终安装包。安装包的压缩数据有时会随机拼出像邮箱的字串，通用邮箱规则用于压缩前的文件；安装包仍检查本机路径、明确列出的个人信息和密钥。Windows 安装包没有代码签名，有新版时只提醒，由用户点击后下载、按 GitHub 附件的 SHA-256 摘要核对再覆盖安装，不自动安装。
 
 发布脚本把 `UCU-Setup-amd64.exe` 和 Mac 的 `UCU.zip`、`UCU.dmg` 放进 `dist/`。发布时，三个文件放在同一版的发布页。
 
