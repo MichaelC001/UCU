@@ -2,6 +2,18 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.4
+
+On Windows, the UCU window offers this version: click to install it.
+
+- Fixed pictures of web pages failing when every screen shows an app full screen.
+- Fixed a page the agent opened going into the agent's window for another tab.
+
+Windows 版会在 UCU 窗口里提醒这个新版，点一下就能安装。
+
+- 修复了每块屏幕都在显示全屏应用时，网页截图失败的问题。
+- 修复了智能体新开的网页跑进另一个标签的智能体窗口的问题。
+
 ## 0.4.3
 
 On Windows, the UCU window offers this version: click to install it.
