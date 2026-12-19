@@ -2,6 +2,20 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.2
+
+On Windows, install this version by hand from the releases page. From this version on, the UCU window tells you when a new version is out.
+
+- Added update notices on Windows: when a new version is out, the UCU window shows it, and one click downloads, checks and installs it. Nothing is installed without your click.
+- Improved updates on Windows: if a step of installing fails, the previous version is put back whole.
+- Fixed an interrupted update download on Mac leaving its partial file behind.
+
+Windows 版请从发布页手动安装这个版本。从这一版起，有新版时 UCU 窗口会提醒。
+
+- 添加了 Windows 上的新版提醒：有新版时 UCU 窗口里会显示，点一下就下载、核对并安装，不点不会安装。
+- 提升了 Windows 上更新的可靠性：安装中有一步失败时，会把原来的版本完整还原。
+- 修复了 Mac 上更新下载中断后留下未下载完的文件的问题。
+
 ## 0.4.1
 
 Windows updates are installed by hand: download and run the new installer from the releases page.
