@@ -33,10 +33,29 @@ type webRun struct {
 	rowWithin map[int]int // row element id -> container id used when reading it
 	used      bool        // the program went to a page
 	popped    []int       // tabs its actions opened
+	recentAt  browser.At
+	recentTab browser.TabNow
+	recentTs  time.Time
+}
+
+func (w *webRun) noteTab(at browser.At, tab browser.TabNow) {
+	w.recentAt, w.recentTab, w.recentTs = at, tab, time.Now()
+}
+
+func (w *webRun) reuseTab(e *Engine, session string, tabID int, at *browser.At, tab *browser.TabNow) bool {
+	if w.recentAt.TabID != tabID || time.Since(w.recentTs) > 150*time.Millisecond {
+		return false
+	}
+	if w.recentAt.ExpectOrigin == "" || !e.siteAllowed(session, w.recentAt.ExpectOrigin) {
+		return false
+	}
+	*at, *tab = w.recentAt, w.recentTab
+	return true
 }
 
 func (w *webRun) did(d webDone) {
-	w.actedAt, w.settled, w.done = time.Now(), d.in.TabID == 0, d
+	w.actedAt, w.settled, w.done = time.Now(), d.in.TabID == 0 || d.settled, d
+	w.recentTs = time.Time{}
 	for _, o := range d.Opened {
 		w.popped = append(w.popped, o.ID)
 	}
@@ -72,16 +91,12 @@ func (e *Engine) webLook(session string, a webLookArgs) Result {
 	}
 	start := time.Now()
 	deadline := start.Add(time.Duration(a.Timeout) * time.Millisecond)
-	if a.Quick { // the page's changes are watched from now on
-		if at, _, err := e.webTab(session, a.TabID); err == nil {
-			_, _ = e.web(session).Quiet(at)
-		}
-	}
 	for {
-		at, _, err := e.webTab(session, a.TabID)
+		at, tab, err := e.webTab(session, a.TabID)
 		var nodes []platform.Node
 		var whole browser.Whole
 		if err == nil {
+			p.web.noteTab(at, tab)
 			if rows {
 				within := 0
 				if a.Aim != nil && a.Aim.ID != 0 {
@@ -278,8 +293,8 @@ const unreadWait = 2 * time.Second
 // looked for as it is, without a wait.
 const (
 	pageShows   = 450
-	pageFollows = 250
-	pageQuiet   = 80
+	pageFollows = 120
+	pageQuiet   = 60
 	pageAtOnce  = 30
 )
 
@@ -296,7 +311,7 @@ func (e *Engine) webSettled(session string) {
 		if err != nil || settled(c, float64(time.Since(w.actedAt).Milliseconds()), later, w.done.typed) {
 			return // an error, too, is the next read's to tell
 		}
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 	}
 }
 

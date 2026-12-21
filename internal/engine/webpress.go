@@ -398,6 +398,7 @@ func browserTarget(pid int, v browserView) (target, error) {
 type webDragArgs struct {
 	webPressArgs
 	TabID     flexInt `json:"tab_id"`
+	Tab       flexTab `json:"tab"`
 	Element   flexInt `json:"element"`
 	ToElement flexInt `json:"to_element"`
 	DX        float64 `json:"dx"`
@@ -420,6 +421,14 @@ func (e *Engine) webDrag(session string, a webDragArgs) Result {
 	if a.ToElement == 0 && a.DX == 0 && a.DY == 0 {
 		return errorResult("pass to_element, or dx and dy (CSS pixels from where the drag starts)")
 	}
+	tabID := a.TabID
+	if tabID == 0 {
+		id, err := e.resolveTabName(session, a.Tab)
+		if err != nil {
+			return e.webFailed(err)
+		}
+		tabID = flexInt(id)
+	}
 	o, mode, err := a.press()
 	if err != nil {
 		return errorResult("%v", err)
@@ -430,5 +439,5 @@ func (e *Engine) webDrag(session string, a webDragArgs) Result {
 	} else if a.DX != 0 || a.DY != 0 {
 		verb += fmt.Sprintf(" moved by %g,%g px", a.DX, a.DY)
 	}
-	return e.webPressIn(session, a.TabID, webPress{from: int(a.Element), to: int(a.ToElement), dx: a.DX, dy: a.DY, opts: o, mode: mode, verb: verb})
+	return e.webPressIn(session, tabID, webPress{from: int(a.Element), to: int(a.ToElement), dx: a.DX, dy: a.DY, opts: o, mode: mode, verb: verb})
 }

@@ -189,6 +189,11 @@ export async function readRows(args, within) {
       : await numberTop(args, collectRows, (first) => [first, within]);
     return { rows, loading, unread: 0 };
   }
+  const tree = await frameTree(tabId);
+  if ([...tree.values()].every((frame) => frame.frameId === 0)) {
+    const { rows, loading } = await numberTop(args, collectRows, (first) => [first, 0]);
+    return { rows, loading, unread: 0 };
+  }
   const whole = await readDocuments(args, true); // numbers every document
   // One that loads anew in between has rows that are not known.
   const read = await Promise.all([

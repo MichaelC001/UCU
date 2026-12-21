@@ -125,8 +125,8 @@ func TestResourcesListAndRead(t *testing.T) {
 // Guards against Codex's 40,000-character truncation when it repeats server instructions
 // after every tool description, while ensuring no tools were dropped.
 func TestToolCatalogBudget(t *testing.T) {
-	if len(engine.Tools) != 34 {
-		t.Fatalf("expected all 34 tools preserved, got %d", len(engine.Tools))
+	if len(engine.Tools) != 35 {
+		t.Fatalf("expected all 35 tools preserved (34 original + browser_find), got %d", len(engine.Tools))
 	}
 	raw, err := json.Marshal(engine.Tools)
 	if err != nil {

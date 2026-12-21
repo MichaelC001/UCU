@@ -75,7 +75,15 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 		}
 		docNote, docMismatch = markDocumentEdited(t, n)
 	}
-	settleDirect(&opt)
+	if editRes.status == editCommitted {
+		// setSingleLineByEdit already verified the committed value and focus change.
+		opt.actedAt = time.Now()
+		if !opt.quiet {
+			opt.retry = settleTime
+		}
+	} else {
+		settleDirect(&opt)
+	}
 	note, partial := fmt.Sprintf("Set the value of %s.", describe(n, t, 0, 0)), ""
 	switch editRes.status {
 	case editCommitted:
@@ -85,7 +93,7 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 		partial = note
 		opt.verdict = "Result: not confirmed: " + note
 	}
-	if editRes.status != editUncertain && (e.prog == nil || !n.TextInput && !opt.quiet) { // of a text a program reads back what it wrote itself
+	if editRes.status != editCommitted && editRes.status != editUncertain && (e.prog == nil || !n.TextInput && !opt.quiet) { // of a text a program reads back what it wrote itself
 		other, err := wroteValue(t, n, a.Value)
 		if err != nil {
 			e.cursorFail(session)

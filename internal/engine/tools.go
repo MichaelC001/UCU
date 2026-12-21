@@ -80,6 +80,26 @@ func (f *flexInt) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// flexTab accepts a tab keyword string ("orders", "active") or a numeric tab id (12 or "12").
+type flexTab string
+
+func (f *flexTab) UnmarshalJSON(b []byte) error {
+	if s := string(b); s == "null" {
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*f = flexTab(s)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err == nil {
+		*f = flexTab(n.String())
+		return nil
+	}
+	return fmt.Errorf("tab must be a title/URL keyword or tab id number, got %s", b)
+}
+
 func schema(required []string, props map[string]any) map[string]any {
 	s := map[string]any{"type": "object", "properties": props}
 	if len(required) > 0 {
@@ -109,23 +129,24 @@ func with(props map[string]any, extra map[string]any) map[string]any {
 var (
 	pApp        = prop("string", "Name, "+platform.AppID+", or pid.")
 	pAppOrDesk  = prop("string", "App or \"desktop\".")
-	pWindow     = prop("string", "Window id/title.")
-	pElement    = prop("integer", "Element id.")
+	pWindow     = prop("string", "")
+	pElement    = prop("integer", "")
 	pX          = prop("number", "")
 	pY          = prop("number", "")
-	pShot       = prop("boolean", "Include screenshot.")
-	pShotAct    = prop("boolean", "Screenshot (default: on no change).")
-	pFocus      = prop("boolean", "Allow focus change.")
+	pShot       = prop("boolean", "")
+	pShotAct    = prop("boolean", "Default: on no change.")
+	pFocus      = prop("boolean", "")
 	pFore       = prop("boolean", "Real input in front.")
 	pTarget     = prop("string", "Element text.")
-	pRole       = prop("string", "Element role.")
+	pRole       = prop("string", "")
 	base        = map[string]any{"app": pApp, "window": pWindow, "screenshot": pShot}
 	acting      = with(base, map[string]any{"screenshot": pShotAct})         // tools that change something
 	focusing    = with(acting, map[string]any{"allow_focus_change": pFocus}) // and may open a menu or switch apps
-	pTab        = prop("integer", "Tab id.")
+	pTab        = prop("integer", "")
+	pTabName    = prop("string", "Title/URL word or active.")
 	pWebURL     = prop("string", "http/https URL.")
-	pWebElement = prop("integer", "Page element id.")
-	pWebMode    = map[string]any{"type": "string", "enum": []string{"page", "window", "foreground"}, "description": "page|window|foreground."}
+	pWebElement = prop("integer", "")
+	pWebMode    = map[string]any{"type": "string", "enum": []string{"page", "window", "foreground"}}
 	pointed     = with(acting, map[string]any{"element": pElement, "x": pX, "y": pY, "target": pTarget, "role": pRole, "foreground": pFore})
 )
 
@@ -344,22 +365,37 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_read",
-		Description: "Read a tab as text with `[id] role \"name\" = value` (embedded pages included). Long pages read around viewport; full=true reads all, screenshot=true adds image.",
-		InputSchema: schema([]string{"tab_id"}, map[string]any{
+		Description: "Read a tab as text (`[id] role \"name\" = value`). Pass tab_id or tab (title/URL word or \"active\"). Long pages read around viewport; use browser_find to search.",
+		InputSchema: schema(nil, map[string]any{
 			"tab_id":     pTab,
+			"tab":        pTabName,
 			"max_chars":  prop("integer", "Default 12000."),
-			"full":       prop("boolean", "The whole of a long page, its long passages uncut."),
-			"screenshot": prop("boolean", "Include a page screenshot."),
+			"full":       prop("boolean", "Whole long page."),
+			"screenshot": prop("boolean", "Include page screenshot."),
 		}),
 		Annotations: readOnly,
 		run:         bind((*Engine).webRead),
 		admitBy:     bySelf,
 	},
 	{
+		Name:        "browser_find",
+		Description: "Search a tab's whole page (and embedded frames) by text, /regex/, or role; returns matching lines with element ids and context.",
+		InputSchema: schema(nil, map[string]any{
+			"tab_id": pTab,
+			"tab":    pTabName,
+			"text":   prop("string", "Text or /regex/."),
+			"role":   pRole,
+			"limit":  prop("integer", "Default 15."),
+		}),
+		Annotations: readOnly,
+		run:         bind((*Engine).webFind),
+		admitBy:     bySelf,
+	},
+	{
 		Name:        "browser_click",
 		Description: "Click a page element; returns changes, opened tabs, or dialogs. Reports overlays unless force=true.",
-		InputSchema: schema([]string{"tab_id", "element"}, map[string]any{
-			"tab_id": pTab, "element": pWebElement,
+		InputSchema: schema([]string{"element"}, map[string]any{
+			"tab_id": pTab, "tab": pTabName, "element": pWebElement,
 			"hold":   prop("number", "Long-press seconds."),
 			"jitter": prop("boolean", "Hand tremor."),
 			"mode":   pWebMode,
@@ -371,8 +407,8 @@ var Tools = []ToolSpec{
 	{
 		Name:        "browser_drag",
 		Description: "Drag a page element onto another or by dx,dy CSS pixels. Retry with mode=window or mode=foreground if ignored.",
-		InputSchema: schema([]string{"tab_id", "element"}, map[string]any{
-			"tab_id": pTab, "element": pWebElement,
+		InputSchema: schema([]string{"element"}, map[string]any{
+			"tab_id": pTab, "tab": pTabName, "element": pWebElement,
 			"to_element": prop("integer", "Drop element id."),
 			"dx":         prop("number", "CSS px right."),
 			"dy":         prop("number", "CSS px down."),
@@ -386,9 +422,9 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_type",
-		Description: "Replace a page field's text or pick a select option by text, reading back to verify.",
-		InputSchema: schema([]string{"tab_id", "element", "text"}, map[string]any{
-			"tab_id": pTab, "element": pWebElement,
+		Description: "Replace a page field's text or pick a select option by text; reads back to verify.",
+		InputSchema: schema([]string{"element", "text"}, map[string]any{
+			"tab_id": pTab, "tab": pTabName, "element": pWebElement,
 			"text":   prop("string", "Text or option name."),
 			"submit": prop("boolean", "Press Return afterwards."),
 		}),
@@ -399,8 +435,9 @@ var Tools = []ToolSpec{
 	{
 		Name:        "browser_scroll",
 		Description: "Scroll a page or a scrollable region on it.",
-		InputSchema: schema([]string{"tab_id"}, map[string]any{
+		InputSchema: schema(nil, map[string]any{
 			"tab_id":    pTab,
+			"tab":       pTabName,
 			"element":   prop("integer", "Scrollable region element id."),
 			"direction": map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}},
 			"pages":     prop("number", "Default 1."),
@@ -411,15 +448,16 @@ var Tools = []ToolSpec{
 	{
 		Name:        "browser_navigate",
 		Description: "Navigate a tab to a URL and return its page.",
-		InputSchema: schema([]string{"tab_id", "url"}, map[string]any{"tab_id": pTab, "url": pWebURL}),
+		InputSchema: schema([]string{"url"}, map[string]any{"tab_id": pTab, "tab": pTabName, "url": pWebURL}),
 		run:         bind((*Engine).webNavigate),
 		admitBy:     bySelf,
 	},
 	{
 		Name:        "browser_dialog",
 		Description: "Inspect or answer an open page dialog (alert, confirm, prompt, beforeunload).",
-		InputSchema: schema([]string{"tab_id"}, map[string]any{
+		InputSchema: schema(nil, map[string]any{
 			"tab_id": pTab,
+			"tab":    pTabName,
 			"action": map[string]any{"type": "string", "enum": []string{"accept", "dismiss"}},
 			"text":   prop("string", "Prompt input."),
 		}),
@@ -429,8 +467,9 @@ var Tools = []ToolSpec{
 	{
 		Name:        "browser_key",
 		Description: "Send real browser keys (shortcuts, Escape, arrows, scrolling) to an agent tab in its background window.",
-		InputSchema: schema([]string{"tab_id", "key"}, map[string]any{
+		InputSchema: schema([]string{"key"}, map[string]any{
 			"tab_id":  pTab,
+			"tab":     pTabName,
 			"key":     prop("string", "Key, combo, or space-separated sequence."),
 			"element": prop("integer", "Element to focus first."),
 		}),
@@ -440,14 +479,14 @@ var Tools = []ToolSpec{
 	{
 		Name:        "browser_show",
 		Description: "Show a tab in a background browser window so desktop tools can handle canvases, file panels, or blocked frames.",
-		InputSchema: schema([]string{"tab_id"}, map[string]any{"tab_id": pTab}),
+		InputSchema: schema(nil, map[string]any{"tab_id": pTab, "tab": pTabName}),
 		run:         bind((*Engine).webShow),
 		admitBy:     bySelf,
 	},
 	{
 		Name:        "browser_close",
 		Description: "Close a browser tab.",
-		InputSchema: schema([]string{"tab_id"}, map[string]any{"tab_id": pTab}),
+		InputSchema: schema(nil, map[string]any{"tab_id": pTab, "tab": pTabName}),
 		run:         bind((*Engine).webClose),
 		admitBy:     bySelf,
 	},

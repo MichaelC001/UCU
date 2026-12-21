@@ -235,6 +235,27 @@ type Reading struct {
 	Peek        bool   `json:"peek,omitempty"`
 }
 
+// FoundPage is the result of searching a tab's page lines by text and/or role.
+type FoundPage struct {
+	URL        string `json:"url"`
+	Title      string `json:"title"`
+	Text       string `json:"text"`
+	Matches    int    `json:"matches"`
+	Shown      int    `json:"shown"`
+	TotalLines int    `json:"totalLines"`
+}
+
+// Find searches a tab's page (including embedded pages) by text and/or role.
+func (c Calls) Find(at At, text, role string, limit int) (FoundPage, error) {
+	var r FoundPage
+	_, err := c.do("find", at, struct {
+		Text  string `json:"text,omitempty"`
+		Role  string `json:"role,omitempty"`
+		Limit int    `json:"limit,omitempty"`
+	}{text, role, limit}, &r)
+	return r, err
+}
+
 // Snapshot reads a tab's page as text.
 func (c Calls) Snapshot(at At, how Reading) (Page, error) {
 	var p Page
@@ -447,13 +468,14 @@ func (c Calls) Type(at At, element int, text string, submit bool, settle int, gr
 // Scrolled tells whether a scroll moved anything, whether it was a region of the page that
 // scrolls by itself, and which way there is more.
 type Scrolled struct {
-	Region bool `json:"region"`
-	Moved  bool `json:"moved"`
-	Up     bool `json:"up"`
-	Down   bool `json:"down"`
-	Left   bool `json:"left"`
-	Right  bool `json:"right"`
-	Hidden bool `json:"hidden"` // the tab is not showing
+	Region  bool `json:"region"`
+	Moved   bool `json:"moved"`
+	Mutated bool `json:"mutated"`
+	Up      bool `json:"up"`
+	Down    bool `json:"down"`
+	Left    bool `json:"left"`
+	Right   bool `json:"right"`
+	Hidden  bool `json:"hidden"` // the tab is not showing
 }
 
 // Scroll scrolls by screens, "up", "down", "left" or "right": the page, or the region an

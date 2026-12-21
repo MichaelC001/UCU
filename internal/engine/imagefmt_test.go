@@ -40,10 +40,19 @@ func TestEncodeOutputImage(t *testing.T) {
 		t.Fatalf("expected PNG input")
 	}
 
-	// Default stays PNG.
-	outPNG := e.encodeOutputImage(raw, "", 0)
+	// Default uses auto: small PNG stays lossless PNG, large photo PNG switches to JPEG.
+	small := makePhotoPNG(t, 64, 64)
+	if IsJPEG(e.encodeOutputImage(small, "", 0)) {
+		t.Fatalf("default auto format should keep small PNG lossless")
+	}
+	if !IsJPEG(e.encodeOutputImage(raw, "", 0)) {
+		t.Fatalf("default auto format should compress large photo PNG (%d bytes) to JPEG", len(raw))
+	}
+
+	// Explicit PNG stays lossless even for large photos.
+	outPNG := e.encodeOutputImage(raw, "png", 0)
 	if IsJPEG(outPNG) {
-		t.Fatalf("default format should keep PNG")
+		t.Fatalf("explicit png should keep PNG")
 	}
 
 	// Explicit JPEG compresses substantially and detects MIME/ext as JPEG.
@@ -56,8 +65,7 @@ func TestEncodeOutputImage(t *testing.T) {
 		t.Fatalf("expected JPEG (%d) much smaller than photo PNG (%d)", len(outJPG), len(raw))
 	}
 
-	// Small PNG stays PNG in auto mode; large photo PNG switches to JPEG.
-	small := makePhotoPNG(t, 64, 64)
+	// Explicit auto mode behaves identically.
 	if IsJPEG(e.encodeOutputImage(small, "auto", 85)) {
 		t.Fatalf("small PNG should stay PNG in auto mode")
 	}

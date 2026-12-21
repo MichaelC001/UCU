@@ -422,6 +422,7 @@ func noteShown(by string, tab browser.TabNow, pid, before int) {
 
 type webShowArgs struct {
 	TabID flexInt `json:"tab_id"`
+	Tab   flexTab `json:"tab"`
 }
 
 // webShow turns the tab's window to the tab, so that the tools for apps can work in it. The
@@ -429,7 +430,7 @@ type webShowArgs struct {
 // window a page is whole: one that shows a site the user keeps agents out of stays with the
 // page tools, which leave that out.
 func (e *Engine) webShow(session string, a webShowArgs) Result {
-	at, tab, err := e.webTab(session, a.TabID)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
 	if err != nil {
 		return e.webFailed(err)
 	}

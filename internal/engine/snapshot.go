@@ -133,7 +133,11 @@ func (e *Engine) state(t target, note string, opt stateOpts) Result {
 	if e.prog != nil {
 		return e.prog.state(t, note, opt)
 	}
-	return e.present(e.observe(t, opt), note, opt)
+	o := e.observe(t, opt)
+	if e.batchProbe != nil && o.snap != nil {
+		e.batchProbe.put(o.t.key(), o.snap)
+	}
+	return e.present(o, note, opt)
 }
 
 // observation is the window as read for a state, before it is put to any session.
@@ -468,7 +472,7 @@ func otherWindows(t target) []platform.Window {
 
 const (
 	settleTime  = 150 * time.Millisecond
-	briefSettle = 40 * time.Millisecond
+	briefSettle = 15 * time.Millisecond
 	// commandTakes is how much longer a command may take to show: a save panel went over half
 	// a second after Escape (macOS 27.2, 2026-12-13).
 	commandTakes = 800 * time.Millisecond

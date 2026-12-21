@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,13 +64,88 @@ func (e *Engine) webReady() error {
 // webTab readies a command in a tab: agents may act now, the call names a tab, and the
 // site the tab is on is approved (tabAt).
 func (e *Engine) webTab(session string, id flexInt) (browser.At, browser.TabNow, error) {
+	return e.webTabFor(session, id, "")
+}
+
+// webTabFor resolves a tab either by numeric tab_id or by title/URL keyword (or "active"),
+// checks readiness and site approval, and returns where the command may act.
+func (e *Engine) webTabFor(session string, id flexInt, tab flexTab) (browser.At, browser.TabNow, error) {
 	if err := e.webReady(); err != nil {
 		return browser.At{}, browser.TabNow{}, err
 	}
 	if id == 0 {
-		return browser.At{}, browser.TabNow{}, errors.New("pass tab_id (from browser_tabs or browser_open)")
+		resolved, err := e.resolveTabName(session, tab)
+		if err != nil {
+			return browser.At{}, browser.TabNow{}, err
+		}
+		id = flexInt(resolved)
 	}
 	return e.tabAt(session, int(id))
+}
+
+// resolveTabName finds a tab id by exact tab id, title/URL substring, or "active"/"current",
+// matching the same ordering and privacy boundaries as browser_tabs.
+func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
+	name := strings.TrimSpace(string(tab))
+	if name == "" {
+		return 0, errors.New("pass tab_id or tab (title/URL keyword or \"active\")")
+	}
+	tabs, _, err := e.web(session).Tabs(session)
+	if err != nil {
+		return 0, err
+	}
+	if id, err := strconv.Atoi(name); err == nil && id > 0 {
+		for _, t := range tabs {
+			if t.ID == id {
+				return id, nil
+			}
+		}
+	}
+	sortByUse(tabs)
+	active := strings.EqualFold(name, "active") || strings.EqualFold(name, "current")
+	if active {
+		for _, t := range tabs {
+			if t.Focused {
+				if t.Origin == "" || e.siteRefused(session, t.Origin) {
+					return 0, errors.New("the active tab is not on an allowed web page; browser_tabs lists open tabs")
+				}
+				if _, err := e.approveFound(session, t.Origin); err != nil {
+					return 0, err
+				}
+				return t.ID, nil
+			}
+		}
+		return 0, errors.New("no active web tab found; browser_tabs lists open tabs")
+	}
+	locked := func(t browser.ListedTab) bool { return !e.siteAllowed(session, t.Origin) }
+	kept := func(t browser.ListedTab) bool { return t.Origin == "" || e.siteRefused(session, t.Origin) }
+	needle := plainWords(name)
+	match := func(t browser.ListedTab, includeURL bool) bool {
+		hay := t.Title + " " + t.Origin
+		if includeURL {
+			hay += " " + t.URL
+		}
+		return strings.Contains(plainWords(hay), needle)
+	}
+	for _, t := range tabs {
+		if !kept(t) && !locked(t) && match(t, true) {
+			return t.ID, nil
+		}
+	}
+	if slices.ContainsFunc(tabs, func(t browser.ListedTab) bool { return locked(t) && !kept(t) }) {
+		titles := e.mayReadTitles(session)
+		if err := e.ended(); err != nil {
+			return 0, err
+		}
+		if titles {
+			for _, t := range tabs {
+				if !kept(t) && locked(t) && match(t, false) {
+					return t.ID, nil
+				}
+			}
+		}
+	}
+	return 0, fmt.Errorf("no open tab matches %q; browser_tabs lists open tabs and browser_open opens a URL", name)
 }
 
 // tabAt approves the site a tab is on now, asking the user if they have not decided
@@ -129,6 +205,7 @@ func (e *Engine) webFrame(session string, at browser.At, element int) (browser.A
 
 type webReadArgs struct {
 	TabID      flexInt `json:"tab_id"`
+	Tab        flexTab `json:"tab"`
 	MaxChars   int     `json:"max_chars"`
 	Full       bool    `json:"full"`
 	Screenshot bool    `json:"screenshot"`
@@ -138,7 +215,7 @@ func (e *Engine) webRead(session string, a webReadArgs) Result {
 	if e.prog != nil {
 		e.webSettled(session)
 	}
-	at, tab, err := e.webTab(session, a.TabID)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
 	if err != nil {
 		return e.webFailed(err)
 	}
@@ -154,9 +231,59 @@ func (e *Engine) webRead(session string, a webReadArgs) Result {
 	}
 	r := Result{Text: pageText(at.TabID, page, "")}
 	if shot != nil {
-		r.Images = [][]byte{shot}
+		r.Images = [][]byte{e.encodeOutputImage(shot, "", 0)}
 	}
 	return r
+}
+
+type webFindArgs struct {
+	TabID flexInt `json:"tab_id"`
+	Tab   flexTab `json:"tab"`
+	Text  string  `json:"text"`
+	Role  string  `json:"role"`
+	Limit int     `json:"limit"`
+}
+
+// webFind searches a tab's full page (including embedded pages) by text/regex and/or role,
+// returning matched lines with element IDs and brief surrounding context.
+func (e *Engine) webFind(session string, a webFindArgs) Result {
+	if strings.TrimSpace(a.Text) == "" && strings.TrimSpace(a.Role) == "" {
+		return errorResult("pass text (substring or /regex/) and/or role to search for")
+	}
+	if e.prog != nil {
+		e.webSettled(session)
+	}
+	at, _, err := e.webTabFor(session, a.TabID, a.Tab)
+	if err != nil {
+		return e.webFailed(err)
+	}
+	var found browser.FoundPage
+	for try := 1; ; try++ {
+		found, err = e.web(session).Find(at, a.Text, a.Role, a.Limit)
+		if err == nil {
+			err = e.readShut(session, at)
+		}
+		if browser.Code(err) != browser.OriginChanged {
+			break
+		}
+		if try == 3 {
+			return errorResult("the page kept navigating; search again in a moment")
+		}
+		if at, _, err = e.tabAt(session, at.TabID); err != nil {
+			return e.webFailed(err)
+		}
+	}
+	if err != nil {
+		return e.webFailed(err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Tab %d: %q — %s\n", at.TabID, clip(found.Title, 80), found.URL)
+	if found.Matches == 0 {
+		fmt.Fprintf(&b, "No matches in %d page lines.\n", found.TotalLines)
+		return Result{Text: b.String()}
+	}
+	fmt.Fprintf(&b, "Matched %d of %d lines (showing %d; pass [number] as element):\n%s\n", found.Matches, found.TotalLines, found.Shown, found.Text)
+	return Result{Text: b.String()}
 }
 
 // webAction is what webAct does in a tab, as far as its confirmation and the cursor go.
@@ -172,6 +299,7 @@ const (
 // webStep is one action in a tab: at element, or at the page for 0.
 type webStep struct {
 	tab, element flexInt
+	tabName      flexTab
 	kind         webAction
 	text         string // for webType, bound into actSubmit risky approval scope
 	goes         string // for webNavigate, the address
@@ -182,17 +310,29 @@ type webStep struct {
 
 type webDone struct {
 	browser.Acted
-	note   string
-	failed bool
-	took   bool       // a field holds what was written into it
-	typed  bool       // it was written into a field
-	in     browser.At // where it was done
+	note    string
+	failed  bool
+	took    bool       // a field holds what was written into it
+	typed   bool       // it was written into a field
+	settled bool       // the action already waited for DOM mutations to settle (e.g. scroll)
+	in      browser.At // where it was done
 }
 
 // webAct does one action in a tab the client may use, then reports what changed, the tabs
 // the action opened and the dialog it led to.
 func (e *Engine) webAct(session string, s webStep) Result {
-	at, tab, err := e.webTab(session, s.tab)
+	var at browser.At
+	var tab browser.TabNow
+	var err error
+	if e.prog != nil && s.tab != 0 && e.prog.web.reuseTab(e, session, int(s.tab), &at, &tab) {
+		if err = e.webReady(); err == nil {
+			if d := e.dialogStillOpen(session, tab); d != nil {
+				err = &dialogError{tab: int(s.tab), dialog: *d, session: session}
+			}
+		}
+	} else {
+		at, tab, err = e.webTabFor(session, s.tab, s.tabName)
+	}
 	if err != nil {
 		return e.webFailed(err)
 	}
@@ -213,7 +353,9 @@ func (e *Engine) webAct(session string, s webStep) Result {
 				return e.webFailed(err)
 			}
 		}
-		aimed = e.aim(session, at, int(s.element))
+		if tab.Active {
+			aimed = e.aim(session, at, int(s.element))
+		}
 		var before *browserWindows
 		letBe, before = e.guardBrowser(tab)
 		if s.kind != actScroll {
@@ -394,6 +536,7 @@ func matchWindow(wins []platform.Window, b browser.Rect) browserView {
 
 type webClickArgs struct {
 	TabID   flexInt  `json:"tab_id"`
+	Tab     flexTab  `json:"tab"`
 	Element flexInt  `json:"element"`
 	Hold    *float64 `json:"hold"`
 	Jitter  bool     `json:"jitter"`
@@ -404,13 +547,12 @@ type webClickArgs struct {
 // webClickPress is a click as long as a hand's quick one, for a click through the window.
 const webClickPress = 0.03
 
-// webSettle is how long a page load may take to begin after an action, in milliseconds; a
-// program's next step waits for what it needs by itself.
-func (e *Engine) webSettle(program int) int {
+// webSettle returns how long to watch for a navigation to begin after an action, in ms.
+func (e *Engine) webSettle(single, program int) int {
 	if e.prog != nil {
 		return program
 	}
-	return 0
+	return single
 }
 
 func (e *Engine) webClick(session string, a webClickArgs) Result {
@@ -419,6 +561,14 @@ func (e *Engine) webClick(session string, a webClickArgs) Result {
 	}
 	holding := a.Hold != nil && *a.Hold > 0
 	if holding || a.Mode != "" && a.Mode != "page" {
+		tabID := a.TabID
+		if tabID == 0 {
+			id, err := e.resolveTabName(session, a.Tab)
+			if err != nil {
+				return e.webFailed(err)
+			}
+			tabID = flexInt(id)
+		}
 		hold := webClickPress
 		verb := fmt.Sprintf("Clicked element %d", a.Element)
 		if holding {
@@ -429,16 +579,17 @@ func (e *Engine) webClick(session string, a webClickArgs) Result {
 		if err != nil {
 			return errorResult("%v", err)
 		}
-		return e.webPressIn(session, a.TabID, webPress{from: int(a.Element), opts: o, mode: mode, verb: verb, reach: !a.Force})
+		return e.webPressIn(session, tabID, webPress{from: int(a.Element), opts: o, mode: mode, verb: verb, reach: !a.Force})
 	}
-	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: actClick, act: func(web browser.Calls, at browser.At) (webDone, error) {
-		done, err := web.Click(at, int(a.Element), a.Force, e.webSettle(100), e.tabGroup(session))
+	return e.webAct(session, webStep{tab: a.TabID, tabName: a.Tab, element: a.Element, kind: actClick, act: func(web browser.Calls, at browser.At) (webDone, error) {
+		done, err := web.Click(at, int(a.Element), a.Force, e.webSettle(60, 40), e.tabGroup(session))
 		return webDone{Acted: done, note: fmt.Sprintf("Clicked element %d.", a.Element)}, err
 	}})
 }
 
 type webTypeArgs struct {
 	TabID   flexInt `json:"tab_id"`
+	Tab     flexTab `json:"tab"`
 	Element flexInt `json:"element"`
 	Text    string  `json:"text"`
 	Submit  bool    `json:"submit"`
@@ -452,10 +603,10 @@ func (e *Engine) webType(session string, a webTypeArgs) Result {
 	if a.Submit {
 		kind = actSubmit
 	}
-	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: kind, text: a.Text, act: func(web browser.Calls, at browser.At) (webDone, error) {
-		settle := 0
-		if !a.Submit {
-			settle = e.webSettle(30)
+	return e.webAct(session, webStep{tab: a.TabID, tabName: a.Tab, element: a.Element, kind: kind, text: a.Text, act: func(web browser.Calls, at browser.At) (webDone, error) {
+		settle := e.webSettle(15, 15)
+		if a.Submit {
+			settle = e.webSettle(120, 80)
 		}
 		r, err := web.Type(at, int(a.Element), a.Text, a.Submit, settle, e.tabGroup(session))
 		return typed(int(a.Element), r, a.Submit), err
@@ -506,6 +657,7 @@ var valueForms = map[string]string{"date": "a date as 2026-12-31", "time": "a ti
 
 type webScrollArgs struct {
 	TabID     flexInt `json:"tab_id"`
+	Tab       flexTab `json:"tab"`
 	Element   flexInt `json:"element"`
 	Direction string  `json:"direction"`
 	Pages     float64 `json:"pages"`
@@ -524,12 +676,12 @@ func (e *Engine) webScroll(session string, a webScrollArgs) Result {
 	if pages <= 0 {
 		pages = 1
 	}
-	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: actScroll, act: func(web browser.Calls, at browser.At) (webDone, error) {
-		r, err := web.Scroll(at, int(a.Element), direction, pages, e.webSettle(50))
+	return e.webAct(session, webStep{tab: a.TabID, tabName: a.Tab, element: a.Element, kind: actScroll, act: func(web browser.Calls, at browser.At) (webDone, error) {
+		r, err := web.Scroll(at, int(a.Element), direction, pages, e.webSettle(120, 60))
 		if err == nil && e.prog != nil {
 			e.prog.web.scrolled = &r
 		}
-		return webDone{note: scrolledNote(r, direction, pages)}, err
+		return webDone{note: scrolledNote(r, direction, pages), settled: true}, err
 	}})
 }
 
@@ -562,6 +714,7 @@ func scrolledNote(r browser.Scrolled, direction string, pages float64) string {
 
 type webNavigateArgs struct {
 	TabID flexInt `json:"tab_id"`
+	Tab   flexTab `json:"tab"`
 	URL   string  `json:"url"`
 }
 
@@ -572,7 +725,7 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 	if _, ok := siteOf(a.URL); !ok {
 		return errorResult("url must be a full http or https address")
 	}
-	at, tab, err := e.webTab(session, a.TabID)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
 	if errors.Is(err, errNoSite) {
 		if !emptyTab(tab.URL) {
 			return errorResult("tab %d is not on a web page; only web pages and new tabs can be navigated", at.TabID)
@@ -645,10 +798,11 @@ func notThere(went browser.Went, from, to string) string {
 
 type webCloseArgs struct {
 	TabID flexInt `json:"tab_id"`
+	Tab   flexTab `json:"tab"`
 }
 
 func (e *Engine) webClose(session string, a webCloseArgs) Result {
-	at, tab, err := e.webTab(session, a.TabID)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
 	if err != nil {
 		return e.webFailed(err)
 	}

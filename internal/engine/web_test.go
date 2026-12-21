@@ -1590,3 +1590,83 @@ func TestWebDragOffsetLateDropApprovalNotClearedOnRetry(t *testing.T) {
 		t.Fatalf("tab risky grants were not invalidated between webConfirmDrop and press: %v", order)
 	}
 }
+
+// browser_find and tab keyword lookup respect site approval and privacy boundaries:
+// approved tabs resolve without requesting window_titles; denied sites and unapproved
+// titles stay hidden and never receive a find command.
+func TestWebFindAndTabKeyword(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:https://shop.example"], "deny": ["site:https://bank.example", "window_titles"], "confirm_risky": false}`)
+	e := New(ctl)
+	e.cursor = false
+	sent := fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tabs":
+			return map[string]any{"tabs": []map[string]any{
+				{"tabId": 11, "title": "Orders List", "url": "https://shop.example/orders", "origin": "https://shop.example", "active": false, "focused": false, "idle": 20},
+				{"tabId": 12, "title": "Private Bank", "url": "https://bank.example/vault", "origin": "https://bank.example", "active": false, "focused": false, "idle": 10},
+				{"tabId": 13, "title": "Secret Notes", "url": "https://notes.example/secret", "origin": "https://notes.example", "active": false, "focused": false, "idle": 5},
+				{"tabId": 14, "title": "Shop Home", "url": "https://shop.example/", "origin": "https://shop.example", "active": true, "focused": true, "idle": 0},
+			}}
+		case "tab":
+			return map[string]any{
+				"tabId": 11, "title": "Orders List", "url": "https://shop.example/orders",
+				"origin": "https://shop.example", "frames": []string{"https://bank.example"},
+			}
+		case "find":
+			return map[string]any{
+				"title": "Orders List", "url": "https://shop.example/orders",
+				"text": "D1007 Qingdao 322\n  [4] button \"View\"", "matches": 7, "shown": 2, "totalLines": 200,
+			}
+		}
+		return map[string]any{"done": true}
+	})
+
+	// 1. Approved tab matches by title/URL keyword without prompting for window_titles.
+	r := e.webFind("s1", webFindArgs{Tab: "orders", Text: "Qingdao", Limit: 5})
+	if r.IsError || !strings.Contains(r.Text, "Tab 11:") || !strings.Contains(r.Text, "D1007 Qingdao 322") || !strings.Contains(r.Text, "Matched 7 of 200") {
+		t.Fatalf("webFind by approved tab keyword failed: %+v", r)
+	}
+	got := sent()
+	foundFind := false
+	for _, cmd := range got {
+		if strings.HasPrefix(cmd, "find ") {
+			foundFind = true
+			if !strings.Contains(cmd, `"kept":["https://bank.example"]`) || !strings.Contains(cmd, `"text":"Qingdao"`) {
+				t.Errorf("find args missing kept or text: %s", cmd)
+			}
+		}
+	}
+	if !foundFind {
+		t.Fatalf("expected find command to be sent, got: %v", got)
+	}
+
+	// 2. Denied site and unapproved titles are never matched or queried.
+	beforeCount := len(sent())
+	for _, query := range []string{"Private Bank", "Secret Notes"} {
+		r = e.webFind("s1", webFindArgs{Tab: flexTab(query), Text: "vault"})
+		if !r.IsError {
+			t.Fatalf("expected error for hidden tab %q, got: %+v", query, r)
+		}
+	}
+	for _, cmd := range sent()[beforeCount:] {
+		if strings.HasPrefix(cmd, "find ") {
+			t.Fatalf("find must not be sent for a denied or unapproved tab: %s", cmd)
+		}
+	}
+
+	// 3. Active tab resolves directly via tab="active".
+	r = e.webFind("s1", webFindArgs{Tab: "active", Text: "Shop"})
+	if r.IsError {
+		t.Fatalf("webFind tab=active failed: %+v", r)
+	}
+
+	// 4. Numeric tab id passed in tab (as int or string) resolves to that tab, while a port
+	// number that is not a tab id still falls through to URL matching.
+	var a webFindArgs
+	if err := json.Unmarshal([]byte(`{"tab": 11, "text": "Qingdao"}`), &a); err != nil {
+		t.Fatalf("flexTab numeric unmarshal failed: %v", err)
+	}
+	if r = e.webFind("s1", a); r.IsError || !strings.Contains(r.Text, "Tab 11:") {
+		t.Fatalf("webFind with numeric tab failed: %+v", r)
+	}
+}

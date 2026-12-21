@@ -132,3 +132,40 @@ func TestLargeWindowIsNotAChange(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// Inside a batch, consecutive steps on the same window reuse the just-observed element list
+// instead of walking the accessibility tree twice in a row.
+func TestBatchProbeCacheReusesSnapshot(t *testing.T) {
+	nodes := list("Name", "Email")
+	e := New(nil)
+	at := target{app: platform.App{PID: 42}, win: platform.Window{ID: 7, W: 400, H: 300}}
+	b := e.forBatch()
+
+	if b.batchProbe.get(at.key()) != nil {
+		t.Fatal("expected empty cache initially")
+	}
+	// Simulate the previous step's after-observation populating the cache.
+	b.batchProbe.put(at.key(), &platform.Snapshot{Nodes: nodes})
+
+	cached := b.batchProbe.get(at.key())
+	if cached == nil {
+		t.Fatal("expected batchProbeCache hit for same window")
+	}
+	p2 := b.takeProbe(at, 0, 0, false, false, cached)
+	if p2 == nil || len(p2.nodes) != len(nodes) {
+		t.Fatalf("cached takeProbe mismatch: %+v", p2)
+	}
+
+	// Different window bypasses the cache.
+	other := at
+	other.win.ID++
+	if b.batchProbe.get(other.key()) != nil {
+		t.Fatal("expected cache miss for different window")
+	}
+
+	// Expired entry is not reused.
+	b.batchProbe.at = time.Now().Add(-time.Second)
+	if b.batchProbe.get(at.key()) != nil {
+		t.Fatal("expected cache miss after TTL expiry")
+	}
+}

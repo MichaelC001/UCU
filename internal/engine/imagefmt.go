@@ -58,8 +58,8 @@ func (e *Engine) resolveImageFormat(argFormat string, argQuality int) (string, i
 	if format == "jpg" {
 		format = "jpeg"
 	}
-	if format != "jpeg" && format != "auto" {
-		format = "png"
+	if format != "png" && format != "jpeg" && format != "auto" {
+		format = "auto"
 	}
 	if quality < 1 || quality > 100 {
 		quality = defaultJPEGQuality

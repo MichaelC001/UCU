@@ -208,6 +208,7 @@ func (e *Engine) webShot(session string, at browser.At, tab browser.TabNow) ([]b
 
 type webKeyArgs struct {
 	TabID   flexInt `json:"tab_id"`
+	Tab     flexTab `json:"tab"`
 	Key     string  `json:"key"`
 	Element flexInt `json:"element"`
 }
@@ -219,7 +220,7 @@ func (e *Engine) webKey(session string, a webKeyArgs) Result {
 		return errorResult("key is empty")
 	}
 	var secure bool
-	r := e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: actScroll, act: func(web browser.Calls, at browser.At) (webDone, error) {
+	r := e.webAct(session, webStep{tab: a.TabID, tabName: a.Tab, element: a.Element, kind: actScroll, act: func(web browser.Calls, at browser.At) (webDone, error) {
 		pid, win, err := e.stageTab(session, at)
 		if err != nil {
 			return webDone{}, err

@@ -133,3 +133,59 @@ export function listing(lines, { tabId, document, session, maxChars, whole, view
   sessions.set(session, { slice, counts: counts(slice) });
   return { text: text(slice), mode: "full", gone: 0, ...left };
 }
+
+/**
+ * Searches page lines by text (substring or /regex/flags) and/or element role,
+ * returning up to `limit` matches with up to `context` surrounding lines per match.
+ */
+export function findLines(lines, { text = "", role = "", limit = 15, context = 1 } = {}) {
+  const maxMatches = Math.min(Math.max(Number(limit) || 15, 1), 50);
+  const query = String(text ?? "").trim();
+  const wantRole = String(role ?? "").trim().toLowerCase();
+  let matcher = null;
+  if (query) {
+    const m = /^\/(.+)\/([a-z]*)$/.exec(query);
+    if (m) {
+      try {
+        matcher = new RegExp(m[1], m[2].includes("i") ? m[2] : m[2] + "i");
+      } catch {
+        matcher = null;
+      }
+    }
+  }
+  const needle = query.toLowerCase();
+  const roleRe = wantRole ? new RegExp(`^\\s*\\[\\d+\\]\\s+${wantRole.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i") : null;
+
+  const hitIndices = [];
+  for (let i = 0; i < lines.length; i++) {
+    const lineText = lines[i].text;
+    if (roleRe && !roleRe.test(lineText)) continue;
+    if (query) {
+      const ok = matcher ? matcher.test(lineText) : lineText.toLowerCase().includes(needle);
+      if (!ok) continue;
+    }
+    hitIndices.push(i);
+  }
+
+  const shownHits = hitIndices.slice(0, maxMatches);
+  const included = new Set();
+  for (const idx of shownHits) {
+    const from = Math.max(0, idx - context);
+    const to = Math.min(lines.length - 1, idx + context);
+    for (let j = from; j <= to; j++) included.add(j);
+  }
+  const ordered = [...included].sort((a, b) => a - b);
+  const out = [];
+  let prev = -2;
+  for (const idx of ordered) {
+    if (prev >= 0 && idx > prev + 1) out.push("---");
+    out.push(lines[idx].text);
+    prev = idx;
+  }
+  return {
+    text: out.join("\n"),
+    matches: hitIndices.length,
+    shown: shownHits.length,
+    totalLines: lines.length,
+  };
+}

@@ -95,10 +95,10 @@ if (t.click("Delete").dialog) t.accept();
 		MIMEType:    "text/markdown",
 		Content: `# Browser Tools Guide
 
-- **Continuing the user's page**: Users often open or half-fill a page and ask you to continue. Call ` + "`browser_tabs`" + ` (sorted by active tab first, then most recently used) and operate in place on that tab so their inputs stay intact.
+- **Continuing the user's page**: Users often open or half-fill a page and ask you to continue. Pass ` + "`tab: \"title or site word\"`" + ` (or ` + "`tab: \"active\"`" + `) directly to ` + "`browser_read`" + `/` + "`browser_find`" + ` to skip listing tabs, or call ` + "`browser_tabs`" + ` (sorted by active tab first, then most recently used) and operate in place on that tab so their inputs stay intact.
 - **Opening a new page**: ` + "`browser_open`" + ` opens a background tab in your session's tab group (auto-closed when you disconnect). If the user already has that URL open in a background tab, it returns that tab so you can continue there; pass ` + "`new_tab: true`" + ` to force a fresh tab of your own.
 - **Multiple browsers/profiles**: Pass ` + "`browser`" + ` using the name reported by ` + "`browser_tabs`" + ` when more than one browser or profile is connected.
-- **Long pages**: Long pages read around the viewport; scroll and read again, or read with ` + "`full: true`" + ` for the whole page. Searching targets inside ` + "`run_script`" + ` still searches the whole page.
+- **Long pages**: Use ` + "`browser_find`" + ` to search the whole page (including embedded frames) by text, ` + "`/regex/`" + `, or role without scrolling. ` + "`browser_read`" + ` reads long pages around the viewport; pass ` + "`full: true`" + ` for the whole page. Searching targets inside ` + "`run_script`" + ` still searches the whole page.
 - **Screenshots, real keys & hover**: ` + "`browser_read`" + ` with ` + "`screenshot: true`" + ` (or ` + "`t.screenshot()`" + ` in ` + "`run_script`" + `, up to 4 per run) pictures charts, canvases, and images. ` + "`browser_key`" + ` / ` + "`t.press(key, target?)`" + ` sends real browser keys (shortcuts, Escape, arrows, scrolling) to your tabs in a background window. ` + "`t.hover(target)`" + ` dispatches hover events inside the page (use ` + "`t.window().hover`" + ` for CSS-only ` + "`:hover`" + ` styles).
 - **Clicks & overlays**: When several elements share a name and only one is actionable, click chooses that one. Transient loading overlays wait up to 2.5 s; blocking dialogs report right away.
 - **Dialogs**: When a click or submit opens alert/confirm/prompt/leave dialogs, the result reports it; answer with ` + "`browser_dialog`" + `.
@@ -117,7 +117,7 @@ if (t.click("Delete").dialog) t.accept();
 - **Large windows**: Use ` + "`get_app_state`" + ` with ` + "`overview: true`" + `, then ` + "`scope: <id>`" + ` to inspect one container, or ` + "`find`" + ` to locate elements directly.
 - **Background input ignored**: If a result reports no visible change, try an element's listed ` + "`actions`" + ` (` + "`perform_action`" + `), a menu command (` + "`invoke_menu`" + `), or retry with ` + "`foreground: true`" + ` (waits for the user to pause, acts with real input, and restores the user's app and pointer).
 - **Passwords, 2FA, CAPTCHAs, payments**: Hand these to the user with ` + "`ask_user`" + `. Each call waits up to 4 minutes while keeping the panel open up to 10 minutes; call again with the same app and message to keep waiting.
-- **Smaller screenshots**: Pass ` + "`screenshot_format: \"jpeg\"`" + ` (or ` + "`\"auto\"`" + `) on screenshot calls for smaller payloads while keeping lossless text recognition locally.
+- **Screenshots**: Screenshots default to ` + "`\"auto\"`" + ` (lossless PNG for small UI captures, JPEG for large photographic images); pass ` + "`screenshot_format: \"png\"`" + ` or ` + "`\"jpeg\"`" + ` to override, while local OCR always uses lossless PNG.
 `,
 	},
 }

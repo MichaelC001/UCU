@@ -41,6 +41,11 @@ export function collectPage(expectOrigin, slot, first, detail) {
 
   const store = (globalThis.__ucu ??= { slot, ids: new WeakMap(), byId: new Map(), next: first });
   store.next = Math.max(store.next, first);
+  if (!globalThis.__ucuStill) {
+    const still = { last: store.seen?.last ?? 0 };
+    new MutationObserver(() => (still.last = performance.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    globalThis.__ucuStill = still;
+  }
   for (const [id, el] of store.byId) {
     if (!el.isConnected) store.byId.delete(id);
   }
@@ -396,9 +401,21 @@ export function collectPage(expectOrigin, slot, first, detail) {
  */
 export function collectRows(expectOrigin, first, within) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  const store = globalThis.__ucu;
+  let store = globalThis.__ucu;
+  if (!store && !within) {
+    store = globalThis.__ucu = { slot: 0, ids: new WeakMap(), byId: new Map(), next: first, secrets: { fields: new WeakSet(), texts: new Set() } };
+    store.hush = (text) => {
+      for (const secret of store.secrets.texts) if (text === secret || secret.length >= 4) text = text.replaceAll(secret, "••••");
+      return text;
+    };
+  }
   const root = within ? store?.byId.get(within) : document;
   if (!store || !root || (within && !root.isConnected)) return { error: "stale_element", message: `element ${within} is gone; read the page again` };
+  store.secrets ??= { fields: new WeakSet(), texts: new Set() };
+  store.hush ??= (text) => {
+    for (const secret of store.secrets.texts) if (text === secret || secret.length >= 4) text = text.replaceAll(secret, "••••");
+    return text;
+  };
   store.next = Math.max(store.next, first);
   const ROW = 'tr,[role="row"],li,[role="listitem"],[role="option"]';
   const clean = (text) => (text ?? "").replace(/\s+/g, " ").trim();

@@ -269,7 +269,7 @@ func markDocumentEdited(t target, n *platform.Node) (note string, mismatch bool)
 	spaceConfirmed := false
 	var midVal string
 	var hasMid bool
-	for deadline := time.Now().Add(250 * time.Millisecond); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(250 * time.Millisecond); ; time.Sleep(8 * time.Millisecond) {
 		if gerr := guardDocEditKey(t, n); gerr != nil {
 			return fmt.Sprintf(" Warning: sent a space while marking the document modified, then stopped before Delete (%v); check the document's value.", gerr), true
 		}
@@ -298,11 +298,10 @@ func markDocumentEdited(t target, n *platform.Node) (note string, mismatch bool)
 		return " Warning: sent a space while marking the document modified but could not send Delete (" + err.Error() + "); check the field's value.", true
 	}
 	pressCombo(to, KeyCombo{Code: platform.KeyDelete})
-	time.Sleep(30 * time.Millisecond)
 
 	var afterVal string
 	var hasAfter bool
-	for deadline := time.Now().Add(250 * time.Millisecond); ; time.Sleep(25 * time.Millisecond) {
+	for deadline := time.Now().Add(250 * time.Millisecond); ; time.Sleep(8 * time.Millisecond) {
 		afterVal, hasAfter = readField(t, n)
 		if hasAfter && afterVal == wantVal {
 			break
@@ -319,7 +318,7 @@ func markDocumentEdited(t target, n *platform.Node) (note string, mismatch bool)
 	// Avoid reading the file on every poll tick; check disk at most once after polling,
 	// and skip reading when the file size does not even match wantVal.
 	var sawKnownClean bool
-	for deadline := time.Now().Add(300 * time.Millisecond); ; time.Sleep(25 * time.Millisecond) {
+	for deadline := time.Now().Add(300 * time.Millisecond); ; time.Sleep(8 * time.Millisecond) {
 		edited, known := docWindowEdited(t.app.PID, t.win.ID)
 		if known && edited {
 			return "", false
@@ -372,7 +371,8 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 		if err := docFocusElement(t, n); err != nil {
 			return singleLineResult{status: editNotAttempted}
 		}
-		time.Sleep(40 * time.Millisecond)
+		for deadline := time.Now().Add(40 * time.Millisecond); !fieldHoldsKeys(f) && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		}
 	}
 	where, ferr := f.focus()
 	if ferr != nil || where != intoField {
@@ -440,7 +440,6 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 			return singleLineResult{err: kerr}
 		}
 		mutated = true
-		time.Sleep(40 * time.Millisecond)
 	}
 
 	// Verify the field accepted the edit before ending editing. Once mutated, a mismatch
@@ -449,7 +448,7 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 	accepted := false
 	var lastVal string
 	var hasLast bool
-	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(30 * time.Millisecond) {
+	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(8 * time.Millisecond) {
 		if gerr := checkUserTakeover(t); gerr != nil {
 			return singleLineResult{
 				status: editUncertain,
@@ -531,7 +530,7 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 	// focus elsewhere) and that its final value still matches. Unknown focus fails closed.
 	var endReadable, stillFocused, confirmedUnfocused, hasFinal bool
 	var finalVal string
-	for deadline := time.Now().Add(250 * time.Millisecond); ; time.Sleep(25 * time.Millisecond) {
+	for deadline := time.Now().Add(250 * time.Millisecond); ; time.Sleep(8 * time.Millisecond) {
 		now, err := seeNode(t, n.ID)
 		if err == nil {
 			endReadable = true

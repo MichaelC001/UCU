@@ -227,7 +227,7 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
   }
 
   secret();
-  await pause(25);
+  await pause(3);
   secret();
   if (!el.isConnected) return { done: true, kind, replaced: true, same: false, submitted: false };
 
@@ -258,6 +258,11 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
     if (wanted) return [...el.selectedOptions].some((option) => option.value === wanted.value && option.text === wanted.text);
     return el.type === "password" ? read() === text : written(read(), picked);
   };
+  if (el.isContentEditable || !holdsIt()) {
+    await pause(22, () => !el.isConnected || holdsIt());
+    secret();
+    if (!el.isConnected) return { done: true, kind, replaced: true, same: false, submitted: false };
+  }
   // An editor that keeps its own text, as CodeMirror does, takes input only once a pointer
   // went down in it: before, what was written went nowhere or before what it held. It is pressed
   // where it shows its own text, not on a link or a button in it, and written to again.
@@ -322,7 +327,7 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
  * or is in. A page that does not scroll as a whole has its largest region scrolled instead.
  * Tells whether anything moved and which way there is more.
  */
-export function scrollPage(expectOrigin, direction, pages, number) {
+export async function scrollPage(expectOrigin, direction, pages, number, settleMs = 0) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
   const across = direction === "left" || direction === "right";
   const room = (el) => (across ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight);
@@ -354,11 +359,29 @@ export function scrollPage(expectOrigin, direction, pages, number) {
   // Chrome tells a page of its scrolling when it draws it, which it does not while the tab is
   // hidden: a list that loads more at its end would stay as it is.
   if (by && document.hidden) (region === page ? document : region).dispatchEvent(new Event("scroll", { bubbles: region === page }));
+  const moved = Math.abs((across ? region.scrollLeft : region.scrollTop) - before) > 1;
+  let mutated = false;
+  if (moved && settleMs > 0) {
+    // Wait briefly for lazy-loaded content triggered by scroll, returning early once
+    // mutations quiet down for 25ms (using MessageChannel so hidden tabs are not throttled).
+    const { port1, port2 } = new MessageChannel();
+    const tick = () => new Promise((resolve) => ((port1.onmessage = resolve), port2.postMessage(0)));
+    const deadline = performance.now() + settleMs;
+    const seen = globalThis.__ucu?.seen;
+    while (performance.now() < deadline) {
+      await tick();
+      if (seen && seen.last > 0) {
+        mutated = true;
+        if (performance.now() - seen.last >= 25) break;
+      }
+    }
+  }
   return {
     done: true,
     hidden: document.hidden,
     region: region !== page,
-    moved: Math.abs((across ? region.scrollLeft : region.scrollTop) - before) > 1,
+    moved,
+    mutated,
     up: region.scrollTop > 1,
     down: region.scrollTop + region.clientHeight < region.scrollHeight - 1,
     left: Math.abs(region.scrollLeft) > 1,

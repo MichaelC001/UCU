@@ -222,10 +222,11 @@
 - **元素行的杂项：** 应用自定义的动作在系统里的名称是 `Name:拷贝\nTarget:0x0\nSelector:(null)` 这样的三行文字，现在只显示名称，执行时再还原。
 - **实测（计算器，1 次读取加 6 次点击，经 MCP）：** 文字 8098 → 2256 字符，截图 7 → 1 张，总耗时约 2.9 → 1.0 秒，单次点击约 450 → 170 毫秒。
 
-- **总说明与工具说明分层（按需读取 + 连续单步提醒）：** Codex（0.177.3，2026-12-13 实测）会把 MCP 总说明重复拼到每一个工具说明后面，并在 40,000 字符处截断工具目录。现在采用三层结构（保留全部 34 个工具、所有参数与能力，不删工具）：
-  1. **常驻总说明与紧凑工具目录**：`internal/mcp/server.go` 的总说明保持在约 500 字符以内（前 250 字符覆盖 `get_app_state({app`、`run_script`、`pages`、`browser_tabs`，不提 `list_windows`）；`internal/engine/tools.go` 和 `program_help.go` 只写每个工具的目的、关键参数和常用备选，避免硬性死板规定，使 34 个工具的紧凑 JSON 与 Codex 重复拼接后的总长度均远低于 40,000 字符截断线（由 `TestToolCatalogBudget` 守住）。
+- **总说明与工具说明分层（按需读取 + 连续单步提醒）：** Codex（0.177.3，2026-12-13 实测）会把 MCP 总说明重复拼到每一个工具说明后面，并在 40,000 字符处截断工具目录。现在采用三层结构（保留全部 35 个工具，包括新增的 `browser_find`，所有参数与能力一个不删）：
+  1. **常驻总说明与紧凑工具目录**：`internal/mcp/server.go` 的总说明保持在约 500 字符以内（前 250 字符覆盖 `get_app_state({app`、`run_script`、`pages`、`browser_tabs`，不提 `list_windows`）；`internal/engine/tools.go` 和 `program_help.go` 只写每个工具的目的、关键参数和常用备选，避免硬性死板规定，使 35 个工具的紧凑 JSON 与 Codex 重复拼接后的总长度仍远低于 40,000 字符截断线（由 `TestToolCatalogBudget` 守住）。
   2. **按需读取的 MCP 资源文档**：长示例和复杂手势/网页/排错细节集中在 `internal/engine/guides.go`（`ucu://guides/run-script`、`ucu://guides/gestures`、`ucu://guides/browser`、`ucu://guides/troubleshooting`），通过 MCP `resources/list` 与 `resources/read` 按需提供，`run_script` 内的 `help("examples")` 也复用同一份内容。
   3. **连续单步温和提醒**：`internal/engine/nudge.go` 按会话记录连续单步动作（只读工具不打断计数，调用 `batch`/`run_script` 或间隔超 60 秒清零，失败、`batch` 和 `run_script` 内部不计数）；连续 2 次后以及之后每 3 次附上简短建议，提醒步骤明确时可改用 `run_script` 或 `batch`。
+- **截图自动压缩：** 返回给智能体的截图默认使用 `auto` 格式（小图与界面简图保持无损 PNG；原始 PNG 达到 200 KB 且 JPEG 能省 25% 以上体积时自动转为 JPEG），本机文字识别和像素对比始终使用原始无损 PNG。
 
 ## 查找、等待与批量
 

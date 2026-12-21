@@ -231,6 +231,7 @@ func frontWindow(pid int) uint32 {
 
 type webDialogArgs struct {
 	TabID  flexInt `json:"tab_id"`
+	Tab    flexTab `json:"tab"`
 	Action string  `json:"action"`
 	Text   *string `json:"text"`
 }
@@ -242,6 +243,13 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 		return errorResult("%v", err)
 	}
 	id := int(a.TabID)
+	if id == 0 && strings.TrimSpace(string(a.Tab)) != "" {
+		resolved, err := e.resolveTabName(session, a.Tab)
+		if err != nil {
+			return errorResult("%v", err)
+		}
+		id = resolved
+	}
 	tab, err := e.web(session).Tab(id)
 	if err != nil {
 		return errorResult("%v", err)

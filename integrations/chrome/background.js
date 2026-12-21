@@ -12,7 +12,7 @@
 import { addToGroup, closeGroup, groupWindow, sessionGroup } from "./groups.js";
 import { unwatchDialogs, watchDialogs } from "./dialogs.js";
 import { CommandError, frameOfElement, frameTree, linesOf, originOf, readDocuments, keptInView, readRows, runInPage, sitesIn, throughParents } from "./frames.js";
-import { listing } from "./listing.js";
+import { findLines, listing } from "./listing.js";
 import { cancelCall, changesSince, quietFor } from "./collect.js";
 import { instance } from "./numbers.js";
 import { clickElement, coverOf, focusElement, hoverElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement, unusableOf } from "./page.js";
@@ -179,6 +179,7 @@ function settle(tabId, moment = 200) {
       clearTimeout(timer);
       clearInterval(poll);
       chrome.tabs.onUpdated.removeListener(changed);
+      chrome.webNavigation.onBeforeNavigate.removeListener(navigating);
       resolve();
     };
     const loading = () => {
@@ -187,14 +188,18 @@ function settle(tabId, moment = 200) {
       timer = setTimeout(finish, 10000);
       poll ??= setInterval(() => {
         chrome.tabs.get(tabId).then((tab) => tab.status === "complete" && finish(), finish);
-      }, 250);
+      }, 150);
     };
     const changed = (id, change) => {
       if (id !== tabId) return;
       if (change.status === "complete") finish();
       else if (change.status === "loading") loading();
     };
+    const navigating = (details) => {
+      if (details.tabId === tabId && details.frameId === 0) loading();
+    };
     chrome.tabs.onUpdated.addListener(changed);
+    chrome.webNavigation.onBeforeNavigate.addListener(navigating);
     timer = setTimeout(finish, moment);
     chrome.tabs.get(tabId).then((tab) => tab.status === "loading" && loading(), finish);
   });
@@ -490,6 +495,21 @@ const handlers = {
     };
   },
 
+  /** Searches the page's lines (including embedded pages) by text and/or role. */
+  async find(args) {
+    await requireOrigin(args);
+    const { items, url, title } = await readDocuments(args, false);
+    return {
+      url,
+      title,
+      ...findLines(linesOf(items), {
+        text: args.text ?? "",
+        role: args.role ?? "",
+        limit: args.limit ?? 15,
+      }),
+    };
+  },
+
   /** What is on the page as data, for a program: the items of collect.js. */
   async elements(args) {
     await requireOrigin(args);
@@ -550,8 +570,11 @@ const handlers = {
     const tab = await requireOrigin(args);
     const win = await chrome.windows.get(tab.windowId);
     if (!tab.active || win.state === "minimized") return { visible: false };
-    const spot = await inTab(args, await runInPage(args, pointOf, [args.element ?? 0]));
-    const { viewportHeight } = await runInPage({ ...args, documentId: undefined }, pointOf, [0]);
+    const raw = await runInPage(args, pointOf, [args.element ?? 0]);
+    const spot = await inTab(args, raw);
+    const viewportHeight = args.documentId
+      ? (await runInPage({ ...args, documentId: undefined }, pointOf, [0])).viewportHeight
+      : raw.viewportHeight;
     const zoom = await chrome.tabs.getZoom(args.tabId).catch(() => 1);
     const top = win.top + win.height - viewportHeight * zoom; // the page fills the bottom of the window
     return {
@@ -688,7 +711,7 @@ const handlers = {
         const { opens } = await job.act(args, clickElement, [args.element]);
         if (opens) job.go();
         if (opens) adopt((await chrome.tabs.create({ url: opens, active: false, openerTabId: tab.id, windowId: tab.windowId })).id);
-        await settle(args.tabId, args.settle || undefined);
+        await settle(args.tabId, args.settle ?? 200);
       });
     });
     return { done: true, opened, ...did };
@@ -702,7 +725,7 @@ const handlers = {
       did = await watchingDialogs(args, async () => {
         job.go();
         result = await job.act(args, typeIntoElement, [args.element, String(args.text ?? ""), args.submit === true]);
-        await settle(args.tabId, args.settle || undefined);
+        await settle(args.tabId, args.settle ?? 200);
       });
     });
     return { ...result, opened, ...did };
@@ -718,9 +741,7 @@ const handlers = {
     await requireOrigin(args);
     job.go();
     const direction = ["up", "left", "right"].includes(args.direction) ? args.direction : "down";
-    const result = await runInPage(args, scrollPage, [direction, Number(args.pages) || 1, args.element ?? 0]);
-    await sleep((result[direction] && args.settle) || 300); // what loads as it comes into view
-    const now = await runInPage(args, scrollPage, [direction, 0, args.element ?? 0]);
-    return { ...now, moved: result.moved };
+    const settleMs = args.settle ?? 120;
+    return runInPage(args, scrollPage, [direction, Number(args.pages) || 1, args.element ?? 0, settleMs]);
   },
 };

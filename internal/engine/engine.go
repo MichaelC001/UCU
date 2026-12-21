@@ -73,7 +73,8 @@ type Engine struct {
 	// prog is the program whose step the call is (program.go), nil for a call of the agent.
 	prog *program
 	// inBatch is set for steps invoked inside batch so single-step nudges do not fire.
-	inBatch bool
+	inBatch    bool
+	batchProbe *batchProbeCache // reuses the just-observed window listing across consecutive batch steps
 	// lasting is set when the session ends with the agent's connection. The command line's
 	// does not: all its calls share one, from any terminal.
 	lasting bool
@@ -142,7 +143,35 @@ func (e *Engine) For(ctx context.Context, lasting bool) *Engine {
 
 // forBatch returns a per-step engine view sharing core while marking calls as part of a batch.
 func (e *Engine) forBatch() *Engine {
-	return &Engine{core: e.core, ctx: e.ctx, lasting: e.lasting, inBatch: true}
+	return &Engine{core: e.core, ctx: e.ctx, lasting: e.lasting, inBatch: true, batchProbe: &batchProbeCache{}}
+}
+
+type batchProbeCache struct {
+	mu    sync.Mutex
+	key   string
+	nodes listing
+	at    time.Time
+}
+
+func (c *batchProbeCache) put(key string, snap *platform.Snapshot) {
+	if c == nil || snap == nil || snap.Truncated || len(snap.Nodes) > maxNodes {
+		return
+	}
+	c.mu.Lock()
+	c.key, c.nodes, c.at = key, listingOf(snap.Nodes), time.Now()
+	c.mu.Unlock()
+}
+
+func (c *batchProbeCache) get(key string) listing {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.key == key && time.Since(c.at) <= 250*time.Millisecond {
+		return c.nodes
+	}
+	return nil
 }
 
 // ended tells why a call has to stop where it is: its agent gave it up, the user paused or
@@ -417,7 +446,11 @@ func (e *Engine) begin(t target, gx, gy float64, point bool, opt *stateOpts) {
 		if e.prog != nil && e.prog.early {
 			e.prog.settled() // what the last action still changes is not this one's doing
 		}
-		opt.probe = e.takeProbe(t, gx, gy, point, compare, e.prog.justRead(t))
+		read := e.prog.justRead(t)
+		if read == nil {
+			read = e.batchProbe.get(t.key())
+		}
+		opt.probe = e.takeProbe(t, gx, gy, point, compare, read)
 	}
 	opt.probe.user = user
 	opt.putBacks = platform.PutBacks(t.app.PID)

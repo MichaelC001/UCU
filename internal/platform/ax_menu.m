@@ -178,12 +178,15 @@ int ucu_choose_item_silent(int pid, uint32_t wid, AXUIElementRef popup, NSString
     };
 
     ucu_key_window(pid, wid);
-    usleep(30000);
+    usleep(5000);
     if (AXUIElementSetAttributeValue(popup, kAXFocusedAttribute, kCFBooleanTrue) != kAXErrorSuccess) {
         restoreKeyWin();
         return 0;
     }
-    usleep(25000);
+    for (int i = 0; i < 5; i++) {
+        if ([ucu_attr(popup, kAXFocusedAttribute) boolValue]) break;
+        usleep(5000);
+    }
 
     // Abort if focusing unexpectedly opened a menu or auxiliary window.
     if (ucu_popup_opened_menu(pid, popup) || ![ucu_app_window_ids(pid) isSubsetOfSet:beforeWins]) {
@@ -196,9 +199,9 @@ int ucu_choose_item_silent(int pid, uint32_t wid, AXUIElementRef popup, NSString
         unichar ch = (unichar)[chars[i] unsignedShortValue];
         int kc = [codes[i] intValue];
         ucu_key_event(pid, kc, 0, 1, ch);
-        usleep(12000);
+        usleep(5000);
         ucu_key_event(pid, kc, 0, 0, ch);
-        usleep(28000);
+        usleep(10000);
         if (ucu_popup_opened_menu(pid, popup) || ![ucu_app_window_ids(pid) isSubsetOfSet:beforeWins]) {
             ucu_ax_close_menus(pid);
             restoreKeyWin();
@@ -207,17 +210,17 @@ int ucu_choose_item_silent(int pid, uint32_t wid, AXUIElementRef popup, NSString
     }
 
     // AppKit commits NSPopUpButton type-ahead after ~1.0 s of pause (measured 1.05 s on macOS 27.2).
-    for (int i = 0; i < 24; i++) {
+    for (int i = 0; i < 80; i++) {
         if (ucu_shows_item(popup, title)) {
             restoreKeyWin();
             return 1;
         }
-        if (ucu_popup_opened_menu(pid, popup) || ![ucu_app_window_ids(pid) isSubsetOfSet:beforeWins]) {
+        if (ucu_popup_opened_menu(pid, popup) || (i % 3 == 0 && ![ucu_app_window_ids(pid) isSubsetOfSet:beforeWins])) {
             ucu_ax_close_menus(pid);
             restoreKeyWin();
             return 0;
         }
-        usleep(70000);
+        usleep(20000);
     }
     restoreKeyWin();
     return ucu_shows_item(popup, title) ? 1 : 0;

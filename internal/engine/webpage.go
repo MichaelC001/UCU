@@ -111,4 +111,4 @@ var moreBelow = regexp.MustCompile(`\(scrolls by itself; more [a-z, ]*below`)
 
 // collectHint saves the turns an agent spends on scrolling and reading a long list by hand:
 // one of 240 rows that loaded more as it was scrolled took three rounds (2026-12-14).
-const collectHint = "For all of a long list, one run_script can do it: take t.rows(), t.scroll(\"down\", 10, {role: \"scrollarea\"}) (without the region for the page itself), again until its moved is false, and keep the rows by name; by 1 screen where rows out of view leave the page.\n"
+const collectHint = "To find a specific item on a long page, use browser_find. For all of a long scrolling list, one run_script can do it: take t.rows(), t.scroll(\"down\", 10, {role: \"scrollarea\"}) (without the region for the page itself), again until its moved is false, and keep the rows by name; by 1 screen where rows out of view leave the page.\n"
