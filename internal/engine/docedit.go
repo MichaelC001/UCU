@@ -46,6 +46,7 @@ var (
 	docKeymap               = platform.Keymap
 	docStatFile             = os.Stat
 	docReadFile             = os.ReadFile
+	docBelongsTo            = platform.BelongsTo
 	docInFront              = func(pid int) bool { return inFront(pid) || frontmostPID() == pid }
 )
 
@@ -104,9 +105,30 @@ func insertUTF16(s string, offset int, ins string) (string, bool) {
 
 var errUserTakeover = errors.New("user resumed input")
 
-// checkUserTakeover reports an error when the user has resumed physical input in the target
-// app or is composing a word with an input method.
+// targetWindowFocused reports whether the app's active/focused window is t's target window
+// (or a dialog/sheet belonging to it), or cannot be distinguished. Returns false only when
+// another independent window of the same process clearly holds focus (such as the user
+// typing in Chrome window A while UCU writes via accessibility into Chrome window B).
+func targetWindowFocused(t target) bool {
+	wid := t.windowOf(t.field)
+	if wid == 0 {
+		return true
+	}
+	if kw := keyboardWindow(); kw != 0 {
+		return kw == wid || fgKeyboardIn(t.app.PID, wid)
+	}
+	if fw := docFocusedWindow(t.app.PID); fw != 0 && fw != wid && !docBelongsTo(t.app.PID, wid, fw) {
+		return false
+	}
+	return true
+}
+
+// checkUserTakeover reports an error when the user has resumed physical input or IME
+// composition in the target window (or a dialog/sheet belonging to it).
 func checkUserTakeover(t target) error {
+	if !targetWindowFocused(t) {
+		return nil
+	}
 	if docInFront(t.app.PID) && userIdle() < 1.0 {
 		return fmt.Errorf("%w: the user resumed working in %s", errUserTakeover, t.app.Name)
 	}

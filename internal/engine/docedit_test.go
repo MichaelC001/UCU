@@ -39,6 +39,7 @@ type docEditTestEnv struct {
 	origKeymap        func() map[string]platform.KeyStroke
 	origStatFile      func(string) (os.FileInfo, error)
 	origReadFile      func(string) ([]byte, error)
+	origBelongsTo     func(int, uint32, uint32) bool
 	origInFront       func(int) bool
 
 	origSeeNode    func(target, int) (*platform.Node, error)
@@ -47,10 +48,12 @@ type docEditTestEnv struct {
 	origOwnWindow  func(int, uint32) bool
 	origWindowsOf  func(int) ([]platform.Window, error)
 	origPrepareKey func(int, bool) (int, error)
-	origKeyEvent   func(int, int, uint64, bool)
-	origUnicode    func(int, string)
-	origUserIdle   func() float64
-	origComposing  func(int) bool
+	origKeyEvent      func(int, int, uint64, bool)
+	origUnicode       func(int, string)
+	origUserIdle      func() float64
+	origComposing     func(int) bool
+	origKeyboardWin   func() uint32
+	origKeyboardIn    func(int, uint32) bool
 }
 
 func setupDocEditHooks(t *testing.T) {
@@ -74,6 +77,7 @@ func setupDocEditHooks(t *testing.T) {
 		origKeymap:        docKeymap,
 		origStatFile:      docStatFile,
 		origReadFile:      docReadFile,
+		origBelongsTo:     docBelongsTo,
 		origInFront:       docInFront,
 		origSeeNode:       seeNode,
 		origFocusedIn:     focusedIn,
@@ -85,6 +89,8 @@ func setupDocEditHooks(t *testing.T) {
 		origUnicode:       unicodeEvent,
 		origUserIdle:      userIdle,
 		origComposing:     composing,
+		origKeyboardWin:   keyboardWindow,
+		origKeyboardIn:    fgKeyboardIn,
 	}
 	t.Cleanup(func() {
 		docNeedsDirtyMark = e.origDirtyMark
@@ -105,6 +111,7 @@ func setupDocEditHooks(t *testing.T) {
 		docKeymap = e.origKeymap
 		docStatFile = e.origStatFile
 		docReadFile = e.origReadFile
+		docBelongsTo = e.origBelongsTo
 		docInFront = e.origInFront
 		seeNode = e.origSeeNode
 		focusedIn = e.origFocusedIn
@@ -116,6 +123,8 @@ func setupDocEditHooks(t *testing.T) {
 		unicodeEvent = e.origUnicode
 		userIdle = e.origUserIdle
 		composing = e.origComposing
+		keyboardWindow = e.origKeyboardWin
+		fgKeyboardIn = e.origKeyboardIn
 		forgetWindows()
 	})
 
@@ -137,6 +146,7 @@ func setupDocEditHooks(t *testing.T) {
 	docKeymap = func() map[string]platform.KeyStroke { return map[string]platform.KeyStroke{"a": {Code: 0}} }
 	docStatFile = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 	docReadFile = func(string) ([]byte, error) { return nil, errors.New("not on disk") }
+	docBelongsTo = func(int, uint32, uint32) bool { return false }
 	docInFront = func(int) bool { return false }
 
 	keysTo = func(int, uint32) uint32 { return 0 }
@@ -148,6 +158,8 @@ func setupDocEditHooks(t *testing.T) {
 	unicodeEvent = func(int, string) {}
 	userIdle = func() float64 { return 5.0 }
 	composing = func(int) bool { return false }
+	keyboardWindow = func() uint32 { return 0 }
+	fgKeyboardIn = func(int, uint32) bool { return true }
 }
 
 func makeDocTarget() target {
@@ -721,3 +733,92 @@ func (r *rejectDirectField) splice(string) error {
 func (r *rejectDirectField) ready() error        { return nil }
 func (r *rejectDirectField) keys(s string) error { r.onKeys(s); return nil }
 func (r *rejectDirectField) enter() error        { return nil }
+
+// Regression test for multi-window apps (e.g. Chrome on Windows and macOS): typing or
+// composing in another window of the same process must NOT block background accessibility
+// writes to the agent's window, while typing or composing in the target window (or a dialog
+// owned by it) must still stop immediately.
+func TestCheckUserTakeoverScopedToTargetWindow(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := target{
+		app: platform.App{PID: 4242, Name: "Chrome"},
+		win: platform.Window{ID: 100, Title: "Agent"},
+	}
+	field := &platform.Node{ID: 5, Role: "AXTextField", TextInput: true, Web: true, Window: 100, Value: ""}
+
+	// (a) Windows path: user actively typing in Chrome window 200 while agent writes to window 100.
+	docInFront = func(int) bool { return true }
+	userIdle = func() float64 { return 0.1 }
+	composing = func(int) bool { return false }
+	keyboardWindow = func() uint32 { return 200 }
+	fgKeyboardIn = func(_ int, wid uint32) bool { return wid == 200 }
+
+	if err := checkUserTakeover(tg); err != nil {
+		t.Fatalf("Windows: typing in another window (200) must not block target window (100), got %v", err)
+	}
+	written := ""
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 5, Role: "AXTextField", TextInput: true, Web: true, Window: 100, Value: written}, nil
+	}
+	ml := &multilineSpyField{onInsert: func(s string) { written += s }}
+	if _, _, err := writePlainLines(ml, tg, field, "陈默然"); err != nil || written != "陈默然" {
+		t.Fatalf("Windows: writePlainLines to background window 100 failed while user typed in 200: err=%v written=%q", err, written)
+	}
+
+	// (b) Windows path: user composing with IME in window 200 must not block window 100.
+	userIdle = func() float64 { return 5.0 }
+	composing = func(int) bool { return true }
+	if err := checkUserTakeover(tg); err != nil {
+		t.Fatalf("Windows: IME composing in another window (200) must not block target window (100), got %v", err)
+	}
+
+	// (c) Windows path: user typing in target window 100 itself MUST stop.
+	userIdle = func() float64 { return 0.1 }
+	composing = func(int) bool { return false }
+	keyboardWindow = func() uint32 { return 100 }
+	fgKeyboardIn = func(_ int, wid uint32) bool { return wid == 100 }
+	if err := checkUserTakeover(tg); !errors.Is(err, errUserTakeover) {
+		t.Fatalf("Windows: typing in target window (100) must stop, got %v", err)
+	}
+
+	// (d) Windows path: user typing in a modal dialog (300) owned by window 100 MUST stop.
+	keyboardWindow = func() uint32 { return 300 }
+	fgKeyboardIn = func(_ int, wid uint32) bool { return wid == 100 } // same rootOwner
+	if err := checkUserTakeover(tg); !errors.Is(err, errUserTakeover) {
+		t.Fatalf("Windows: typing in dialog owned by target window (100) must stop, got %v", err)
+	}
+
+	// (e) macOS path (keyboardWindow == 0): user typing/composing in independent window 200
+	// must NOT block target window 100.
+	keyboardWindow = func() uint32 { return 0 }
+	docFocusedWindow = func(int) uint32 { return 200 }
+	userIdle = func() float64 { return 0.1 }
+	composing = func(int) bool { return true }
+	if err := checkUserTakeover(tg); err != nil {
+		t.Fatalf("macOS: typing/composing in another window (200) must not block target window (100), got %v", err)
+	}
+
+	// (f) macOS path: user typing in target window 100, a sheet/dialog belonging to 100,
+	// or unknown focused window (0), MUST stop.
+	composing = func(int) bool { return false }
+	for _, fw := range []uint32{100, 0} {
+		docFocusedWindow = func(int) uint32 { return fw }
+		if err := checkUserTakeover(tg); !errors.Is(err, errUserTakeover) {
+			t.Fatalf("macOS: typing with focused window %d must stop target window 100, got %v", fw, err)
+		}
+	}
+	docFocusedWindow = func(int) uint32 { return 300 }
+	docBelongsTo = func(_ int, wid, other uint32) bool { return wid == 100 && other == 300 }
+	if err := checkUserTakeover(tg); !errors.Is(err, errUserTakeover) {
+		t.Fatalf("macOS: typing in sheet/dialog belonging to target window 100 must stop, got %v", err)
+	}
+	docBelongsTo = func(int, uint32, uint32) bool { return false }
+
+	// (g) Target with no specific window (wid == 0) still stops at process level.
+	noWin := target{app: platform.App{PID: 4242, Name: "Chrome"}}
+	keyboardWindow = func() uint32 { return 200 }
+	fgKeyboardIn = func(int, uint32) bool { return false }
+	if err := checkUserTakeover(noWin); !errors.Is(err, errUserTakeover) {
+		t.Fatalf("target with wid==0 must fall back to process-level check, got %v", err)
+	}
+}
