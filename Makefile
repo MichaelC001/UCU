@@ -175,3 +175,12 @@ window-preview-tool:
 		-framework AppKit -framework QuartzCore -framework CoreImage -framework IOKit -framework UniformTypeIdentifiers \
 		-framework ApplicationServices -o bin/window-preview/draw
 	swiftc -parse-as-library -O test/visual/window_still.swift -o bin/window-preview/still
+
+# Offscreen preview of the docked permission guide panel beneath a mock System Settings window.
+guide-preview: window-preview-tool
+	clang -arch $(GOARCH) -fobjc-arc -mmacosx-version-min=14.0 -Iinternal/platform test/visual/guide_preview.m \
+		-framework AppKit -framework QuartzCore -framework IOKit -framework ApplicationServices -o bin/window-preview/guide
+	bin/window-preview/guide bin/window-preview/guide-zh-light-step1.png bin/window-preview/still light step1 -AppleLanguages "(zh-Hans)"
+	bin/window-preview/guide bin/window-preview/guide-zh-dark-step2.png bin/window-preview/still dark step2 -AppleLanguages "(zh-Hans)"
+	bin/window-preview/guide bin/window-preview/guide-en-light-step1.png bin/window-preview/still light step1 -AppleLanguages "(en)"
+	bin/window-preview/guide bin/window-preview/guide-zh-light-done.png bin/window-preview/still light done -AppleLanguages "(zh-Hans)"

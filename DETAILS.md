@@ -177,6 +177,7 @@ internal/
     window_internal.h        窗口控制器的声明，window.m 和 approvals.m 共用
     form.h / form.m          窗口分组表单的部件：圆角分组、行（图标、标题、说明、行尾控件）、单色符号、“已允许”状态
     permissions.m            窗口列出的三项权限：是否已授权、首次弹系统框、之后打开系统设置
+    permission_guide.m       首次缺权限时贴靠在“系统设置”下方的浮动液态玻璃引导小窗（30 Hz 跟随、1 Hz 自动步进）
     harness_icon.m           接入的智能体（Claude Code、Codex、Antigravity、Pi）的单色标志，按矢量路径绘制
     popover.m                点菜单栏图标弹出的面板，写法同系统的 Wi‑Fi 菜单：UCU 加开关（关掉即暂停）、正在操作的应用、新版本和“立即更新”、打开 UCU、退出；设置都在窗口里
     uikit.h / uikit.m        原生界面的公共部分：系统按钮（第一下就能点）、玻璃材质、按中文词断行的文字、单色符号、应用图标、浮动面板、从上往下排的视图

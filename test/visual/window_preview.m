@@ -12,6 +12,7 @@
 #include "ui_state.m"
 #include "form.m"
 #include "permissions.m"
+#include "permission_guide.m"
 #include "harness_icon.m"
 #include "window.m"
 #include "approvals.m"
@@ -22,6 +23,9 @@ UCUState *ucu_status_state(void) { return gState; }
 void ucu_status_send(NSString *action, NSString *arg) {}
 void ucu_status_highlight(BOOL on) {}
 NSString *ucu_site_input(NSString *text, BOOL *listed) { return @""; }
+int ucu_ax_trusted(int prompt) { return 1; }
+int ucu_screen_access(int request) { return 1; }
+int ucu_listen_access(void) { return 1; }
 
 static NSString *T(NSString *k) { return NSLocalizedString(k, nil); }
 

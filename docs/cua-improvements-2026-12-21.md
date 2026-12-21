@@ -40,7 +40,7 @@ Temporary tracking checklist for the 8 improvements. Remove this file before fin
   - Add unattended macOS VM test runner script reusing existing local Tart VM images (confirm with coordinator before any image download or VM cloning).
   - Add Windows Sandbox runner config & scripts and run via Windows Test conversation.
 
-- [ ] **8. Mac first-run permission guide panel docked beneath System Settings**
-  - Implement non-activating glass floating permission guide panel tracking System Settings at 30 Hz via permissionless `CGWindowListCopyWindowInfo`, docking cleanly beneath it (narrowing to match, flipping above if near screen bottom, corner fallback if System Settings not found).
-  - Poll permissions at 1 Hz, auto-advancing through Accessibility -> Screen Recording -> Input Monitoring and auto-closing once all granted.
-  - Add Simplified Chinese translations (`go test ./internal/l10n/`), generate offscreen light/dark en/zh-Hans previews, and send screenshots to coordinator for user approval before merge.
+- [x] **8. Mac first-run permission guide panel docked beneath System Settings**
+  - Added `permission_guide.m` with a non-activating Liquid Glass floating panel (`UCUGuidePanel`) that tracks System Settings at 30 Hz via permissionless `CGWindowListCopyWindowInfo`, narrows to `[340, 480]` pt centered 8 pt below System Settings (flipping 8 pt above near the screen bottom, resting at the bottom-right corner if System Settings is absent).
+  - Polls permissions at 1 Hz, auto-advancing through Accessibility -> Screen Recording -> Input Monitoring (auto-opening the next System Settings pane once the previous switch is toggled on) and fading out cleanly after all permissions are granted; disabled automatically under `UCU_HOME` isolated test runs.
+  - Added Simplified Chinese translations (`go test ./internal/l10n/` PASS), unit-tested dock geometry (`TestPermissionGuideDockFrame` PASS), and generated offscreen light/dark en/zh-Hans previews via `make guide-preview` (ready to send to coordinator for user approval before merge).

@@ -5,6 +5,11 @@ package platform
 /*
 #include <stdlib.h>
 #include "bridge.h"
+typedef struct { double x, y, w, h; } ucu_rect_t;
+extern ucu_rect_t ucu_guide_dock_frame_c(double sx, double sy, double sw, double sh,
+                                         double pw, double ph,
+                                         double vx, double vy, double vw, double vh,
+                                         double primaryH);
 */
 import "C"
 
@@ -86,3 +91,9 @@ func DisplayAsleep() bool { return C.ucu_display_asleep() != 0 }
 
 // PagesOff is Windows', where the rest goes on while the display is off.
 func PagesOff(wid uint32) string { return "" }
+
+func guideDockFrame(sx, sy, sw, sh, pw, ph, vx, vy, vw, vh, primaryH float64) (x, y, w, h float64) {
+	r := C.ucu_guide_dock_frame_c(C.double(sx), C.double(sy), C.double(sw), C.double(sh),
+		C.double(pw), C.double(ph), C.double(vx), C.double(vy), C.double(vw), C.double(vh), C.double(primaryH))
+	return float64(r.x), float64(r.y), float64(r.w), float64(r.h)
+}

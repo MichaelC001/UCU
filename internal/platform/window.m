@@ -376,6 +376,7 @@ static UCUMainWindow *ucu_main(void) {
     self.autoRequest = self.autoRequest || autoRequest;
     self.shown = nil;
     [self tick];
+    if (autoRequest) ucu_permission_guide_show();
     if (first) { // as tall as the content, within the screen
         [self.content layoutSubtreeIfNeeded];
         CGFloat titlebar = NSHeight(self.window.frame) - NSHeight([self.window contentLayoutRect]);
@@ -407,6 +408,7 @@ static UCUMainWindow *ucu_main(void) {
 - (void)requestPermission:(NSButton *)sender {
     for (NSDictionary *p in ucu_permissions())
         if ([p[@"key"] isEqual:sender.identifier]) ucu_permission_request(p);
+    ucu_permission_guide_show();
 }
 - (void)togglePause:(id)sender { ucu_status_send(ucu_status_state().paused ? UCUActionResume : UCUActionPause, @""); }
 - (void)pickShortcut:(NSPopUpButton *)sender { ucu_status_send(UCUActionShortcut, sender.selectedItem.representedObject); }
