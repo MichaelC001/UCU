@@ -145,4 +145,16 @@ func TestModernPage(t *testing.T) {
 			t.Errorf("the program ends with the session's tabs:\n%s", out)
 		}
 	})
+
+	// A form whose button the page draws anew as the field changes, with a new made-up id, is
+	// sent all the same. 0.4.6: "another button sends the form now".
+	t.Run("MadeUpIDs", func(t *testing.T) {
+		tab := openedTab(t, call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "modern", "modern-ids")}))
+		page := call(t, "browser_read", map[string]any{"tab_id": tab, "full": true})
+		out := call(t, "browser_type", map[string]any{"tab_id": tab, "element": webElement(t, page, "textfield", "搜索词"), "text": "保温杯", "submit": true})
+		if ev := reported("modern-ids", "search"); ev == nil || ev["q"] != "保温杯" {
+			t.Errorf("the form is sent: %v\n%s", ev, out)
+		}
+		call(t, "browser_close", map[string]any{"tab_id": tab})
+	})
 }

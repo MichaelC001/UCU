@@ -28,6 +28,8 @@
 
 <h2>悬停和新标签</h2>
 <p><button id="tip">悬停看提示</button> <a href="longpage.html?run=modern-popped" target="_blank">在新标签打开商品列表</a></p>
+<h2>搜索</h2>
+<form id="find"><input name="q" aria-label="搜索词"> <button id=":r1:">搜索</button></form>
 <h2>编辑器</h2>
 <div class="editor" id="code" contenteditable="true" role="textbox" aria-label="代码编辑器" aria-multiline="true">old_template_code</div>
 <div class="editor" id="rich" contenteditable="true" role="textbox" aria-label="富文本编辑器" aria-multiline="true"><a href="#mention" id="mention">@周宁</a> 旧的评论</div>
@@ -41,6 +43,16 @@ document.getElementById("buried").onclick = (e) => log("buried", {}, e);
 const veil = document.getElementById("veil");
 document.getElementById("prepare").onclick = () => { veil.style.display = "grid"; setTimeout(() => (veil.style.display = "none"), 600); };
 document.getElementById("finish").onclick = (e) => log("finish", { veiled: veil.style.display !== "none" }, e);
+// Like React: the button is drawn anew as the field changes, with a new made-up id.
+let drawn = 1;
+const find = document.getElementById("find");
+find.q.addEventListener("input", () => {
+  const button = document.createElement("button");
+  button.id = `:r${++drawn}:`;
+  button.textContent = "搜索";
+  find.querySelector("button").replaceWith(button);
+});
+find.addEventListener("submit", (e) => { e.preventDefault(); log("search", { q: find.q.value }, e); });
 document.getElementById("tip").addEventListener("mouseover", (e) => log("hover", {}, e));
 document.getElementById("card").addEventListener("click", (e) => log("card", {}, e));
 customElements.define("x-panel", class extends HTMLElement {

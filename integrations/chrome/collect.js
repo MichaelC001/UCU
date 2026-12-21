@@ -163,9 +163,11 @@ export function collectPage(expectOrigin, slot, first, detail) {
     release: ["kind", "to", "about"],
     send: ["kind", "submit", "submitTo"],
   };
-  // Every attribute of a button but those for its looks: one put in another's place is the same
-  // only with these the same.
-  const marks = (el) => el && JSON.stringify([clean(el.innerText), ...[...el.attributes].filter(({ name }) => !/^(class|style|disabled|aria-.*)$/.test(name)).map(({ name, value }) => [name, value]).sort()]);
+  // Every attribute of a button but those for its looks, and the numbers a framework makes up
+  // anew each time it draws one (React's ":r5:", "radix-7", Vue's data-v-1a2b3c4d): one put in
+  // another's place is the same only with these the same.
+  const madeUp = ({ name, value }) => /^data-v-/.test(name) || (/^(id|for|aria-.*)$/.test(name) && /^:r\w+:$|^(react|radix|headlessui|mui|ember|rc|chakra|mantine|el)-[\w-]*\d/i.test(value));
+  const marks = (el) => el && JSON.stringify([clean(el.innerText), ...[...el.attributes].filter((one) => !/^(class|style|disabled|aria-.*)$/.test(one.name) && !madeUp(one)).map(({ name, value }) => [name, value]).sort()]);
   // An action on element `number`: { el, still }, or { error, message } when it must not begin.
   // still(moment) is asked right before each thing it does, and gives the error it must end
   // with, or null: the call was cancelled, or the element is not what the daemon judged. holds
