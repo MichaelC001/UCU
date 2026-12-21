@@ -169,3 +169,29 @@ func TestBatchProbeCacheReusesSnapshot(t *testing.T) {
 		t.Fatal("expected cache miss after TTL expiry")
 	}
 }
+
+// Standard ARIA role names written in turn-1 run_script programs match UCU's mapped roles.
+func TestRoleFitsARIASynonyms(t *testing.T) {
+	tf := platform.Node{Role: "AXTextField", Web: true}
+	ta := platform.Node{Role: "AXTextArea", Web: true}
+	pp := platform.Node{Role: "AXPopUpButton", Web: true}
+	btn := platform.Node{Role: "AXButton", Web: true}
+	for _, c := range []struct {
+		want string
+		node platform.Node
+		ok   bool
+	}{
+		{"textbox", tf, true},
+		{"textbox", ta, true},
+		{"textbox", btn, false},
+		{"searchbox", tf, true},
+		{"searchbox", ta, false},
+		{"select", pp, true},
+		{"combobox", pp, true},
+		{"select", tf, false},
+	} {
+		if got := roleFits(c.want, c.node, false); got != c.ok {
+			t.Errorf("roleFits(%q, %s) = %v, want %v", c.want, c.node.Role, got, c.ok)
+		}
+	}
+}

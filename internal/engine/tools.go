@@ -153,9 +153,17 @@ var (
 // Tools is the tool catalog in display order.
 var Tools = []ToolSpec{
 	{
+		Name:        scriptTool,
+		Description: programDescription,
+		InputSchema: schema([]string{"code"}, map[string]any{"code": prop("string", "JavaScript source (or String(() => { ... })).")}),
+		run:         bind((*Engine).runScript),
+		admitBy:     bySelf,
+		waits:       true,
+	},
+	{
 		Name: "get_app_state",
-		Description: "Read an app window's screenshot and accessibility elements (ids and pixel coordinates). " +
-			"Use overview/scope for large windows; OCR runs automatically when elements are sparse.",
+		Description: "Read a window's screenshot and elements (ids, coordinates). " +
+			"Use overview/scope for large windows; for multi-step app tasks, run_script can inspect and act from turn 1.",
 		InputSchema: schema([]string{"app"}, with(base, map[string]any{
 			"scope":              prop("integer", "Subtree element id."),
 			"overview":           prop("boolean", "Shallow listing."),
@@ -205,14 +213,6 @@ var Tools = []ToolSpec{
 		run:     bind((*Engine).batch),
 		admitBy: bySelf,
 		waits:   true,
-	},
-	{
-		Name:        scriptTool,
-		Description: programDescription,
-		InputSchema: schema([]string{"code"}, map[string]any{"code": prop("string", "JavaScript source (or String(() => { ... })).")}),
-		run:         bind((*Engine).runScript),
-		admitBy:     bySelf,
-		waits:       true,
 	},
 	{
 		Name:        "click",
@@ -343,7 +343,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_tabs",
-		Description: "List open tabs (active first, then most recently used) to continue in the user's page. Pass site or active to request approval.",
+		Description: "List open tabs (active first, then recent). Pass site or active to request approval; run_script has tabs() and tab(\"word\") directly.",
 		InputSchema: schema(nil, map[string]any{
 			"site":   prop("string", "Host to request."),
 			"active": prop("boolean", "Request active tab."),
@@ -434,7 +434,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_scroll",
-		Description: "Scroll a page or a scrollable region on it.",
+		Description: "Scroll a page or scrollable region. For collecting or filtering a whole scrolling list, one run_script loop (t.rows() + t.scroll) is much faster.",
 		InputSchema: schema(nil, map[string]any{
 			"tab_id":    pTab,
 			"tab":       pTabName,

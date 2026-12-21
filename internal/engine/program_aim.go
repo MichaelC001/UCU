@@ -126,6 +126,32 @@ func (a *aim) String() string {
 	return s
 }
 
+func roleFits(want string, n platform.Node, native bool) bool {
+	r := strings.ToLower(strings.TrimSpace(want))
+	if r == "" {
+		return true
+	}
+	got := roleName(n)
+	if got == r || r == "row" && itemRole != "" && n.Role == itemRole || r == "switch" && n.Web && n.Role == "AXCheckBox" {
+		return true
+	}
+	switch r {
+	case "textbox":
+		return got == "textfield" || got == "textarea"
+	case "searchbox":
+		return got == "textfield"
+	case "select":
+		return got == "popup" || got == "combobox"
+	case "combobox":
+		return got == "popup"
+	}
+	if native {
+		own := strings.ToLower(n.Role)
+		return own == r || own == "ax"+r
+	}
+	return false
+}
+
 func (a *aim) fits(n platform.Node) bool {
 	if a == nil {
 		return true
@@ -133,12 +159,8 @@ func (a *aim) fits(n platform.Node) bool {
 	if a.ID != 0 && a.ID != n.ID {
 		return false
 	}
-	if r := strings.ToLower(strings.TrimSpace(a.Role)); r != "" && roleName(n) != r &&
-		!(r == "row" && itemRole != "" && n.Role == itemRole) &&
-		!(r == "switch" && n.Web && n.Role == "AXCheckBox") {
-		if own := strings.ToLower(n.Role); !a.native || own != r && own != "ax"+r {
-			return false
-		}
+	if !roleFits(a.Role, n, a.native) {
+		return false
 	}
 	name, value := shownName(n), strings.TrimSpace(listedValue(n))
 	switch {

@@ -95,20 +95,23 @@ func pageText(tab int, page browser.Page, note string) string {
 	}
 	b.WriteString(page.Text + "\n")
 	if page.Below > 0 {
-		fmt.Fprintf(&b, "… %d more line(s) below, %d of them elements: scroll down and read again, or read with full for the whole page.\n", page.Below, page.BelowElements)
+		fmt.Fprintf(&b, "… %d more line(s) below (%d elements). To search for one item: browser_find. To collect or filter all rows across scrolling: one run_script loop (t.rows() + t.scroll(\"down\", 10) until !moved) finishes in a single turn.\n", page.Below, page.BelowElements)
 	}
 	if page.Truncated {
-		b.WriteString("… cut off here; scroll down and read again, or raise max_chars.\n")
+		b.WriteString("… cut off here; use browser_find, run_script, or raise max_chars.\n")
 	}
 	if page.Truncated || page.Above > 0 || page.Below > 0 || moreBelow.MatchString(page.Text) {
 		b.WriteString(collectHint)
+	} else if page.Mode != "changes" && webFormInputs.MatchString(page.Text) && len(webFormInputs.FindAllStringIndex(page.Text, 4)) >= 3 {
+		b.WriteString("Tip: To fill multiple fields, submit, and read the confirmation in one turn, one run_script (tab(id)) verifies each field and submits in a single call.\n")
 	}
 	return b.String()
 }
 
 // moreBelow is a region with more below it, as listing.js writes it.
 var moreBelow = regexp.MustCompile(`\(scrolls by itself; more [a-z, ]*below`)
+var webFormInputs = regexp.MustCompile(`(?m)^\s*\[\d+\] (?:textfield|textarea|popup|checkbox|combobox)\b`)
 
 // collectHint saves the turns an agent spends on scrolling and reading a long list by hand:
 // one of 240 rows that loaded more as it was scrolled took three rounds (2026-12-14).
-const collectHint = "To find a specific item on a long page, use browser_find. For all of a long scrolling list, one run_script can do it: take t.rows(), t.scroll(\"down\", 10, {role: \"scrollarea\"}) (without the region for the page itself), again until its moved is false, and keep the rows by name; by 1 screen where rows out of view leave the page.\n"
+const collectHint = "Tip: browser_find searches a long page in one call; to collect or filter all rows of a scrolling list (and optionally write into another app), one run_script loop (`const seen=new Map(); do{for(const r of t.rows())seen.set(r.cells[0]||r.name,r)}while(t.scroll(\"down\",10).moved)`) finishes in one turn without scrolling by hand.\n"

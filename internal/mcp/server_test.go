@@ -65,7 +65,7 @@ func TestInstructionsBeginWithoutAsking(t *testing.T) {
 			first, at = tool.Name, i
 		}
 	}
-	if first != "get_app_state" || strings.Contains(instructions, "list_windows") {
+	if (first != "run_script" && first != "get_app_state") || strings.Contains(instructions, "list_windows") {
 		t.Errorf("the first tool named is %q: %s", first, instructions)
 	}
 	// Codex shows a model these characters before any tool (0.177.3, 2026-12-14).

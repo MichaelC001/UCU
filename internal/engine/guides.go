@@ -22,7 +22,7 @@ var Guides = []Guide{
 		MIMEType:    "text/markdown",
 		Content: `# run_script Guide
 
-Use ` + "`run_script`" + ` when you have several clear steps (filling a form, processing rows or files, toggling settings, verifying the result). It runs JavaScript in one call with loops, conditions, waits, and assertions, returning what you print/return plus what changed in the window. When you need to inspect screenshots or explore an unfamiliar UI, single tools work better; if a program stops mid-way, continue from where it stopped.
+Use ` + "`run_script`" + ` from turn 1 when you have several steps (filling a form, searching, scrolling/filtering a list, copying across apps, toggling settings, verifying the result). It runs JavaScript in one call—inspecting ` + "`elements()`" + `/` + "`rows()`" + `/` + "`tabs()`" + `, acting with readback verification, looping, and returning only what you need. Single tools work better for visual screenshot inspection; if a program stops mid-way, the error lists what already ran and the current window so you can continue from there.
 
 ## Desktop Example
 

@@ -343,11 +343,11 @@ export async function scrollPage(expectOrigin, direction, pages, number, settleM
     region = el;
     while (region && region !== page && !(scrolls(region) && region !== document.body)) region = region.assignedSlot ?? region.parentElement ?? region.getRootNode().host;
     region ??= page;
-  } else if (room(page) <= 8) {
+  } else if (room(page) <= innerHeight * 0.25) {
     let most = 0;
     for (const el of document.querySelectorAll("body *")) {
       const size = el.clientWidth * el.clientHeight;
-      if (size > most && size * 4 > innerWidth * innerHeight && scrolls(el)) [region, most] = [el, size];
+      if (size > most && el.clientWidth >= 160 && el.clientHeight >= 160 && scrolls(el)) [region, most] = [el, size];
     }
   }
   if (region !== page) region.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });

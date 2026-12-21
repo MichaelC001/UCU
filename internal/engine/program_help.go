@@ -9,11 +9,14 @@ import (
 
 // programDescription is always loaded in tools/list, so it stays concise; full examples
 // live in the MCP resource ucu://guides/run-script and help().
-const programDescription = `Run a short JavaScript program for multiple clear steps (forms, rows, settings, waits, checks) in ONE call. Return needed text/rows at the end to save a follow-up read. For visual checks or unfamiliar screens, single tools work better; if stopped mid-way, continue from there.
-Apps: const a = app("Name", window?) or open("Name"); methods: elements rows exists find waitFor waitGone click type press fill select check scroll drag hover action menu manage windows window ocr screenshot.
-Pages: const t = tab("words" | id?) or openTab(url); same methods plus read goto close accept dismiss dialog window.
-Globals: app open tab openTab tabs apps sleep assert print store tool help.
-Targets: "exact name", {role, name, value, nth} (regex allowed), element, or [x, y]. Sync (no await); store keeps JSON across runs; limit 2 min / 200 steps. Full guide: help("examples"), help("tab"), or ucu://guides/run-script.` + platform.ProgramNote
+const programDescription = `Finish multi-step tasks (forms, search, scrolling/filtering lists, cross-app) in ONE call from turn 1—no prior read or follow-up verify turn needed. Inspect elements()/rows()/tabs(), act with fill/select/check/click (each reads back and stops on mismatch before submit), loop/filter in JS, and return only the answer. Combine read, fill, submit, and confirmation in one script; single tools fit visual screenshots. Errors list what ran and the current window.
+Apps: const a=app("Name",window?) or open("Name"); elements rows exists find waitFor waitGone click type press fill select check scroll drag hover action menu manage windows window ocr screenshot.
+Pages: const t=tab("words"|id?) or openTab(url); same plus read({full}) goto close accept dismiss dialog window.
+Patterns:
+- Form: const a=app("App"); a.fill(/Age|年龄/i,"9"); a.select(/Camp/i,"Forest"); a.click(/Submit|提交/i); return a.find(/status|已收到/i);
+- Search: const t=tab("url-or-title"); t.click(/Library/); t.fill({role:"textfield"},q,{submit:true}); return t.read();
+- Scroll+filter+copy: const t=tab("Orders"),m=new Map(); do{for(const r of t.rows())if(!r.header)m.set(r.cells[0]||r.name,r)}while(t.scroll("down",10).moved); app("Notes").fill({role:"textarea"},out); return out;
+Globals: app open tab openTab tabs apps sleep assert print store tool help. Targets: "exact", /regex/, {role,name,value,nth}, element, [x,y]. Sync (no await); 2 min / 200 steps. Guides: help("examples"), help("tab"), ucu://guides/run-script.` + platform.ProgramNote
 
 // programHelps is what help() prints, by function.
 var programHelps = map[string]string{

@@ -421,6 +421,9 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		}
 	}
 	b.WriteString(stateText(t, snap, shot, extra))
+	if !opt.action && e.prog == nil && !e.inBatch && snap != nil && formControls(snap.Nodes) >= 3 {
+		b.WriteString("Tip: You can fill multiple fields, submit, and read back the result in one run_script call.\n")
+	}
 	if o.axErr != nil {
 		b.WriteString("Accessibility tree unavailable: " + o.axErr.Error() + "\n")
 	}
@@ -439,6 +442,17 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		r.Images = [][]byte{e.encodeOutputImage(png, opt.imgFormat, opt.imgQuality)}
 	}
 	return r
+}
+
+// formControls counts editable or toggleable form inputs in a window snapshot.
+func formControls(nodes []platform.Node) int {
+	n := 0
+	for _, el := range nodes {
+		if el.TextInput || el.Choice || turnsOn(el) || el.Role == "AXPopUpButton" || el.Role == "AXComboBox" {
+			n++
+		}
+	}
+	return n
 }
 
 // sparse reports a window whose accessibility tree says too little to act on.

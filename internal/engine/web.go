@@ -120,12 +120,23 @@ func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
 	locked := func(t browser.ListedTab) bool { return !e.siteAllowed(session, t.Origin) }
 	kept := func(t browser.ListedTab) bool { return t.Origin == "" || e.siteRefused(session, t.Origin) }
 	needle := plainWords(name)
+	matchExact := func(t browser.ListedTab, includeURL bool) bool {
+		if plainWords(t.Title) == needle {
+			return true
+		}
+		return includeURL && strings.EqualFold(strings.TrimSpace(t.URL), name)
+	}
 	match := func(t browser.ListedTab, includeURL bool) bool {
 		hay := t.Title + " " + t.Origin
 		if includeURL {
 			hay += " " + t.URL
 		}
 		return strings.Contains(plainWords(hay), needle)
+	}
+	for _, t := range tabs {
+		if !kept(t) && !locked(t) && matchExact(t, true) {
+			return t.ID, nil
+		}
 	}
 	for _, t := range tabs {
 		if !kept(t) && !locked(t) && match(t, true) {

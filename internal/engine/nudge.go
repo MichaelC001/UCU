@@ -80,6 +80,9 @@ func (n *nudgeTracker) note(session, tool string, failed bool) string {
 	s.count++
 	s.last = now
 	if s.count == nudgeFirstAt || (s.count > nudgeFirstAt && (s.count-nudgeFirstAt)%nudgeRepeatBy == 0) {
+		if tool == "browser_scroll" {
+			return "\nTip: For scrolling through a list to collect or filter rows, one run_script loop (t.rows() + t.scroll(\"down\", 10) until !moved) finishes in a single turn."
+		}
 		if kind == stepWeb {
 			return "\nTip: If you have several clear steps left on this page, run_script with tab(...) or batch can run them together in one call."
 		}
