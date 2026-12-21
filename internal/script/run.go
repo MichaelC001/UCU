@@ -21,6 +21,9 @@ type Program struct {
 // program. The program is ended at once, between two requests, when ctx ends or over says
 // why it has to stop. store is what the last program of this connection left.
 func Run(ctx context.Context, p Program, source string, store json.RawMessage, serve func(Request) Reply, over func() string) (Outcome, error) {
+	if line, msg := checkSource(source); msg != "" {
+		return Outcome{Error: msg, Line: line}, nil
+	}
 	cmd := exec.Command(p.Path, p.Args...)
 	cmd.Env = []string{} // a program cannot read them; nothing else needs them
 	hide(cmd)

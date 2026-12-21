@@ -355,4 +355,12 @@ func TestProgramErrorHintsUseScriptAPI(t *testing.T) {
 	if h := programHelp("sleep"); !strings.Contains(h, "sleepMs(ms)") {
 		t.Errorf("help(\"sleep\") = %q, want sleepMs(ms)", h)
 	}
+
+	// Unitless sleep(1) is rejected before any earlier step runs.
+	calls := probing(t, func(*Engine, int) Result { return Result{Text: "ok"} })
+	r := runProgram(e, "tool('probe');\nsleep(1);")
+	tells(t, r, true, "stopped at line 2 (step 0)", "sleepMs", "changed nothing yet")
+	if *calls != 0 {
+		t.Errorf("probe ran %d times before unitless sleep was rejected", *calls)
+	}
 }

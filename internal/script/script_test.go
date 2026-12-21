@@ -224,4 +224,60 @@ func TestSleepRequiresExplicitUnit(t *testing.T) {
 			t.Errorf("%s sent sleep request %v instead of failing", bad, got)
 		}
 	}
+
+	// Static bare-number sleep(...) must reject the entire script before any earlier step
+	// executes, preventing partial side effects (like a Submit click) that a retry would repeat.
+	for _, tc := range []struct {
+		src  string
+		line int
+	}{
+		{"app('X').click('Submit');\nsleep(1);", 2},
+		{"app('X').click('Submit');\nsleep( 0.5 );", 2},
+		{"app('X').click('Submit');\n\nsleep(2 * 1000);", 3},
+		{"app('X').click('Submit');\nsleep(-1);", 2},
+		{"app('X').click('Submit');\nsleep?.(500);", 2},
+		{"app('X').click('Submit');\nconst s = `${sleep(1)}`;", 2},
+	} {
+		var calls int
+		o := run(t, context.Background(), tc.src, "", func(r Request) Reply {
+			calls++
+			return Reply{}
+		})
+		if o.Error == "" || !strings.Contains(o.Error, "sleepMs") || o.Line != tc.line {
+			t.Errorf("%q -> %+v, want sleepMs error at line %d", tc.src, o, tc.line)
+		}
+		if calls != 0 {
+			t.Errorf("%q executed %d step(s) before rejecting unitless sleep", tc.src, calls)
+		}
+	}
+
+	// Dynamic arguments (variables) are checked at runtime, not rejected statically.
+	var dynCalls int
+	o = run(t, context.Background(), "app('X').click('Submit');\nconst wait = 1;\nsleep(wait);", "", func(r Request) Reply {
+		dynCalls++
+		return Reply{}
+	})
+	if o.Error == "" || !strings.Contains(o.Error, "sleepMs") || o.Line != 3 {
+		t.Errorf("dynamic sleep(wait) -> %+v, want runtime error at line 3", o)
+	}
+	if dynCalls != 1 {
+		t.Errorf("dynamic sleep(wait) ran %d prior steps, want 1", dynCalls)
+	}
+
+	// Comments, strings, regexes, method calls, and string concatenation must not trigger
+	// false positives in the pre-execution scan.
+	got = nil
+	o = run(t, context.Background(), `
+		// sleep(1)
+		/* sleep(2) */
+		const a = "sleep(3)";
+		const b = `+"`sleep(4)`"+`;
+		const r = /sleep(5)/;
+		const o = { sleep(n) { return n; } };
+		sleep(1 + "s");
+		return [a.length, b.length, r.test("sleep(5)"), o.sleep(6)];
+	`, "", serve)
+	if o.Error != "" || len(got) != 1 || got[0] != 1000 {
+		t.Errorf("non-unitless sleep cases failed: %+v, got=%v", o, got)
+	}
 }
