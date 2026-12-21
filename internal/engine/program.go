@@ -436,6 +436,9 @@ func (p *program) report(e *Engine, o script.Outcome) Result {
 	if o.Unkept != "" {
 		b.WriteString("For the next program " + o.Unkept + ".\n")
 	}
+	if line := p.tabsLine(); line != "" {
+		b.WriteString(line + "\n")
+	}
 	for _, l := range p.notes {
 		b.WriteString(l + "\n")
 	}

@@ -592,6 +592,10 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 	went, err := e.webWatching(session, before).Navigate(at, a.URL)
 	var page browser.Page
 	note := "Navigated."
+	if err == nil && went.Went && went.Loading {
+		// The address answered and its page shows; what keeps it loading is the rest of it.
+		note = "Navigated. The page is there, though it still loads images or scripts after 10 s: what it shows can be read and used now."
+	}
 	if err == nil {
 		if why := notThere(went, tab.URL, a.URL); why != "" {
 			if e.prog != nil {
@@ -602,6 +606,9 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 		}
 		if e.prog != nil {
 			e.prog.web.did(webDone{})
+			if went.Went && went.Loading {
+				e.prog.tell("%s", note)
+			}
 			return Result{Text: note}
 		}
 		if at, _, err = e.tabAt(session, at.TabID); err == nil { // it may have led elsewhere, and embeds other pages

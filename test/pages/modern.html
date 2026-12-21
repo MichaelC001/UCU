@@ -26,6 +26,8 @@
 <p><button id="ask">删除这条记录</button></p>
 <dialog id="dlg"><h3>确认删除</h3><p>删除后不能恢复。</p><button id="yes">弹窗内确认</button></dialog>
 
+<h2>悬停和新标签</h2>
+<p><button id="tip">悬停看提示</button> <a href="longpage.html?run=modern-popped" target="_blank">在新标签打开商品列表</a></p>
 <h2>编辑器</h2>
 <div class="editor" id="code" contenteditable="true" role="textbox" aria-label="代码编辑器" aria-multiline="true">old_template_code</div>
 <div class="editor" id="rich" contenteditable="true" role="textbox" aria-label="富文本编辑器" aria-multiline="true"><a href="#mention" id="mention">@周宁</a> 旧的评论</div>
@@ -39,6 +41,7 @@ document.getElementById("buried").onclick = (e) => log("buried", {}, e);
 const veil = document.getElementById("veil");
 document.getElementById("prepare").onclick = () => { veil.style.display = "grid"; setTimeout(() => (veil.style.display = "none"), 600); };
 document.getElementById("finish").onclick = (e) => log("finish", { veiled: veil.style.display !== "none" }, e);
+document.getElementById("tip").addEventListener("mouseover", (e) => log("hover", {}, e));
 document.getElementById("card").addEventListener("click", (e) => log("card", {}, e));
 customElements.define("x-panel", class extends HTMLElement {
   constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<h3>影子节点面板</h3><button>影子节点内部按钮</button><slot></slot>"; }

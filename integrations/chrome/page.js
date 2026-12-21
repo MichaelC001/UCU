@@ -32,6 +32,24 @@ export function pointOf(expectOrigin, number) {
   return { x, y, viewportHeight: innerHeight };
 }
 
+/** Has the pointer come over the element, as the page's own script hears of it. */
+export function hoverElement(expectOrigin, number) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const el = globalThis.__ucu?.byId.get(number);
+  if (!el?.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const rect = el.getBoundingClientRect();
+  const point = { bubbles: true, cancelable: true, composed: true, view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+  const pointer = { ...point, pointerId: 1, pointerType: "mouse", isPrimary: true };
+  el.dispatchEvent(new PointerEvent("pointerover", pointer));
+  el.dispatchEvent(new PointerEvent("pointerenter", { ...pointer, bubbles: false }));
+  el.dispatchEvent(new MouseEvent("mouseover", point));
+  el.dispatchEvent(new MouseEvent("mouseenter", { ...point, bubbles: false }));
+  el.dispatchEvent(new PointerEvent("pointermove", pointer));
+  el.dispatchEvent(new MouseEvent("mousemove", point));
+  return { done: true };
+}
+
 /**
  * Clicks the element with this number. A link or a form that would open its page in a new
  * tab does not: the page's own handlers still get the click, and the address comes back

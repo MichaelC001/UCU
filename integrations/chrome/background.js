@@ -15,7 +15,7 @@ import { CommandError, frameOfElement, frameTree, linesOf, originOf, readDocumen
 import { listing } from "./listing.js";
 import { cancelCall, changesSince, quietFor } from "./collect.js";
 import { instance } from "./numbers.js";
-import { clickElement, coverOf, focusElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement, unusableOf } from "./page.js";
+import { clickElement, coverOf, focusElement, hoverElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement, unusableOf } from "./page.js";
 import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
 import { capture, stage, stagedWindows, unstage } from "./stage.js";
 
@@ -517,6 +517,12 @@ const handlers = {
   /** Answered at once, unless the page's script is held up. */
   async probe(args) {
     return runInPage({ tabId: args.tabId }, () => ({ done: true }));
+  },
+
+  async hover(args, job) {
+    await requireOrigin(args);
+    job.go();
+    return job.act(args, hoverElement, [args.element]);
   },
 
   /** Of the elements, those nobody could use now (unusableOf). */

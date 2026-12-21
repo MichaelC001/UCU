@@ -31,9 +31,16 @@ type webRun struct {
 	rowText   map[int]string // what the rows elements are in show
 	rows      []browser.Row
 	rowWithin map[int]int // row element id -> container id used when reading it
+	used      bool        // the program went to a page
+	popped    []int       // tabs its actions opened
 }
 
-func (w *webRun) did(d webDone) { w.actedAt, w.settled, w.done = time.Now(), d.in.TabID == 0, d }
+func (w *webRun) did(d webDone) {
+	w.actedAt, w.settled, w.done = time.Now(), d.in.TabID == 0, d
+	for _, o := range d.Opened {
+		w.popped = append(w.popped, o.ID)
+	}
+}
 
 type webLookArgs struct {
 	TabID flexInt `json:"tab_id"`
@@ -41,6 +48,7 @@ type webLookArgs struct {
 }
 
 func init() {
+	programTools["web_hover"] = ToolSpec{Name: "browser_hover", run: bind((*Engine).webHover), admitBy: bySelf}
 	programTools["web_look"] = ToolSpec{Name: "browser_find", run: bind((*Engine).webLook), admitBy: bySelf, waits: true}
 	programTools["web_rows"] = ToolSpec{Name: "browser_rows", run: bind((*Engine).webRows), admitBy: bySelf}
 }
@@ -206,6 +214,56 @@ func (e *Engine) usableOnly(session string, at browser.At, found []platform.Node
 		return found, ""
 	}
 	return slices.DeleteFunc(usable, func(n platform.Node) bool { return slices.Contains(out.Unusable, n.ID) }), out.Modal
+}
+
+type webHoverArgs struct {
+	TabID   flexInt `json:"tab_id"`
+	Element flexInt `json:"element"`
+}
+
+// webHover has the pointer come over an element, as far as the page's script hears of it: what
+// shows on CSS :hover alone needs the window (tab.window().hover).
+func (e *Engine) webHover(session string, a webHoverArgs) Result {
+	return e.webAct(session, webStep{tab: a.TabID, element: a.Element, kind: actScroll, act: func(web browser.Calls, at browser.At) (webDone, error) {
+		return webDone{note: fmt.Sprintf("The pointer is over element %d.", a.Element)}, web.Hover(at, int(a.Element))
+	}})
+}
+
+// tabsLine is a line on the session's tabs at the end of a program that went to pages: which
+// its actions opened, and a word when it keeps many open.
+func (p *program) tabsLine() string {
+	if !p.web.used {
+		return ""
+	}
+	tabs, _, err := p.e.web(p.session).Tabs(p.session)
+	if err != nil {
+		return ""
+	}
+	var own []string
+	for _, t := range tabs {
+		if !openedBy(p.session, t.ID) && !t.OwnGroup {
+			continue
+		}
+		mark := ""
+		switch {
+		case slices.Contains(p.web.popped, t.ID):
+			mark = " (new, opened by the page)"
+		case t.ID == p.web.tab:
+			mark = " (worked in last)"
+		}
+		own = append(own, fmt.Sprintf("%d %q%s", t.ID, clip(t.Title, 40), mark))
+	}
+	if len(own) == 0 {
+		return ""
+	}
+	line := "Your tabs: " + strings.Join(own[:min(len(own), 6)], ", ")
+	if len(own) > 6 {
+		line += fmt.Sprintf(", and %d more", len(own)-6)
+	}
+	if len(own) >= 5 {
+		line += ". That is many: close the ones you are done with, or go on in one with goto"
+	}
+	return line + "."
 }
 
 // unreadWait is how long a list waits for embedded pages that cannot be read yet.

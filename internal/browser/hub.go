@@ -563,14 +563,14 @@ func joined(a, b any) (json.RawMessage, error) {
 }
 
 // actCommands do something in the browser.
-var actCommands = map[string]bool{"open": true, "click": true, "type": true, "press": true, "scroll": true, "navigate": true, "close": true, "show": true, "stage": true}
+var actCommands = map[string]bool{"open": true, "hover": true, "click": true, "type": true, "press": true, "scroll": true, "navigate": true, "close": true, "show": true, "stage": true}
 
 // stallLook is how often a command without an answer is looked into.
 const stallLook = 300 * time.Millisecond
 
 // pageCommands wait for the page: a dialog it has open holds them up.
 var pageCommands = map[string]bool{"snapshot": true, "elements": true, "rows": true, "name": true, "point": true,
-	"spots": true, "probe": true, "changes": true, "press": true, "click": true, "type": true, "scroll": true, "navigate": true, "close": true}
+	"spots": true, "probe": true, "changes": true, "press": true, "hover": true, "unusable": true, "quiet": true, "click": true, "type": true, "scroll": true, "navigate": true, "close": true}
 
 // Held is a command that was sent and waits for something other than the extension: Cause.
 // It goes on once that is out of the way, and its answer still comes (Wait).

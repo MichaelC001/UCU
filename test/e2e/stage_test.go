@@ -87,6 +87,20 @@ func TestPagePicture(t *testing.T) {
 		undisturbed(t)
 	})
 
+	// The same from a program: a real key and a picture of the page, with no window of the tab's
+	// asked for. 0.4.6: "a tab has no press", "a tab has no screenshot".
+	t.Run("Program", func(t *testing.T) {
+		out := call(t, "run_script", map[string]any{"code": fmt.Sprintf(`const t = tab(%d); t.press("j"); t.screenshot();`, mine)})
+		eventually(t, "the key", func() bool { ev := reported("mine", "key"); return ev != nil && ev["color"] == float64(2) && ev["trusted"] == true })
+		if n := strings.Count(out, "Screenshot: "); n != 1 {
+			t.Errorf("the program sends one picture with its result, not %d:\n%s", n, out)
+		}
+		if c := boardColor(t, mine); c != "blue" {
+			t.Errorf("after j the board pictured %s, not blue", c)
+		}
+		undisturbed(t)
+	})
+
 	t.Run("UsersTabs", func(t *testing.T) {
 		var before int
 		user.eval(t, fmt.Sprintf(`chrome.tabs.query({ windowId: %d }).then((tabs) => tabs.length)`, theirs.Window), &before)

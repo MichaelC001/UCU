@@ -324,6 +324,12 @@ func (c Calls) Quiet(at At) (Quiet, error) {
 	return r, err
 }
 
+// Hover has the pointer come over an element, as the page's script hears of it.
+func (c Calls) Hover(at At, element int) error {
+	_, err := c.do("hover", at, elementArgs{element}, nil)
+	return err
+}
+
 // Probe is answered by the page at once unless something holds its script up.
 func (c Calls) Probe(at At) error {
 	_, err := c.do("probe", at, nil, nil)

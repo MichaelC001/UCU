@@ -130,4 +130,19 @@ func TestModernPage(t *testing.T) {
 			t.Errorf("the mention in the editor was clicked:\n%s", out)
 		}
 	})
+
+	// A tab in a program is hovered over, and the program ends with a line on the session's
+	// tabs, the one a click opened marked. 0.4.6: "a tab has no hover", no such line.
+	t.Run("ProgramTabs", func(t *testing.T) {
+		out := program(t, pageURL("127.0.0.1", "modern", "modern-tabs"), `
+			const t = openTab(PAGE);
+			t.hover("悬停看提示");
+			t.click("在新标签打开商品列表");`)
+		if reported("modern-tabs", "hover") == nil {
+			t.Errorf("the page heard the pointer come over the button:\n%s", out)
+		}
+		if !strings.Contains(out, "Your tabs: ") || !strings.Contains(out, `"商品列表" (new, opened by the page)`) || !strings.Contains(out, `"现代网页" (worked in last)`) {
+			t.Errorf("the program ends with the session's tabs:\n%s", out)
+		}
+	})
 }

@@ -134,7 +134,10 @@
       accept: (text) => on("answer", { value: "accept", args: text === undefined ? {} : { text: String(text) } }),
       dismiss: () => on("answer", { value: "dismiss" }),
       window: () => { const at = on("window"); return appFor(at.app, at.window); },
-      ...Object.fromEntries([inWindow("type", "use fill"), inWindow("press", "fill(target, text, {submit: true}) presses Return"), ...["hover", "action", "menu", "manage", "ocr", "screenshot"].map((name) => inWindow(name))]),
+      screenshot: () => on("screenshot"),
+      press: (key, target) => on("press", { value: String(key), target: aim(target) }),
+      hover: (target) => on("hover", { target: aim(target) }),
+      ...Object.fromEntries([inWindow("type", "use fill"), ...["action", "menu", "manage", "ocr"].map((name) => inWindow(name))]),
     });
   };
   const tab = (which) => {

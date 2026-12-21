@@ -78,6 +78,7 @@ func dialogInfo(d *pageDialog) *webDialogInfo {
 
 // onPage does what a program asks of a page.
 func (p *program) onPage(op string, a programArgs) (any, error) {
+	p.web.used = true
 	tab := int(a.Tab)
 	args := func(extra map[string]any) map[string]any {
 		out := map[string]any{"tab_id": tab}
@@ -262,6 +263,25 @@ func (p *program) onPage(op string, a programArgs) (any, error) {
 			return nil, err
 		}
 		return p.written(c)
+	case "screenshot":
+		_, err := p.call("browser_read", map[string]any{"tab_id": tab, "screenshot": true, "max_chars": 1000}, "")
+		return nil, err
+	case "press":
+		extra, what := map[string]any{"key": a.Value}, "press "+a.Value
+		if a.Target != nil {
+			n, err := one(a.Target, "")
+			if err != nil {
+				return nil, err
+			}
+			extra["element"], what = n.ID, what+" in "+named(n)
+		}
+		return call("browser_key", extra, what)
+	case "hover":
+		n, err := one(a.Target, "")
+		if err != nil {
+			return nil, err
+		}
+		return call("web_hover", map[string]any{"element": n.ID}, "")
 	case "window":
 		if _, err := p.call("browser_show", args(nil), ""); err != nil {
 			return nil, err
