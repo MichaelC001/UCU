@@ -178,7 +178,7 @@ export async function readDocuments(args, detail) {
 }
 
 /** The lines of readDocuments' items. */
-export const linesOf = (items) => items.map((item) => ({ text: lineOf(item), bottom: item.bottom }));
+export const linesOf = (items) => items.map((item) => ({ text: lineOf(item), bottom: item.bottom, element: item.id !== undefined && item.text === undefined }));
 
 /** The rows of the tab's tables and lists, or of element `within` (collectRows), with unread as in readDocuments. */
 export async function readRows(args, within) {

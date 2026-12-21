@@ -482,6 +482,8 @@ const handlers = {
         document,
         session: args.session ?? "",
         maxChars: args.maxChars ?? 12000,
+        whole: args.whole === true,
+        viewportHeight: page.viewportHeight,
         changesOnly: args.changesOnly === true,
         peek: args.peek === true,
       }),

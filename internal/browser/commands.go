@@ -123,6 +123,8 @@ type Page struct {
 	Gone           int    `json:"gone"`
 	Truncated      bool   `json:"truncated"` // the page goes on past Text
 	Above          int    `json:"above"`     // lines above the viewport left out
+	Below          int    `json:"below"`     // lines below it left out, of a long page not read whole
+	BelowElements  int    `json:"belowElements"`
 	ScrollY        int    `json:"scrollY"`
 	PageHeight     int    `json:"pageHeight"`
 	ViewportHeight int    `json:"viewportHeight"`
@@ -228,6 +230,7 @@ func (c Calls) Close(at At) error {
 type Reading struct {
 	Session     string `json:"session"`
 	MaxChars    int    `json:"maxChars"`
+	Whole       bool   `json:"whole,omitempty"` // a long page whole, its passages uncut
 	ChangesOnly bool   `json:"changesOnly"`
 	Peek        bool   `json:"peek,omitempty"`
 }

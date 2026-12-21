@@ -361,6 +361,7 @@ var Tools = []ToolSpec{
 		InputSchema: schema([]string{"tab_id"}, map[string]any{
 			"tab_id":    pTab,
 			"max_chars": prop("integer", "Default 12000."),
+			"full":      prop("boolean", "The whole of a long page, its long passages uncut."),
 			"screenshot": prop("boolean", "Also a picture of the page as the browser draws it, for what its text does not carry: charts, maps, "+
 				"canvases, online documents, images. A tab of your own shows in a window of its own behind the user's for it, until you leave it "+
 				"alone for a minute; one of the user's is pictured only while its window shows it."),

@@ -88,4 +88,28 @@ func TestModernPage(t *testing.T) {
 		}
 		call(t, "browser_close", map[string]any{"tab_id": tab})
 	})
+
+	// A long page is read around the viewport, its passages cut short, with a line on what is
+	// below; full reads it whole; a short page reads whole as before. 0.4.6: 11,237 and 8,273
+	// characters for these two.
+	t.Run("LongPages", func(t *testing.T) {
+		for _, c := range []struct{ page, last string }{{"modern", "页底的按钮"}, {"longpage", "商品60"}} {
+			page := call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", c.page, "long-"+c.page)})
+			tab := openedTab(t, page)
+			if n := len([]rune(page)); n > 4000 || strings.Contains(page, c.last) || !strings.Contains(page, "more line(s) below") {
+				t.Errorf("%s reads around the viewport (%d characters):\n%s", c.page, n, page)
+			}
+			t.Logf("%s: %d characters", c.page, len([]rune(page)))
+			whole := call(t, "browser_read", map[string]any{"tab_id": tab, "full": true})
+			if !strings.Contains(whole, c.last) || strings.Contains(whole, "characters)") {
+				t.Errorf("%s reads whole with full:\n%s", c.page, whole)
+			}
+			call(t, "browser_close", map[string]any{"tab_id": tab})
+		}
+		short := call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "signup", "long-short")})
+		if strings.Contains(short, "below") || !strings.Contains(short, "提交报名") {
+			t.Errorf("a short page reads whole:\n%s", short)
+		}
+		call(t, "browser_close", map[string]any{"tab_id": openedTab(t, short)})
+	})
 }

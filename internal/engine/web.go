@@ -130,6 +130,7 @@ func (e *Engine) webFrame(session string, at browser.At, element int) (browser.A
 type webReadArgs struct {
 	TabID      flexInt `json:"tab_id"`
 	MaxChars   int     `json:"max_chars"`
+	Full       bool    `json:"full"`
 	Screenshot bool    `json:"screenshot"`
 }
 
@@ -147,7 +148,7 @@ func (e *Engine) webRead(session string, a webReadArgs) Result {
 			return e.webFailed(fmt.Errorf("no picture was taken: %w", err))
 		}
 	}
-	page, err := e.webPage(session, at, a.MaxChars, false)
+	page, err := e.webPage(session, at, a.MaxChars, false, a.Full)
 	if err != nil {
 		return e.webFailed(err)
 	}
@@ -253,7 +254,7 @@ func (e *Engine) webAfter(session string, at browser.At, tab browser.TabNow, don
 	at, _, err := e.tabAt(session, at.TabID)
 	var page browser.Page
 	if err == nil {
-		page, err = e.webPage(session, at, 0, true)
+		page, err = e.webPage(session, at, 0, true, false)
 	}
 	if err != nil {
 		if held := e.hold(session, err, at, tab, webAgreed{}); held != nil {
@@ -604,7 +605,7 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 			return Result{Text: note}
 		}
 		if at, _, err = e.tabAt(session, at.TabID); err == nil { // it may have led elsewhere, and embeds other pages
-			page, err = e.webPage(session, at, 0, false)
+			page, err = e.webPage(session, at, 0, false, false)
 		}
 	}
 	if err != nil {

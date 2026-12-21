@@ -16,28 +16,52 @@ export function lineOf(item) {
   return line;
 }
 
+// A page shorter than this is given whole; a longer one only around the viewport unless
+// asked for whole. A passage is cut at PASSAGE characters there. 0.4.6 gave a page of 20 long
+// passages 11,237 characters, most of them screens below what the agent looked at (2026-12-21).
+const SHORT = 4000;
+const PASSAGE = 300;
+
 /**
- * The lines that fit in maxChars (cut: some did not). A page that does not fit leaves out
- * what is above the viewport (above: how many lines), so that scrolling down and reading
- * again goes on where the last read stopped.
+ * The lines given: those that fit in maxChars (cut: some did not). A long page, unless whole
+ * is asked for, is given from half a screen above the viewport to a screen below it, its long
+ * passages cut short; above and below are how many lines are left out, belowElements how many
+ * of those below are elements. A page that does not fit even so leaves out what is above the
+ * viewport, so that scrolling down and reading again goes on where the last read stopped.
  */
-function fit(lines, maxChars) {
+function fit(lines, { maxChars, whole, viewportHeight }) {
+  const size = (list) => list.reduce((n, line) => n + line.text.length + 1, 0);
   let view = lines;
-  if (lines.reduce((size, line) => size + line.text.length + 1, 0) > maxChars) view = lines.filter((line) => line.bottom > 0);
+  let [above, below, belowElements] = [0, 0, 0];
+  if (!whole && size(lines) > SHORT && viewportHeight > 0) {
+    view = lines.filter((line) => line.bottom > -viewportHeight / 2 && line.bottom < 2 * viewportHeight);
+    if (view.length === 0) view = lines.filter((line) => line.bottom > 0).slice(0, 1);
+    const first = lines.indexOf(view[0]);
+    const last = lines.indexOf(view.at(-1));
+    above = first;
+    below = lines.length - 1 - last;
+    belowElements = lines.slice(last + 1).filter((line) => line.element).length;
+    view = view.map((line) => (line.element || line.text.length <= PASSAGE ? line : { ...line, text: `${line.text.slice(0, PASSAGE)}… (+${line.text.length - PASSAGE} characters)` }));
+  }
+  if (size(view) > maxChars) {
+    const shown = view.filter((line) => line.bottom > 0);
+    above += view.length - shown.length;
+    view = shown;
+  }
   const slice = [];
-  let size = 0;
+  let used = 0;
   let cut = false;
   for (const line of view) {
-    if (size + line.text.length > maxChars) {
+    if (used + line.text.length > maxChars) {
       cut = true;
       // A passage longer than all that may be returned is given as far as it fits.
       if (slice.length === 0) slice.push({ ...line, text: line.text.slice(0, maxChars) });
       break;
     }
     slice.push(line);
-    size += line.text.length + 1;
+    used += line.text.length + 1;
   }
-  return { slice, cut, above: lines.length - view.length };
+  return { slice, cut, above, below, belowElements };
 }
 
 // Lines are compared by how many times each occurs, so a repeated line that appears once
@@ -58,8 +82,9 @@ chrome.tabs.onRemoved.addListener((tabId) => shownIn.delete(tabId));
  * away). What the session is given is kept as what it was shown. With peek it is given such
  * changes or nothing.
  */
-export function listing(lines, { tabId, document, session, maxChars, changesOnly, peek }) {
-  const { slice, cut, above } = fit(lines, maxChars);
+export function listing(lines, { tabId, document, session, maxChars, whole, viewportHeight, changesOnly, peek }) {
+  const { slice, cut, above, below, belowElements } = fit(lines, { maxChars, whole, viewportHeight });
+  const left = { truncated: cut, above, below, belowElements };
   if (shownIn.get(tabId)?.document !== document) shownIn.set(tabId, { document, sessions: new Map() });
   const { sessions } = shownIn.get(tabId);
   const shown = sessions.get(session);
@@ -101,10 +126,10 @@ export function listing(lines, { tabId, document, session, maxChars, changesOnly
     }
     if (fresh.length <= 40 && fresh.length * 2 <= slice.length) {
       sessions.set(session, { slice, counts: next });
-      return { text: text(fresh), mode: "changes", gone, truncated: cut, above };
+      return { text: text(fresh), mode: "changes", gone, ...left };
     }
   }
-  if (peek) return { text: "", mode: "full", gone: 0, truncated: cut, above };
+  if (peek) return { text: "", mode: "full", gone: 0, ...left };
   sessions.set(session, { slice, counts: counts(slice) });
-  return { text: text(slice), mode: "full", gone: 0, truncated: cut, above };
+  return { text: text(slice), mode: "full", gone: 0, ...left };
 }

@@ -267,7 +267,7 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 			if err != nil {
 				return e.webFailed(err)
 			}
-			page, err := e.webPage(session, at, 0, false)
+			page, err := e.webPage(session, at, 0, false, false)
 			if err != nil {
 				return e.webFailed(err)
 			}
@@ -315,7 +315,7 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 	if err != nil {
 		return e.webFailed(err)
 	}
-	page, err := e.webPage(session, at, 0, false)
+	page, err := e.webPage(session, at, 0, false, false)
 	if err != nil {
 		return e.webFailed(err)
 	}
