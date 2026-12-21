@@ -357,6 +357,7 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 		return singleLineResult{status: editNotAttempted}
 	}
 	t.stays = func() error { return guardDocEditKey(t, n) }
+	t.chunkedStays = true
 	if err := t.stays(); err != nil {
 		return singleLineResult{err: fmt.Errorf("%v; nothing was written", err)}
 	}

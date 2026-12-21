@@ -71,6 +71,7 @@ type target struct {
 	field         *platform.Node  // the intended recipient of keys, when specified
 	others        map[uint32]bool // the app's other windows as the call began, which its keys are not for
 	stays         func() error    // extra evidence for a protected field
+	chunkedStays  bool            // non-password stays guard (e.g. single-line commit): check before each chunk, not every char
 	spots         []*spot         // the elements a press is for, while it is made (spot.go)
 }
 

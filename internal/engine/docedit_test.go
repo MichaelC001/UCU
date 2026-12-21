@@ -469,7 +469,7 @@ func TestDocEditStopsOnUserTakeoverComposingAndUnknownFocus(t *testing.T) {
 	tg := makeDocTarget()
 	field := &platform.Node{ID: 12, Role: "AXTextField", Label: "Input", TextInput: true, Focused: true, Window: 100, Value: ""}
 
-	// (a) User resumes typing after 2 characters of "hello".
+	// (a) User resumes typing after 2 chunks (40 of 50 characters).
 	var sent []string
 	val := ""
 	docInFront = func(int) bool { return true }
@@ -495,12 +495,12 @@ func TestDocEditStopsOnUserTakeoverComposingAndUnknownFocus(t *testing.T) {
 		sent = append(sent, s)
 		val += s
 	}
-	res := setSingleLineByEdit(tg, field, "hello")
+	res := setSingleLineByEdit(tg, field, strings.Repeat("a", 50))
 	if res.err == nil || !strings.Contains(res.err.Error(), "user resumed working") {
 		t.Fatalf("expected error on user takeover mid-typing, got %+v", res)
 	}
 	if len(sent) != 2 || tabSent != 0 {
-		t.Fatalf("expected stop after 2 chars with no Tab, got sent=%v tab=%d", sent, tabSent)
+		t.Fatalf("expected stop after 2 chunks with no Tab, got sent=%v tab=%d", sent, tabSent)
 	}
 
 	// (b) User begins IME composing right after typing finishes -> stops before unfocus/Tab.
@@ -651,6 +651,58 @@ func TestWritePlainLinesStopsBeforeKeysFallbackOnUserTakeover(t *testing.T) {
 	}
 	if seeCallsAfterSplice < 2 || keysCalls != 0 {
 		t.Fatalf("expected readback poll before abort and 0 key fallback sends, got reads=%d keysCalls=%d", seeCallsAfterSplice, keysCalls)
+	}
+}
+
+// Verifies that setSingleLineByEdit sends non-password text in 20-UTF-16-unit chunks
+// rather than falling into password char-by-char mode, while still checking guardDocEditKey
+// before each chunk and preserving char-by-char sending for password fields.
+func TestSetSingleLineByEditUsesChunkedTypeStrings(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+	field := &platform.Node{ID: 12, Role: "AXTextField", Label: "URL", TextInput: true, Focused: true, Window: 100, Value: ""}
+	text := "https://example.com/very/long/url/path?foo=bar&baz=12345" // 56 ASCII chars -> 3 chunks (20+20+16)
+
+	val := ""
+	focused := true
+	var chunks []string
+	unicodeEvent = func(_ int, s string) {
+		chunks = append(chunks, s)
+		val += s
+	}
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 12, Role: "AXTextField", Label: "URL", TextInput: true, Focused: focused, Window: 100, Value: val}, nil
+	}
+	focusedIn = func(int, uint32) *platform.Node {
+		if !focused {
+			return nil
+		}
+		return &platform.Node{ID: 12, Role: "AXTextField", Label: "URL", TextInput: true, Focused: true, Window: 100, Value: val}
+	}
+	docUnfocus = func(int, uint32, int) bool { focused = false; return true }
+	docElementFocused = func(int, uint32, int) (bool, bool) { return focused, true }
+
+	res := setSingleLineByEdit(tg, field, text)
+	if res.err != nil || res.status != editCommitted {
+		t.Fatalf("expected editCommitted, got %+v", res)
+	}
+	if len(chunks) != 3 || chunks[0] != text[:20] || chunks[1] != text[20:40] || chunks[2] != text[40:] {
+		t.Fatalf("expected 3 chunks of <=20 UTF-16 units for non-password single-line field, got %d chunks: %q", len(chunks), chunks)
+	}
+
+	// Password fields with t.stays must remain strictly 1 char per event even if chunkedStays is set.
+	pwField := &platform.Node{ID: 13, Role: "AXTextField", Sub: "AXSecureTextField", TextInput: true, Focused: true, Window: 100}
+	pwTarget := makeDocTarget()
+	pwTarget.field = pwField
+	pwTarget.stays = func() error { return nil }
+	pwTarget.chunkedStays = true
+	var pwChunks []string
+	unicodeEvent = func(_ int, s string) { pwChunks = append(pwChunks, s) }
+	if err := typeStrings(pwTarget, "hunter2"); err != nil {
+		t.Fatalf("password typeStrings failed: %v", err)
+	}
+	if len(pwChunks) != 7 {
+		t.Fatalf("password field must send 1 char per event, got %d chunks: %q", len(pwChunks), pwChunks)
 	}
 }
 

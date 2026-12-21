@@ -544,7 +544,7 @@ func typeStrings(t target, text string) error {
 		return nil
 	}
 	most := 20
-	if t.stays != nil { // a password: the focus is looked at before each character
+	if t.stays != nil && (!t.chunkedStays || secret(t.field)) { // a password or dialog: the focus is looked at before each character
 		most = 1
 	}
 	for _, r := range text {
