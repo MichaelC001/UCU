@@ -11,7 +11,7 @@ import (
 // What modern pages do to an agent, on test/pages/modern.html, in a headless browser. Each part
 // failed as UCU 0.4.6 stood (measured 2026-12-21 against ego lite 2.3).
 func TestModernPage(t *testing.T) {
-	linkExtension(t, "modern-profile", "--headless=new", pageURL("127.0.0.1", "index", "modern-start"))
+	user := linkExtension(t, "modern-profile", "--headless=new", pageURL("127.0.0.1", "index", "modern-start"))
 	eventually(t, "the user's page", func() bool { return events.count("modern-start", "load") == 1 })
 
 	// Of four buttons of the same name, one hidden, one disabled and one under a lid, the one
@@ -156,5 +156,30 @@ func TestModernPage(t *testing.T) {
 			t.Errorf("the form is sent: %v\n%s", ev, out)
 		}
 		call(t, "browser_close", map[string]any{"tab_id": tab})
+	})
+
+	// A page that saves when its dialog closes hears of that in a tab behind another one, in a
+	// component too, and once only: not again when the user comes to the tab. 0.4.7 said the
+	// button was clicked, the dialog closed and nothing was saved (three runs of three, 2026-12-21).
+	t.Run("DialogCloses", func(t *testing.T) {
+		out := program(t, pageURL("127.0.0.1", "calendar", "calendar"), `
+			const t = openTab(PAGE);
+			t.click("新建日程"); t.fill("标题", "评审"); t.click("取消");
+			t.click("新建日程"); t.click("保存");
+			t.click("清空日程"); t.click("确定清空");`)
+		eventually(t, "the page hears its dialogs close", func() bool {
+			return events.count("calendar", "closed") == 2 && events.count("calendar", "cleared") == 1
+		})
+		if ev := reported("calendar", "closed"); ev["choice"] != "save" || ev["title"] != "评审" || ev["hidden"] != true {
+			t.Errorf("the dialog's choice is saved behind another tab: %v\n%s", ev, out)
+		}
+		show := `(async () => { const [tab] = await chrome.tabs.query({ url: "*://*/pages/calendar.html*" }); await chrome.tabs.update(tab.id, { active: true }); return true; })()`
+		user.eval(t, show, nil)
+		eventually(t, "the tab is shown", func() bool { return events.count("calendar", "shown") == 1 })
+		program(t, "", `const t = tab("日程"); t.click("新建日程"); t.click("取消");`)
+		eventually(t, "the page hears the dialog close in front", func() bool { return events.count("calendar", "closed") >= 3 })
+		if ev := reported("calendar", "closed"); events.count("calendar", "closed") != 3 || events.count("calendar", "cleared") != 1 || ev["trusted"] != true {
+			t.Errorf("each close is heard once, the one in front from Chrome itself: %v", ev)
+		}
 	})
 }

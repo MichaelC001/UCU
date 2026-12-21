@@ -46,6 +46,29 @@ export function collectPage(expectOrigin, slot, first, detail) {
     new MutationObserver(() => (still.last = performance.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     globalThis.__ucuStill = still;
   }
+  // Chrome (154, 2026-12-22) keeps a dialog's close event until it draws the page, which it does
+  // not while the tab is hidden: a page that saves on it saves nothing. Its toggle event is not
+  // held back, so the page is told of the close then, and does not hear the late one as well,
+  // when the tab is shown. Neither event leaves a component, so each root is listened to. What an
+  // extension since updated left here has no runtime.id: the new one's listener tells the page.
+  store.told ??= { roots: new WeakSet(), late: new WeakMap() };
+  const hearDialogs = (root) => {
+    const { roots, late } = store.told;
+    if (roots.has(root)) return;
+    roots.add(root);
+    root.addEventListener("toggle", ({ target, newState, isTrusted }) => {
+      if (!isTrusted || newState !== "closed" || !(target instanceof HTMLDialogElement) || !document.hidden || !chrome.runtime?.id) return;
+      late.set(target, (late.get(target) ?? 0) + 1);
+      target.dispatchEvent(new Event("close"));
+    }, true);
+    root.addEventListener("close", (event) => {
+      const owed = late.get(event.target);
+      if (!event.isTrusted || !owed) return;
+      late.set(event.target, owed - 1);
+      event.stopImmediatePropagation();
+    }, true);
+  };
+  hearDialogs(document);
   for (const [id, el] of store.byId) {
     if (!el.isConnected) store.byId.delete(id);
   }
@@ -367,6 +390,7 @@ export function collectPage(expectOrigin, slot, first, detail) {
     // In the order the page shows them: a component's own nodes, with what its slots take in
     // where they stand.
     const assigned = tag === "SLOT" ? node.assignedNodes() : [];
+    if (node.shadowRoot) hearDialogs(node.shadowRoot);
     const children = node.shadowRoot ? node.shadowRoot.childNodes : assigned.length > 0 ? assigned : node.childNodes;
     for (const child of children) walk(child, quiet);
     if (block) flush();

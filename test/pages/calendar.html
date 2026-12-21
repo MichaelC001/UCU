@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>日程</title><link rel="stylesheet" href="style.css"></head><body>
+<h1>日程</h1>
+<button id="new">新建日程</button>
+<dialog id="dlg"><form method="dialog"><h3>新建日程</h3><label>标题 <input name="title"></label>
+<button value="save">保存</button> <button value="cancel">取消</button></form></dialog>
+<x-confirm></x-confirm>
+<script src="common.js"></script>
+<script>
+// Like most pages with the browser's own dialog: what its button chose is acted on when it closes.
+const dlg = document.getElementById("dlg");
+document.getElementById("new").onclick = () => { dlg.returnValue = ""; dlg.showModal(); };
+dlg.addEventListener("close", (e) => log("closed", { choice: dlg.returnValue, title: dlg.querySelector("input").value }, e));
+customElements.define("x-confirm", class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = '<button>清空日程</button><dialog><form method="dialog"><button value="yes">确定清空</button></form></dialog>';
+    const inner = root.querySelector("dialog");
+    root.querySelector("button").onclick = () => inner.showModal();
+    inner.onclose = (e) => log("cleared", { choice: inner.returnValue }, e);
+  }
+});
+document.addEventListener("visibilitychange", () => requestAnimationFrame(() => requestAnimationFrame(() => log("shown"))));
+</script></body></html>
