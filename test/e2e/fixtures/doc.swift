@@ -59,6 +59,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
     var fieldChanged = ""
     var fieldCommitted = ""
     var validatedCommitted = "valid"
+    var validatedEndRefusals = 0
+    var validatedRefusedValue = ""
     var submitClicks = 0
     var secondWindow: NSWindow?
     var secondField: NSTextField?
@@ -79,6 +81,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
             "formattedAXWrites": formattedField.axValueWrites,
             "validated": validatedField.stringValue,
             "validatedCommitted": validatedCommitted,
+            "validatedEndRefusals": validatedEndRefusals,
+            "validatedRefusedValue": validatedRefusedValue,
             "validatedAXWrites": validatedField.axValueWrites,
             "submitClicks": submitClicks,
             "secondField": secondField?.stringValue ?? "",
@@ -205,6 +209,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
 
     func control(_ control: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {
         if control === validatedField && fieldEditor.string == "bad" {
+            validatedEndRefusals += 1
+            validatedRefusedValue = fieldEditor.string
+            dump()
             return false
         }
         return true

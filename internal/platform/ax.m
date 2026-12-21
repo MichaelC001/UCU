@@ -616,6 +616,18 @@ int ucu_ax_unfocus(int pid, uint32_t wid, int ident) {
     }
 }
 
+// Three-state focus query: 1 explicit YES, 0 explicit NO, -1 missing/unreadable.
+int ucu_ax_element_focused(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        if (!el) return -1;
+        id got = ucu_attr(el, kAXFocusedAttribute);
+        if (![got isKindOfClass:NSNumber.class]) return -1;
+        return [got boolValue] ? 1 : 0;
+    }
+}
+
 // Selects the full text of a non-password string field by its UTF-16 length and verifies
 // the resulting selection range. Returns 0 if the value is missing or non-string so callers
 // never mistake an unreadable/numeric field for empty.

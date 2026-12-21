@@ -938,6 +938,9 @@ func AXWindowPresent(pid int, wid uint32) bool {
 func AXWindowEdited(pid int, wid uint32) (edited, known bool) { return false, false }
 func AXWindowHasDocumentUI(pid int, wid uint32) bool          { return false }
 func AXUnfocus(pid int, wid uint32, id int) bool              { return false }
+func AXElementFocused(pid int, wid uint32, id int) (bool, bool) {
+	return false, false
+}
 func AXSelectWholeText(pid int, wid uint32, id int) (int, bool) {
 	return 0, false
 }

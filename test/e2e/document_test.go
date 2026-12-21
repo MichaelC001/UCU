@@ -121,6 +121,12 @@ func TestSetValueValidatedFieldRefusingEndEditingReportsUncertain(t *testing.T) 
 	if got := fmt.Sprint(readJSON(statePath)["validatedCommitted"]); got != "valid" {
 		t.Fatalf("expected uncommitted model to stay 'valid', got %q", got)
 	}
+	if got := fmt.Sprint(readJSON(statePath)["validatedEndRefusals"]); got == "0" || got == "" {
+		t.Fatalf("expected textShouldEndEditing refusal callback to fire, got refusals=%q\noutput:\n%s", got, out)
+	}
+	if got := fmt.Sprint(readJSON(statePath)["validatedRefusedValue"]); got != "bad" {
+		t.Fatalf("expected textShouldEndEditing to inspect 'bad', got %q", got)
+	}
 	if got := fmt.Sprint(readJSON(statePath)["validatedAXWrites"]); got != "0" {
 		t.Fatalf("expected 0 direct AXValue overwrites when end-editing was refused, got %s", got)
 	}
@@ -145,6 +151,12 @@ func TestDocumentWindowMaxLengthFieldNoDeletion(t *testing.T) {
 	eventually(t, "max5 cleared", eq(statePath, "max5", ""))
 	out := call(t, "type_text", map[string]any{"app": app, "element": max5.ID, "text": "12345"})
 	t.Log(out)
+	if !strings.Contains(out, "via accessibility") {
+		if !platform.InputMethodEnabled() {
+			t.Skip("host has no input method enabled; accessibility type_text path was not exercised")
+		}
+		t.Fatalf("expected accessibility type_text path when an input method is enabled, got:\n%s", out)
+	}
 	eventually(t, "max5 holds 12345 without losing last digit", eq(statePath, "max5", "12345"))
 	assertUndisturbed(t, since, []int{pid}, nil)
 }
@@ -209,6 +221,15 @@ func TestDocumentDirtyAfterTypeText(t *testing.T) {
 	call(t, "press_key", map[string]any{"app": app, "key": "cmd+down", "screenshot": false})
 	out := call(t, "type_text", map[string]any{"app": app, "element": body.ID, "text": "typed-line"})
 	t.Log(out)
+	if !strings.Contains(out, "via accessibility") {
+		if !platform.InputMethodEnabled() {
+			t.Skip("host has no input method enabled; accessibility type_text path was not exercised")
+		}
+		t.Fatalf("expected accessibility type_text path when an input method is enabled, got:\n%s", out)
+	}
+	if strings.Contains(out, "Warning:") {
+		t.Fatalf("unexpected warning after accessibility type_text into document:\n%s", out)
+	}
 
 	eventually(t, "document body appended strictly at end", eq(statePath, "body", "start-typed-line"))
 	eventually(t, "NSDocument marked edited after type_text", eq(statePath, "edited", true))

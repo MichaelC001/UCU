@@ -123,6 +123,34 @@ func AXUnfocus(pid int, wid uint32, id int) bool {
 	return C.ucu_ax_unfocus(C.int(pid), C.uint32_t(wid), C.int(id)) != 0
 }
 
+// AXElementFocused performs a three-state focus check: (focused, known). When the
+// accessibility attribute is missing or unreadable, known is false.
+func AXElementFocused(pid int, wid uint32, id int) (focused, known bool) {
+	if Quiet(pid) {
+		return false, false
+	}
+	switch C.ucu_ax_element_focused(C.int(pid), C.uint32_t(wid), C.int(id)) {
+	case 1:
+		return true, true
+	case 0:
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func axIsDocActionsDesc(desc string) bool {
+	cs := C.CString(desc)
+	defer C.free(unsafe.Pointer(cs))
+	return C.ucu_ax_is_doc_actions_desc(cs) != 0
+}
+
+func axIsEditedStatusTitle(title string) bool {
+	cs := C.CString(title)
+	defer C.free(unsafe.Pointer(cs))
+	return C.ucu_ax_is_edited_status_title(cs) != 0
+}
+
 // AXSelectWholeText selects the full UTF-16 text range of a non-password string field and
 // returns its UTF-16 length and whether readback confirmed the selection.
 func AXSelectWholeText(pid int, wid uint32, id int) (utf16Len int, ok bool) {

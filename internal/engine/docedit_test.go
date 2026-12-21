@@ -2,11 +2,23 @@ package engine
 
 import (
 	"errors"
+	"io/fs"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"ucu/internal/platform"
 )
+
+type fakeFileInfo struct{ size int64 }
+
+func (f fakeFileInfo) Name() string       { return "doc.txt" }
+func (f fakeFileInfo) Size() int64        { return f.size }
+func (f fakeFileInfo) Mode() fs.FileMode  { return 0o600 }
+func (f fakeFileInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeFileInfo) IsDir() bool        { return false }
+func (f fakeFileInfo) Sys() any           { return nil }
 
 type docEditTestEnv struct {
 	origDirtyMark     bool
@@ -23,7 +35,9 @@ type docEditTestEnv struct {
 	origTextSelection func(int, uint32, int) (int, int, bool)
 	origSelectWhole   func(int, uint32, int) (int, bool)
 	origUnfocus       func(int, uint32, int) bool
+	origElementFocus  func(int, uint32, int) (bool, bool)
 	origKeymap        func() map[string]platform.KeyStroke
+	origStatFile      func(string) (os.FileInfo, error)
 	origReadFile      func(string) ([]byte, error)
 	origInFront       func(int) bool
 
@@ -56,7 +70,9 @@ func setupDocEditHooks(t *testing.T) {
 		origTextSelection: docTextSelection,
 		origSelectWhole:   docSelectWholeText,
 		origUnfocus:       docUnfocus,
+		origElementFocus:  docElementFocused,
 		origKeymap:        docKeymap,
+		origStatFile:      docStatFile,
 		origReadFile:      docReadFile,
 		origInFront:       docInFront,
 		origSeeNode:       seeNode,
@@ -85,7 +101,9 @@ func setupDocEditHooks(t *testing.T) {
 		docTextSelection = e.origTextSelection
 		docSelectWholeText = e.origSelectWhole
 		docUnfocus = e.origUnfocus
+		docElementFocused = e.origElementFocus
 		docKeymap = e.origKeymap
+		docStatFile = e.origStatFile
 		docReadFile = e.origReadFile
 		docInFront = e.origInFront
 		seeNode = e.origSeeNode
@@ -115,7 +133,9 @@ func setupDocEditHooks(t *testing.T) {
 	docTextSelection = func(int, uint32, int) (int, int, bool) { return 0, 0, true }
 	docSelectWholeText = func(int, uint32, int) (int, bool) { return 0, true }
 	docUnfocus = func(int, uint32, int) bool { return false }
+	docElementFocused = func(int, uint32, int) (bool, bool) { return false, false }
 	docKeymap = func() map[string]platform.KeyStroke { return map[string]platform.KeyStroke{"a": {Code: 0}} }
+	docStatFile = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 	docReadFile = func(string) ([]byte, error) { return nil, errors.New("not on disk") }
 	docInFront = func(int) bool { return false }
 
@@ -250,13 +270,15 @@ func TestMarkDocumentEditedReportsUnmodifiedAndAcceptsAutosavedOrUntitled(t *tes
 		}
 	}
 
-	// (a) Window stays unmodified and disk still holds stale content -> mismatch=true.
+	// (a) Window stays unmodified and disk still holds stale content (size mismatch skips read).
 	wireCleanSpaceDelete("updated body")
 	docWindowEdited = func(int, uint32) (bool, bool) { return false, true }
-	docReadFile = func(string) ([]byte, error) { return []byte("old body"), nil }
+	reads := 0
+	docStatFile = func(string) (os.FileInfo, error) { return fakeFileInfo{size: int64(len("old body"))}, nil }
+	docReadFile = func(string) ([]byte, error) { reads++; return []byte("old body"), nil }
 	note, mismatch := markDocumentEdited(tg, body)
-	if !mismatch || !strings.Contains(note, "still reports unmodified") {
-		t.Fatalf("unmodified document with stale disk must warn and set mismatch: note=%q mismatch=%v", note, mismatch)
+	if !mismatch || !strings.Contains(note, "still reports unmodified") || reads != 0 {
+		t.Fatalf("unmodified document with stale disk must warn without reading mismatched size: note=%q mismatch=%v reads=%d", note, mismatch, reads)
 	}
 
 	// (b) Window edited state unknown and disk stale -> mismatch=true.
@@ -267,13 +289,15 @@ func TestMarkDocumentEditedReportsUnmodifiedAndAcceptsAutosavedOrUntitled(t *tes
 		t.Fatalf("unknown edited state must warn and set mismatch: note=%q mismatch=%v", note, mismatch)
 	}
 
-	// (c) Autosave already flushed updated body to disk -> clean success even when edited==false.
+	// (c) Autosave already flushed updated body to disk -> single disk read confirms save.
 	wireCleanSpaceDelete("updated body")
 	docWindowEdited = func(int, uint32) (bool, bool) { return false, true }
-	docReadFile = func(string) ([]byte, error) { return []byte("updated body"), nil }
+	reads = 0
+	docStatFile = func(string) (os.FileInfo, error) { return fakeFileInfo{size: int64(len("updated body"))}, nil }
+	docReadFile = func(string) ([]byte, error) { reads++; return []byte("updated body"), nil }
 	note, mismatch = markDocumentEdited(tg, body)
-	if mismatch || note != "" {
-		t.Fatalf("autosaved disk match should succeed: note=%q mismatch=%v", note, mismatch)
+	if mismatch || note != "" || reads != 1 {
+		t.Fatalf("autosaved disk match should succeed with exactly 1 read: note=%q mismatch=%v reads=%d", note, mismatch, reads)
 	}
 
 	// (d) Untitled unsaved NSDocument (docPath == "", docWindowHasUI == true) must be marked.
@@ -391,6 +415,7 @@ func TestSetSingleLineByEditEndEditingChecksFocusAndFinalValue(t *testing.T) {
 	val = "old"
 	focused = true
 	selectedAll = true
+	docElementFocused = func(int, uint32, int) (bool, bool) { return focused, true }
 	keyEvent = func(_ int, code int, _ uint64, down bool) {
 		if down && code == platform.KeyTab {
 			focused = false
@@ -399,6 +424,41 @@ func TestSetSingleLineByEditEndEditingChecksFocusAndFinalValue(t *testing.T) {
 	res = setSingleLineByEdit(tg, field, "committed")
 	if res.err != nil || res.status != editCommitted {
 		t.Fatalf("clean Tab commit must return editCommitted: %+v", res)
+	}
+
+	// (d) Unknown focus after typing (AXUnfocus fails, AXElementFocused unknown, focusedIn nil):
+	// must NOT treat unknown focus as unfocused/committed and must NOT send Tab.
+	val = "old"
+	selectedAll = true
+	inEndPhase := false
+	tabCount := 0
+	docUnfocus = func(int, uint32, int) bool {
+		inEndPhase = true
+		return false
+	}
+	docElementFocused = func(int, uint32, int) (bool, bool) {
+		if inEndPhase {
+			return false, false // unknown
+		}
+		return true, true
+	}
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 11, Role: "AXTextField", Label: "Validated", TextInput: true, Focused: !inEndPhase, Window: 100, Value: val}, nil
+	}
+	focusedIn = func(int, uint32) *platform.Node {
+		if inEndPhase {
+			return nil // unknown
+		}
+		return &platform.Node{ID: 11, Role: "AXTextField", Label: "Validated", TextInput: true, Focused: true, Window: 100, Value: val}
+	}
+	keyEvent = func(_ int, code int, _ uint64, down bool) {
+		if down && code == platform.KeyTab {
+			tabCount++
+		}
+	}
+	res = setSingleLineByEdit(tg, field, "nextval")
+	if res.err != nil || res.status != editUncertain || tabCount != 0 {
+		t.Fatalf("unknown focus during end-editing must return editUncertain with 0 Tab: res=%+v tab=%d", res, tabCount)
 	}
 }
 
@@ -487,4 +547,36 @@ func TestDocEditStopsOnUserTakeoverComposingAndUnknownFocus(t *testing.T) {
 	if !mismatch || deleteSent != 0 || !strings.Contains(note, "could not confirm keyboard focus") {
 		t.Fatalf("untold focus after space must abort before Delete: note=%q mismatch=%v del=%d", note, mismatch, deleteSent)
 	}
+
+	// (d) Multi-line writePlainLines: user starts IME composing right after line 1.
+	// Return and line 2 must never be sent, and the error must report 1 of 2 lines typed.
+	multilineBody := &platform.Node{ID: 3, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: ""}
+	written := ""
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 3, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: written}, nil
+	}
+	ff := &fakeField{}
+	origComposing := composing
+	composing = func(int) bool { return len(ff.writes) >= 1 }
+	// Use a small custom textField that mirrors writes into `written` so valueContains succeeds on line 1.
+	mlField := &multilineSpyField{onInsert: func(line string) { written += line; ff.writes = append(ff.writes, "insert:"+line) }, onEnter: func() { ff.writes = append(ff.writes, "enter") }}
+	_, _, mlErr := writePlainLines(mlField, tg, multilineBody, "first line\nsecond line")
+	composing = origComposing
+	if mlErr == nil || !strings.Contains(mlErr.Error(), "1 of 2 lines were typed") {
+		t.Fatalf("expected multi-line write to stop after line 1 on IME composing, got err=%v writes=%v", mlErr, ff.writes)
+	}
+	if len(ff.writes) != 1 || ff.writes[0] != "insert:first line" {
+		t.Fatalf("expected only line 1 inserted with no Return/line 2, got %v", ff.writes)
+	}
 }
+
+type multilineSpyField struct {
+	onInsert func(string)
+	onEnter  func()
+}
+
+func (m *multilineSpyField) insert(line string) error { m.onInsert(line); return nil }
+func (m *multilineSpyField) splice(line string) error { m.onInsert(line); return nil }
+func (m *multilineSpyField) ready() error             { return nil }
+func (m *multilineSpyField) keys(line string) error   { m.onInsert(line); return nil }
+func (m *multilineSpyField) enter() error             { m.onEnter(); return nil }

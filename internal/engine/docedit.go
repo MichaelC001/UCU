@@ -42,7 +42,9 @@ var (
 	docTextSelection        = platform.AXTextSelection
 	docSelectWholeText      = platform.AXSelectWholeText
 	docUnfocus              = platform.AXUnfocus
+	docElementFocused       = platform.AXElementFocused
 	docKeymap               = platform.Keymap
+	docStatFile             = os.Stat
 	docReadFile             = os.ReadFile
 	docInFront              = func(pid int) bool { return inFront(pid) || frontmostPID() == pid }
 )
@@ -290,6 +292,8 @@ func markDocumentEdited(t target, n *platform.Node) (note string, mismatch bool)
 	}
 
 	// Confirm the document is either visibly marked modified or already saved on disk.
+	// Avoid reading the file on every poll tick; check disk at most once after polling,
+	// and skip reading when the file size does not even match wantVal.
 	var sawKnownClean bool
 	for deadline := time.Now().Add(300 * time.Millisecond); ; time.Sleep(25 * time.Millisecond) {
 		edited, known := docWindowEdited(t.app.PID, t.win.ID)
@@ -299,13 +303,15 @@ func markDocumentEdited(t target, n *platform.Node) (note string, mismatch bool)
 		if known {
 			sawKnownClean = true
 		}
-		if docPath != "" {
+		if time.Now().After(deadline) {
+			break
+		}
+	}
+	if docPath != "" {
+		if fi, err := docStatFile(docPath); err == nil && fi.Size() == int64(len(wantVal)) {
 			if data, err := docReadFile(docPath); err == nil && string(data) == wantVal {
 				return "", false
 			}
-		}
-		if time.Now().After(deadline) {
-			break
 		}
 	}
 	if sawKnownClean {
@@ -462,6 +468,8 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 	// End editing cleanly without pressing Return (which could activate a default button).
 	// AppKit ignores AXFocused=false while a field editor is active; Tab commits the edit
 	// and invokes controlTextDidEndEditing / Cocoa bindings without activating default buttons.
+	// Preserve three-state focus (focused / unfocused / unknown): unknown focus is never
+	// treated as unfocused or committed.
 	if !docUnfocus(t.app.PID, t.win.ID, n.ID) {
 		now, err := seeNode(t, n.ID)
 		if err != nil {
@@ -470,7 +478,12 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 				note:   fmt.Sprintf(" Typed into %s, but could not check its focus to end editing; commit was not confirmed and it was not overwritten again.", describe(n, t, 0, 0)),
 			}
 		}
-		if now.Focused {
+		elFocused, elKnown := docElementFocused(t.app.PID, t.win.ID, n.ID)
+		where, _ := f.look(now)
+		isFocused := (elKnown && elFocused) || where == intoField
+		isUnfocused := (elKnown && !elFocused && where != intoField) || (where == elsewhere && (!elKnown || !elFocused))
+		switch {
+		case isFocused:
 			to, kerr := t.keyRoute(platform.KeyTab, false)
 			if kerr != nil {
 				return singleLineResult{
@@ -479,21 +492,31 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 				}
 			}
 			pressCombo(to, KeyCombo{Code: platform.KeyTab})
+		case isUnfocused:
+			// Already confirmed unfocused; verify final value below.
+		default:
+			return singleLineResult{
+				status: editUncertain,
+				note:   fmt.Sprintf(" Typed into %s, but could not determine its focus state to end editing; commit was not confirmed and it was not overwritten again.", describe(n, t, 0, 0)),
+			}
 		}
 	}
 
-	// Confirm both that focus actually left the field and that its final value still matches.
-	var endReadable, endFocused, hasFinal bool
+	// Confirm both positive evidence that focus left the field (explicit AXFocused=false or
+	// focus elsewhere) and that its final value still matches. Unknown focus fails closed.
+	var endReadable, stillFocused, confirmedUnfocused, hasFinal bool
 	var finalVal string
 	for deadline := time.Now().Add(250 * time.Millisecond); ; time.Sleep(25 * time.Millisecond) {
 		now, err := seeNode(t, n.ID)
 		if err == nil {
 			endReadable = true
+			elFocused, elKnown := docElementFocused(t.app.PID, t.win.ID, n.ID)
 			where, _ := f.look(now)
-			endFocused = now.Focused || where == intoField
+			stillFocused = (elKnown && elFocused) || where == intoField
+			confirmedUnfocused = (elKnown && !elFocused && where != intoField) || (where == elsewhere && (!elKnown || !elFocused))
 			v, ok := now.Value.(string)
 			finalVal, hasFinal = v, ok
-			if !endFocused && hasFinal && tookValue(*n, finalVal, value) {
+			if confirmedUnfocused && hasFinal && tookValue(*n, finalVal, value) {
 				return singleLineResult{status: editCommitted}
 			}
 		} else {
@@ -510,10 +533,15 @@ func setSingleLineByEdit(t target, n *platform.Node, value string) singleLineRes
 			status: editUncertain,
 			note:   fmt.Sprintf(" Typed into %s, but could not verify that editing ended; commit was not confirmed and it was not overwritten again.", describe(n, t, 0, 0)),
 		}
-	case endFocused:
+	case stillFocused:
 		return singleLineResult{
 			status: editUncertain,
 			note:   fmt.Sprintf(" Typed into %s, but the field remained focused and did not finish editing; commit was not confirmed and it was not overwritten again.", describe(n, t, 0, 0)),
+		}
+	case !confirmedUnfocused:
+		return singleLineResult{
+			status: editUncertain,
+			note:   fmt.Sprintf(" Typed into %s, but could not confirm that it lost focus after ending editing; commit was not confirmed and it was not overwritten again.", describe(n, t, 0, 0)),
 		}
 	case hasFinal:
 		return singleLineResult{

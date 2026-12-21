@@ -202,6 +202,10 @@ func (e *Engine) typeText(session string, a typeArgs) (result Result) {
 		return e.state(t, fmt.Sprintf("Typed %d characters into %s via %s.", len([]rune(a.Text)), describeTarget(node, t), foregroundMethod)+nothingReplaced(was, held(), a.Text)+unsent, opt)
 	}
 	if named && !platform.BesideUser(t.win.ID) { // there the text is written without the focus
+		if err := checkUserTakeover(t); err != nil {
+			e.cursorFail(session)
+			return errorResult("typing failed: %v; nothing was typed", err)
+		}
 		if field.holdsKeys() {
 			platform.PageTakesKeys(t.win.ID)
 		} else if err := focusElement(t, node); err != nil {
@@ -379,7 +383,14 @@ func insertText(t target, n *platform.Node, text string) (how string, shown bool
 func writePlainLines(f textField, t target, n *platform.Node, text string) (how string, shown bool, err error) {
 	pid, wid := t.app.PID, t.win.ID
 	method, shown := "accessibility value", true
-	for i, line := range strings.Split(text, "\n") {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if err := checkUserTakeover(t); err != nil {
+			if i == 0 {
+				return "", false, fmt.Errorf("%v; nothing was typed", err)
+			}
+			return "", false, fmt.Errorf("%v; %d of %d lines were typed, the rest was not", err, i, len(lines))
+		}
 		if i > 0 {
 			if err := f.ready(); err != nil {
 				return "", false, fmt.Errorf("%w; Return was not pressed after line %d, and nothing after it was typed", err, i)
@@ -390,6 +401,11 @@ func writePlainLines(f textField, t target, n *platform.Node, text string) (how 
 		}
 		if line == "" {
 			continue
+		}
+		if i > 0 {
+			if err := checkUserTakeover(t); err != nil {
+				return "", false, fmt.Errorf("%v; %d of %d lines were typed (followed by Return), the rest was not", err, i, len(lines))
+			}
 		}
 		// Native fields take an insertion at the caret; web fields (Chromium ignores
 		// that) take a rewrite of the value, which pages receive as an input event.
@@ -416,6 +432,12 @@ func writePlainLines(f textField, t target, n *platform.Node, text string) (how 
 				method = "accessibility text insertion" + rewritten
 				continue
 			}
+		}
+		if err := checkUserTakeover(t); err != nil {
+			if i == 0 {
+				return "", false, fmt.Errorf("%v; nothing was typed", err)
+			}
+			return "", false, fmt.Errorf("%v; %d of %d lines were typed, the rest was not", err, i, len(lines))
 		}
 		var before *probe
 		if n.Web && !rich {
@@ -591,6 +613,9 @@ func valueContains(t target, n *platform.Node, s string) bool {
 // so web pages and SwiftUI bindings see real key events; other characters go as Unicode.
 func typeRunes(t target, text string, keymap map[string]KeyStroke) error {
 	for i, r := range []rune(text) {
+		if err := checkUserTakeover(t); err != nil {
+			return cutShort(err, i, text)
+		}
 		_, mapped := keymap[string(r)]
 		pid, err := t.keyRoute(keyOf(r).Code, !mapped && r != '\n' && r != '\t')
 		if err != nil {

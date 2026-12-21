@@ -176,17 +176,76 @@ char *ucu_ax_window_document(int pid, uint32_t wid) {
     }
 }
 
+// Loads all macOS localizations of an AppKit loctable entry (lowercased) once so exact
+// matching works regardless of per-app language differences without matching unrelated labels.
+static NSSet<NSString *> *ucu_appkit_loctable_set(NSString *table, NSString *key) {
+    NSMutableSet<NSString *> *out = [NSMutableSet setWithObject:key.lowercaseString];
+    NSBundle *appKit = [NSBundle bundleWithIdentifier:@"com.apple.AppKit"];
+    if (!appKit) return out;
+    NSString *cur = [appKit localizedStringForKey:key value:key table:table];
+    if ([cur isKindOfClass:NSString.class] && cur.length > 0) {
+        [out addObject:cur.lowercaseString];
+    }
+    NSURL *url = [appKit URLForResource:table withExtension:@"loctable"];
+    NSDictionary *dict = url ? [NSDictionary dictionaryWithContentsOfURL:url] : nil;
+    if ([dict isKindOfClass:NSDictionary.class]) {
+        for (id localeVal in dict.allValues) {
+            if (![localeVal isKindOfClass:NSDictionary.class]) continue;
+            id str = ((NSDictionary *)localeVal)[key];
+            if ([str isKindOfClass:NSString.class] && ((NSString *)str).length > 0) {
+                [out addObject:((NSString *)str).lowercaseString];
+            }
+        }
+    }
+    return out;
+}
+
+static BOOL ucu_is_doc_actions_desc_ns(NSString *desc) {
+    if (![desc isKindOfClass:NSString.class]) return NO;
+    NSString *trimmed = [desc stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    if (trimmed.length == 0) return NO;
+    static NSSet<NSString *> *known;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        known = ucu_appkit_loctable_set(@"Accessibility", @"document actions");
+    });
+    return [known containsObject:trimmed];
+}
+
+// Only exact localized "Edited" status strings from AppKit's AutosaveButton table count as
+// modified; non-edited states such as "Locked", "Shared", or "Shared (View Only)" never match.
+static BOOL ucu_is_edited_status_title_ns(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return NO;
+    NSString *trimmed = [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    if (trimmed.length == 0) return NO;
+    static NSSet<NSString *> *known;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        known = ucu_appkit_loctable_set(@"AutosaveButton", @"Edited");
+    });
+    return [known containsObject:trimmed];
+}
+
+int ucu_ax_is_doc_actions_desc(const char *desc) {
+    UCU_POOL;
+    if (!desc) return 0;
+    return ucu_is_doc_actions_desc_ns([NSString stringWithUTF8String:desc]) ? 1 : 0;
+}
+
+int ucu_ax_is_edited_status_title(const char *title) {
+    UCU_POOL;
+    if (!title) return 0;
+    return ucu_is_edited_status_title_ns([NSString stringWithUTF8String:title]) ? 1 : 0;
+}
+
 // Checks whether a direct child of an AXWindow is the AppKit titlebar document-actions
 // menu button (macOS autosavesInPlace documents expose "Edited" / localized status here
 // while leaving AXCloseButton.AXEdited at 0; measured on macOS 27.2, 2026-12-21).
 static BOOL ucu_is_doc_actions_button(AXUIElementRef child) {
     NSString *role = ucu_attr(child, kAXRoleAttribute) ?: @"";
     if (![role isEqualToString:@"AXMenuButton"]) return NO;
-    NSString *desc = ucu_attr(child, kAXDescriptionAttribute) ?: @"";
-    if ([desc.lowercaseString containsString:@"document"]) return YES;
-    NSString *appKitDesc = [[NSBundle bundleWithIdentifier:@"com.apple.AppKit"]
-        localizedStringForKey:@"document actions" value:@"document actions" table:@"Document"];
-    return appKitDesc.length > 0 && [desc isEqualToString:appKitDesc];
+    NSString *desc = ucu_attr(child, kAXDescriptionAttribute);
+    return ucu_is_doc_actions_desc_ns(desc);
 }
 
 int ucu_ax_window_has_document_ui(int pid, uint32_t wid) {
@@ -213,7 +272,7 @@ int ucu_ax_window_has_document_ui(int pid, uint32_t wid) {
 
 // Reports whether a document window shows as modified: 1 edited, 0 clean, -1 unknown.
 // Checks AXWindow.AXEdited, AXCloseButton.AXEdited (classic NSDocument), and the
-// titlebar document-actions AXMenuButton title (autosavesInPlace NSDocument on macOS 27).
+// titlebar document-actions AXMenuButton exact "Edited" status (autosavesInPlace on macOS 27).
 int ucu_ax_window_edited(int pid, uint32_t wid) {
     UCU_POOL;
     @synchronized(ucu_ax_lock(pid)) {
@@ -240,7 +299,7 @@ int ucu_ax_window_edited(int pid, uint32_t wid) {
             AXUIElementRef c = (__bridge AXUIElementRef)kid;
             if (!ucu_is_doc_actions_button(c)) continue;
             NSString *title = ucu_attr(c, kAXTitleAttribute);
-            if ([title isKindOfClass:NSString.class] && [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0) {
+            if (ucu_is_edited_status_title_ns(title)) {
                 CFRelease(win);
                 return 1;
             }
