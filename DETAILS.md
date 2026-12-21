@@ -192,7 +192,7 @@ internal/
     —— Windows（纯 Go，不用 cgo）——
     page_windows.go          Chromium 网页在后台的点击和键盘：默认操作、把键盘交回网页、用户是不是在同一浏览器的另一个窗口
     covered_windows.go       窗口被完全盖住时让 Chromium 继续显示网页
-    front_windows.go         后台操作期间守住用户的前台窗口，放回跑到前面的应用
+    front_windows.go         后台操作期间守住用户的前台窗口，屏蔽同进程隐藏 Chromium 辅助窗，放回跑到前面的应用
     document_windows.go      打开文件和文件夹：由哪个应用打开、没有关联程序时交给用户、关掉“选择一个应用”
     identity_windows.go      授权记的是哪个程序：商店应用按包，其余看签名和程序所在的位置
     flash_windows.go         熄掉 UCU 自己的输入点亮的任务栏图标

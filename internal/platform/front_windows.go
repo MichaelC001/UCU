@@ -3,6 +3,7 @@ package platform
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -349,10 +350,13 @@ func shielded(h hwnd, f func() error) error {
 		beforeDialogs = ownedModalDialogs(root)
 		procEnableWindow.Call(uintptr(root), 0)
 	}
+	restoreHidden := guardHiddenChromium(root)
+	defer restoreHidden()
 	debugf("call on %s begins (disabled %v)", root.class(), disable)
 	mayFlash(root)
 	err := f()
 	mayFlash(root)
+	restoreHidden()
 	if disable && !hasNewOwnedModalDialog(root, beforeDialogs) {
 		procEnableWindow.Call(uintptr(root), 1)
 	}
@@ -365,6 +369,101 @@ func shielded(h hwnd, f func() error) error {
 		debugf("made again with %s enabled: %v", root.class(), err)
 	}
 	return err
+}
+
+func isChromiumHelperClass(cls string) bool {
+	return strings.HasPrefix(cls, "Chrome_WidgetWin_") || cls == "Chrome_RenderWidgetHostHWND"
+}
+
+type hiddenWindowState struct {
+	h          hwnd
+	addedNoAct bool
+	wasEnabled bool
+}
+
+// guardHiddenChromium temporarily disables and marks WS_EX_NOACTIVATE on hidden
+// same-process Chromium helper and render windows while a UIA action runs against a
+// background Chromium/Electron window. When a Chromium window is occluded, Chromium may
+// host or re-parent its render widget under a hidden Chrome_WidgetWin_* helper and
+// activate it on UIA invoke, bypassing the top-level window's disabled state. Visible
+// sibling windows are never touched so the user's active browser window stays undisturbed.
+func guardHiddenChromium(root hwnd) func() {
+	if root == 0 || !root.chromium() {
+		return func() {}
+	}
+	pid := root.pid()
+	if pid == 0 {
+		return func() {}
+	}
+	seen := map[hwnd]bool{root: true}
+	var targets []hwnd
+	addIfHidden := func(w hwnd) {
+		if w == 0 || seen[w] || w.visible() {
+			return
+		}
+		if !isChromiumHelperClass(w.class()) {
+			return
+		}
+		seen[w] = true
+		targets = append(targets, w)
+	}
+	for _, w := range enumWindows() {
+		if w == root || w.pid() != pid || w.visible() {
+			continue
+		}
+		if isChromiumHelperClass(w.class()) {
+			addIfHidden(w)
+			for _, child := range enumChildren(w) {
+				if child.class() == "Chrome_RenderWidgetHostHWND" {
+					addIfHidden(child)
+				}
+			}
+		}
+	}
+	for _, child := range enumChildren(root) {
+		if child.class() == "Chrome_RenderWidgetHostHWND" {
+			addIfHidden(child)
+		}
+	}
+	if len(targets) == 0 {
+		return func() {}
+	}
+	saved := make([]hiddenWindowState, 0, len(targets))
+	for _, w := range targets {
+		ex := w.exStyle()
+		addedNoAct := ex&wsExNoActivate == 0
+		if addedNoAct {
+			w.setExStyle(ex | wsExNoActivate)
+		}
+		wasEnabled := w.enabled()
+		if wasEnabled {
+			procEnableWindow.Call(uintptr(w), 0)
+		}
+		if addedNoAct || wasEnabled {
+			saved = append(saved, hiddenWindowState{h: w, addedNoAct: addedNoAct, wasEnabled: wasEnabled})
+		}
+	}
+	if len(saved) == 0 {
+		return func() {}
+	}
+	debugf("guarding %d hidden Chromium helper window(s) for pid %d", len(saved), pid)
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			for i := len(saved) - 1; i >= 0; i-- {
+				st := saved[i]
+				if !st.h.valid() {
+					continue
+				}
+				if st.addedNoAct {
+					st.h.setExStyle(st.h.exStyle() &^ wsExNoActivate)
+				}
+				if st.wasEnabled {
+					procEnableWindow.Call(uintptr(st.h), 1)
+				}
+			}
+		})
+	}
 }
 
 // ownedModalDialogs returns visible, enabled owned dialog windows of root (e.g. Save As).

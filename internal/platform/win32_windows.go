@@ -40,6 +40,7 @@ var (
 	procGetClassNameW                 = user32.NewProc("GetClassNameW")
 	procGetWindowRect                 = user32.NewProc("GetWindowRect")
 	procGetWindowLongPtrW             = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtrW             = user32.NewProc("SetWindowLongPtrW")
 	procGetWindow                     = user32.NewProc("GetWindow")
 	procGetDlgCtrlID                  = user32.NewProc("GetDlgCtrlID")
 	procGetAncestor                   = user32.NewProc("GetAncestor")
@@ -275,6 +276,10 @@ func (h hwnd) style() uintptr {
 func (h hwnd) exStyle() uintptr {
 	v, _, _ := procGetWindowLongPtrW.Call(uintptr(h), negIndex(gwlExStyle))
 	return v
+}
+
+func (h hwnd) setExStyle(v uintptr) {
+	procSetWindowLongPtrW.Call(uintptr(h), negIndex(gwlExStyle), v)
 }
 
 // negIndex passes a negative index (GWL_STYLE) as the int the function takes.

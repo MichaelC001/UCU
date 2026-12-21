@@ -26,9 +26,9 @@ Temporary tracking checklist for the 8 improvements. Remove this file before fin
   - Windows: added `tooltip_windows.go` reading visible unowned tooltips on the target window's UI thread (`tooltips_class32` and custom tooltip classes excluding shadows) via 100 ms `SendMessageTimeoutW` `WM_GETTEXT`, deduplicating and appending them as read-only `AXHelpTag` nodes in window snapshots.
   - Verified Mac e2e `TestBackgroundHoverAX` (14.91s, undisturbed), `TestAddressesReachTheSystemWhole`, `GOOS=windows go vet ./...`, and Windows amd64 test binary build (`TestIsTooltipClass`, `TestUnownedTooltipRead`, ready for Windows Test conversation).
 
-- [ ] **5. Windows hidden Chromium helper window guard during background UIA actions**
-  - In `shielded()` on Windows, when targeting a Chromium/Electron window, temporarily disable and set `WS_EX_NOACTIVATE` on hidden (`!visible`) same-process `Chrome_WidgetWin_*` and `Chrome_RenderWidgetHostHWND` helper windows, always restoring state afterwards.
-  - Verify cross-compile (`GOOS=windows go vet`, `TestAddressesReachTheSystemWhole`) and real Windows verification via Windows Test conversation.
+- [x] **5. Windows hidden Chromium helper window guard during background UIA actions**
+  - Added `SetWindowLongPtrW` / `setExStyle` in `win32_windows.go` and `guardHiddenChromium` in `front_windows.go` (`shielded()`), disabling and marking `WS_EX_NOACTIVATE` on hidden (`!visible`) same-process `Chrome_WidgetWin_*` and `Chrome_RenderWidgetHostHWND` helper windows only, with idempotent deferred restoration and zero effect on visible browser windows.
+  - Added `TestIsChromiumHelperClass` and `TestHiddenChromiumGuard` in `front_windows_test.go`; verified `TestAddressesReachTheSystemWhole` and Windows amd64 cross-compile (`go vet` + `go test -c`), ready for real Windows execution via Windows Test conversation.
 
 - [ ] **6. Mac covered native popup button silent selection & unowned popup host lookup**
   - Mac covered native `AXPopUpButton`: when covered by another window (or offscreen) and option begins with ASCII alphanumeric, attempt silent type-ahead selection without opening the menu (guarding against unexpected panels and verifying value readback), falling back smoothly to menu open if unsupported or unsuccessful.
