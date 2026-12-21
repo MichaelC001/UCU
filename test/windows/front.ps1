@@ -1,5 +1,6 @@
-# Prints what a background test must leave as it was: the foreground window, the pointer
-# position, the modifier keys held, and how long the user has been idle. Read-only.
+# Prints what a background test must leave as it was: the foreground window, its Z-order
+# neighbors above it, the pointer position, clipboard sequence number, modifier keys held,
+# and how long the user has been idle. Read-only.
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File front.ps1
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type @"
@@ -16,6 +17,7 @@ public static class UcuFront {
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
 }
 "@
 [void][UcuFront]::SetProcessDPIAware()
@@ -35,9 +37,11 @@ $li = New-Object UcuFront+LASTINPUTINFO
 $li.cbSize = 8
 [void][UcuFront]::GetLastInputInfo([ref]$li)
 $idle = ([Environment]::TickCount - $li.dwTime) / 1000
+$clipSeq = [UcuFront]::GetClipboardSequenceNumber()
 [pscustomobject]@{
-    foreground = "$($sb.ToString()) [$proc, pid $fgPid, hwnd $h]"
-    pointer    = "$($p.X),$($p.Y)"
-    held       = ($held -join ',')
-    idle_s     = [math]::Round($idle, 1)
+    foreground    = "$($sb.ToString()) [$proc, pid $fgPid, hwnd $h]"
+    pointer       = "$($p.X),$($p.Y)"
+    clipboard_seq = $clipSeq
+    held          = ($held -join ',')
+    idle_s        = [math]::Round($idle, 1)
 } | ConvertTo-Json -Compress

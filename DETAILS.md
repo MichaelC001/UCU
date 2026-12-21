@@ -258,10 +258,15 @@ test/pages/                  虚构的网页（报名表、订单列表、嵌入
   space_test.go              用户看不见的桌面上的窗口和面板：后台点击、按键、默认选中的窗口
   perception_test.go         概览与展开、文字识别、最小化窗口、桌面状态
   visual_test.go             录制光标运动并生成逐帧拼图（UCU_E2E_RECORD=1 时运行）
-  fixtures/                  测试程序（AppKit、SwiftUI、WebKit、网页、Electron）、监视进程、点击面板按钮和按 Esc 的辅助程序；window.swift 是它们共用的建窗口代码
+  document_test.go           Mac 原生文稿写入标“已修改”与单行绑定输入框提交核对
+  hover_test.go              Mac 后台辅助功能悬停展开与自动收起核对
+  popup_test.go              Mac 被遮挡原生下拉框静默选值与独立弹框归属主窗口反查
+  sentinel_test.go           8 项零打扰哨兵与隔离双人共用并发打字测试
+  fixtures/                  测试程序（AppKit、SwiftUI、WebKit、网页、Electron、文稿、悬停、弹框）、8 项零打扰监视进程、点击面板按钮和按 Esc 的辅助程序；window.swift 是它们共用的建窗口代码
   setup.sh                   下载 Chrome for Testing 和 Electron 到 .cache
-test/windows/front.ps1       Windows 实测用：输出前台窗口、鼠标位置、按着的修饰键和空闲秒数，测试前后各记一次
-test/windows/fgwatch.ps1     Windows 实测用：在给定的秒数里每 2 毫秒查一次前台窗口，记下每一次切换（不记标题），查后台操作有没有让应用跑到前台
+test/windows/front.ps1       Windows 实测用：输出前台窗口、鼠标位置、剪贴板序号、按着的修饰键和空闲秒数，测试前后各记一次
+test/windows/fgwatch.ps1     Windows 实测用：每 2 毫秒监测前台切换、鼠标偏移、剪贴板序号、Z 序抬起与前台应用意外弹窗（不记标题）
+test/windows/sandbox/        Windows Sandbox 无人值守隔离跑测脚本（生成 .wsb 配置、沙盒内启哨兵跑全部测试并汇总输出）
 test/windows/credprobe.ps1   Windows 实测用：打开系统的凭据框（内容虚构），查别的程序能看到什么、能不能填密码框和按取消，最后自己关掉；带 -Wait 时不动它，等接入方代答后打印收到的内容；会到前台，用户离开时才跑
 test/windows/region.ps1      Windows 实测用：按进程名或标题把一个测试窗口所在的屏幕区域存成 PNG（含光标），只用于内容是虚构的窗口
 test/windows/fixture/        Windows 实测用的经典窗口（菜单栏、输入框、按钮、长列表），收到的每个操作写进 %TEMP%\ucu-<程序名>.jsonl；make windows-test 编译
@@ -271,6 +276,7 @@ test/windows/webfixture/     Windows 实测用的网页服务：在系统分配�
 test/visual/
   cursor_preview.m           离屏渲染光标的外观和运动（make cursor-preview）
   window_preview.m           用假数据离屏画出整个 UCU 窗口，中英文、深浅色各一张（make window-preview，输出到 bin/window-preview，要有一块比窗口高的屏幕）；首页的窗口图也由它画（make readme-window，输出到 docs/images），官网的深色窗口图用 make site-window（输出到 bin/site-window）
+  guide_preview.m            离屏画出贴靠在模拟“系统设置”窗口下方的液态玻璃权限引导浮窗（make guide-preview）
   window_still.swift         把窗口连同底板合成截图，玻璃材质才有真实的样子
   frames.swift               把录屏拆成逐帧拼图
 docs/reference.md            参考（英文；中文在 reference.zh-CN.md）：接入、命令行、工具、设置、浏览器扩展、已知限制
@@ -293,6 +299,7 @@ scripts/devid.sh             把签好的 UCU.app 经 Xcode 归档导出，换�
 scripts/identity.sh          给脚本读取身份设置
 scripts/release.sh           发布：开发者身份签名、苹果公证、生成 Mac 的 UCU.zip、UCU.dmg 和 Windows 的 UCU-Setup-amd64.exe，可上传到 GitHub 发布页
 scripts/check-public.sh      推送前检查：提交的作者、说明、改动和文件里有个人信息就拒绝推送；也检查发布的程序
+scripts/vm-e2e-macos.sh      基于 Tart 虚拟机的 Mac 无人值守隔离端到端跑测脚本（复用本地镜像、TCC 预授权与严格 8 项零打扰哨兵）
 LICENSE                      MIT 许可证
 CONTRIBUTING.md              参与开发的说明（英文；CONTRIBUTING.zh-CN.md 是中文）
 docs/release.md              身份、签名、发布、发布说明的格式、推送前检查和给 OrZen 的安装约定

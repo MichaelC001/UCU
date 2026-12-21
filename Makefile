@@ -91,7 +91,8 @@ windows-tests-all:
 	$(WINENV) go test -c -o bin/windows-all/系统.exe ./internal/platform/
 	$(WINENV) go test -c -o bin/windows-all/记录.exe ./internal/journal/
 	cp -R internal/platform/testdata bin/windows-all/testdata
-	cp test/windows/全部测试.ps1 bin/windows-all/
+	cp test/windows/全部测试.ps1 test/windows/front.ps1 test/windows/fgwatch.ps1 bin/windows-all/
+	cp -R test/windows/sandbox bin/windows-all/sandbox
 
 # Only what a change touches: make test PKG=./internal/engine/ RUN=TestParseKey, make e2e RUN=TestAppKit.
 PKG ?= ./...

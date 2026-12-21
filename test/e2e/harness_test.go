@@ -535,31 +535,46 @@ func needsFocus(t *testing.T) {
 }
 
 // assertUndisturbed checks the watcher log since `since`: no fixture became the active
-// app or took keyboard focus, the input source never switched, and the real pointer
-// never jumped to a point ucu targeted.
+// app or took keyboard focus, no fixture window rose above the user's front window, the
+// input source, clipboard and active Space never changed, and the real pointer never
+// jumped to a point ucu targeted. Under UCU_E2E_STRICT_SENTINEL=1 (isolated VM/unattended
+// runs), it also enforces <= 1 px real pointer drift from the starting position and zero
+// unexpected popup windows on the user's frontmost app.
 func assertUndisturbed(t *testing.T, since time.Time, pids []int, targets [][2]float64) {
 	t.Helper()
 	b, err := os.ReadFile(watchLog)
 	if err != nil {
 		t.Fatalf("watch log: %v", err)
 	}
+	strict := os.Getenv("UCU_E2E_STRICT_SENTINEL") == "1"
 	isFixture := map[int]bool{}
 	for _, p := range pids {
 		isFixture[p] = true
 	}
-	// The daemon draws the cursor overlay; it must never become active either.
+	// The daemon draws the cursor overlay; it must never become active or rise above the user.
 	for _, p := range daemonPIDs() {
 		isFixture[p] = true
 	}
+	sinceSec := float64(since.UnixNano()) / 1e9
+	var hasStartMouse bool
+	var startX, startY float64
 	for _, line := range strings.Split(string(b), "\n") {
 		var ev struct {
-			Ev   string  `json:"ev"`
-			T    float64 `json:"t"`
-			PID  int     `json:"pid"`
-			ID   string  `json:"id"`
-			X, Y float64
+			Ev      string  `json:"ev"`
+			T       float64 `json:"t"`
+			PID     int     `json:"pid"`
+			WID     int     `json:"wid"`
+			OverPID int     `json:"over_pid"`
+			ID      string  `json:"id"`
+			X, Y    float64
 		}
-		if json.Unmarshal([]byte(line), &ev) != nil || ev.T < float64(since.UnixNano())/1e9 {
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if ev.T < sinceSec {
+			if ev.Ev == "start" || ev.Ev == "mouse" {
+				hasStartMouse, startX, startY = true, ev.X, ev.Y
+			}
 			continue
 		}
 		switch ev.Ev {
@@ -571,9 +586,25 @@ func assertUndisturbed(t *testing.T, since time.Time, pids []int, targets [][2]f
 			if isFixture[ev.PID] {
 				t.Errorf("fixture pid %d (%s) took keyboard focus", ev.PID, procName(ev.PID))
 			}
+		case "zorder":
+			if isFixture[ev.PID] && !isFixture[ev.OverPID] {
+				t.Errorf("fixture pid %d raised window %d above user app pid %d", ev.PID, ev.WID, ev.OverPID)
+			}
 		case "input_source":
 			t.Errorf("the selected input source changed to %s", ev.ID)
+		case "clipboard":
+			t.Errorf("the system clipboard changed during background automation")
+		case "space":
+			t.Errorf("the active desktop Space switched during background automation")
+		case "user_popup":
+			if strict && !isFixture[ev.PID] {
+				t.Errorf("unexpected popup window %d appeared on user app pid %d", ev.WID, ev.PID)
+			}
 		case "mouse":
+			if strict && hasStartMouse && math.Hypot(ev.X-startX, ev.Y-startY) > 1.0 {
+				t.Errorf("real pointer drifted %.1f px (from %.0f,%.0f to %.0f,%.0f) under strict sentinel",
+					math.Hypot(ev.X-startX, ev.Y-startY), startX, startY, ev.X, ev.Y)
+			}
 			for _, p := range targets {
 				if math.Hypot(ev.X-p[0], ev.Y-p[1]) < 3 {
 					t.Errorf("real pointer moved to a targeted point (%.0f,%.0f)", p[0], p[1])

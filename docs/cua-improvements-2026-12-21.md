@@ -35,10 +35,11 @@ Temporary tracking checklist for the 8 improvements. Remove this file before fin
   - Mac unowned popup windows: added `ucu_popup_host_window` (bounded 300 ms center hit test + 40-level ancestor walk + SkyLight parent fallback) wired into both `ucu_ax_snapshot` (`Snapshot.HostWindow`) and `windowIn` (`Window.PopupOf`).
   - Verified with `TestCoveredPopupSilentSelect` (`menuOpens == 0`, 13.64s, undisturbed), `TestUnownedPopupHostLookup` (`popup -> host` resolved, 3.50s, undisturbed), and `GOOS=windows GOARCH=amd64 go vet ./internal/platform ./internal/engine`.
 
-- [ ] **7. Unattended isolated VM/Sandbox regression runner & 8-check zero-disturbance sentinel**
-  - Expand Mac e2e sentinel (`watch.swift` + `harness_test.go`) and Windows sentinel (`front.ps1` / `fgwatch.ps1`) to cover all 8 zero-disturbance checks: focus loss, window raise/Z-order, user typing loss/misdirection, real pointer drift >1 px (strict mode), clipboard change, Space/desktop switch, unexpected popup on user app, activation change.
-  - Add unattended macOS VM test runner script reusing existing local Tart VM images (confirm with coordinator before any image download or VM cloning).
-  - Add Windows Sandbox runner config & scripts and run via Windows Test conversation.
+- [x] **7. Unattended isolated VM/Sandbox regression runner & 8-check zero-disturbance sentinel**
+  - Expanded Mac e2e sentinel (`watch.swift` + `harness_test.go`) and Windows sentinel (`front.ps1` + `fgwatch.ps1`) to cover all 8 zero-disturbance checks: focus loss, activation change, window raise/Z-order, real pointer drift >1 px (strict mode), clipboard change (`NSPasteboard.changeCount` / `GetClipboardSequenceNumber`), Space/desktop switch, unexpected popup on user app, and dual-use concurrent user typing loss/misdirection (`TestSentinelDualUseTyping`).
+  - Added unattended macOS VM runner `scripts/vm-e2e-macos.sh` reusing existing local Tart images (APFS CoW clone ~1-3 GB transient delta, non-indexed directory outside Documents, auto-cleanup, verified `--dry-run`; pending coordinator confirmation before cloning/running VM).
+  - Added Windows Sandbox runner (`test/windows/sandbox/run-sandbox.ps1`, `sandbox-entry.ps1`) packaged with `make windows-tests-all` for execution via Windows Test conversation.
+  - Verified `TestSentinelBackgroundChecks` (3.72s, PASS, zero false positives) and `scripts/vm-e2e-macos.sh --dry-run`.
 
 - [x] **8. Mac first-run permission guide panel docked beneath System Settings**
   - Added `permission_guide.m` with a non-activating Liquid Glass floating panel (`UCUGuidePanel`) that tracks System Settings at 30 Hz via permissionless `CGWindowListCopyWindowInfo`, narrows to `[340, 480]` pt centered 8 pt below System Settings (flipping 8 pt above near the screen bottom, resting at the bottom-right corner if System Settings is absent).
