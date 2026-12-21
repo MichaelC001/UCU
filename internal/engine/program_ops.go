@@ -109,6 +109,9 @@ func (p *program) tool(a programArgs) (any, error) {
 	if spec := toolsByName[a.Tool]; spec.Annotations["readOnlyHint"] == true {
 		what = ""
 	}
+	prev := p.inTool
+	p.inTool = true
+	defer func() { p.inTool = prev }()
 	c, err := p.call(a.Tool, a.Args, what)
 	c.Text = strings.TrimSpace(c.full)
 	return c, err

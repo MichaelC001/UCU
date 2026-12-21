@@ -16,7 +16,7 @@ Patterns:
 - Form: const a=app("App"); a.fill(/Age|年龄/i,"9"); a.select(/Camp/i,"Forest"); a.click(/Submit|提交/i); return a.find(/status|已收到/i);
 - Search: const t=tab("url-or-title"); t.click(/Library/); t.fill({role:"textfield"},q,{submit:true}); return t.read();
 - Scroll+filter+copy: const t=tab("Orders"),m=new Map(); do{for(const r of t.rows())if(!r.header)m.set(r.cells[0]||r.name,r)}while(t.scroll("down",10).moved); app("Notes").fill({role:"textarea"},out); return out;
-Globals: app open tab openTab tabs apps sleep assert print store tool help. Targets: "exact", /regex/, {role,name,value,nth}, element, [x,y]. Sync (no await); 2 min / 200 steps. Guides: help("examples"), help("tab"), ucu://guides/run-script.` + platform.ProgramNote
+Globals: app open tab openTab tabs apps sleepMs(ms) assert print store tool help. Targets: "exact", /regex/, {role,name,value,nth}, element, [x,y]. Sync (no await); 2 min / 200 steps. Guides: help("examples"), help("tab"), ucu://guides/run-script.` + platform.ProgramNote
 
 // programHelps is what help() prints, by function.
 var programHelps = map[string]string{
@@ -59,7 +59,7 @@ var programHelps = map[string]string{
 Embedded pages are part of the page. A click returns {text, opened: [tab numbers], dialog}. Return read text or rows at the end of the program to avoid another round-trip.`,
 	"openTab": `openTab(url, {browser}?) -> a new background tab with the address, see tab. With several browsers connected it is the one the user used last, or the one named as in tabs(). A page that is open already, such as one the user filled in, is tab("words").`,
 	"tabs":    `tabs() -> the open tabs, the last used first: [{id, title, site, url, used: minutes ago, looking, mine, browser}]; browser when several are connected.`,
-	"sleep":   `sleep(ms). Where something should appear or disappear, waitFor and waitGone are quicker and more reliable than a fixed sleep.`,
+	"sleepMs": `sleepMs(ms) waits that many milliseconds (or sleep("500ms") / sleep("1.5s")). Where something should appear or disappear, waitFor and waitGone are quicker and more reliable than a fixed wait.`,
 	"assert":  `assert(condition, "message") stops the program when the condition does not hold.`,
 	"print":   `print(...values) adds to what you get back; also console.log. Returned and printed text is cut at 8000 characters each.`,
 	"store":   `store is an object your next program of this connection finds again: store.rows = rows. At most 1 MB of JSON; texts and numbers, not elements. Programs of the command line (ucu script) keep nothing.`,
@@ -68,6 +68,9 @@ Embedded pages are part of the page. A click returns {text, opened: [tab numbers
 
 func programHelp(about string) string {
 	key := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(about), "()"), "a.")
+	if key == "sleep" {
+		key = "sleepMs"
+	}
 	if key == "examples" || key == "guide" || key == "guides" {
 		if g, ok := GuideByURI("ucu://guides/run-script"); ok {
 			return g.Content

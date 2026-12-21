@@ -79,7 +79,7 @@ func (e *Engine) webPressIn(session string, id flexInt, w webPress) Result {
 		return e.webFailed(err)
 	}
 	if w.to != 0 && w.to/browser.FrameSlot != w.from/browser.FrameSlot {
-		return errorResult("elements %d and %d are in different embedded pages, which the page tools cannot drag between.%s", w.from, w.to, webInstead)
+		return errorResult("elements %d and %d are in different embedded pages, which the page tools cannot drag between.%s", w.from, w.to, e.webInstead())
 	}
 	var agreed webAgreed
 	var letBe func(pageDialog)

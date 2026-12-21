@@ -439,6 +439,9 @@ func (e *Engine) webShow(session string, a webShowArgs) Result {
 	}
 	pid := e.Browser.PIDOf(at.TabID)
 	notFound := errorResult("the window of tab %d was not found: it may be minimized, or another window of the browser lies in the same place with a tab of the same title. list_windows shows the browser's windows", at.TabID)
+	if e.inProgram() {
+		notFound = errorResult("the window of tab %d was not found: it may be minimized, or another window of the browser lies in the same place with a tab of the same title. app(...).windows() lists the browser's windows", at.TabID)
+	}
 	v := tabWindow(at.TabID, pid, tab.Window)
 	// Windows in the same place with the same title are told apart once the tab shows, by its
 	// own title: two full-screen windows of the user's on another desktop were (2026-12-19).

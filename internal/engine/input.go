@@ -10,8 +10,10 @@ import (
 
 // inputTarget binds the resolved window to the grant for this call. A system dialog
 // and desktop actions have their own grants, and bind ended directly.
+var targetFor = resolveTarget
+
 func (e *Engine) inputTarget(app, window string) (target, error) {
-	t, err := resolveTarget(app, window)
+	t, err := targetFor(app, window)
 	if err != nil {
 		return t, err
 	}

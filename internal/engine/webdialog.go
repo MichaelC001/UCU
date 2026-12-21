@@ -86,12 +86,28 @@ type dialogError struct {
 
 const howToAnswer = "Answer it with browser_dialog: accept or dismiss, with text for a prompt."
 
-func (d *dialogError) Error() string {
+func (e *Engine) howToAnswer() string {
+	if e.inProgram() {
+		return "Answer it with t.accept() (or t.accept(\"text\") for a prompt) or t.dismiss()."
+	}
+	return howToAnswer
+}
+
+func (d *dialogError) errorFor(inProg bool) string {
 	if d.elsewhere {
+		if inProg {
+			return fmt.Sprintf("tab %d is on another site now, whose page has a dialog open and waits. t.dialog() asks the user for that site, then tells what it says", d.tab)
+		}
 		return fmt.Sprintf("tab %d is on another site now, whose page has a dialog open and waits. browser_dialog asks the user for that site, then tells what it says", d.tab)
 	}
-	return fmt.Sprintf("the page of tab %d has a dialog open and waits: %s. %s", d.tab, d.dialog, howToAnswer)
+	how := howToAnswer
+	if inProg {
+		how = "Answer it with t.accept() (or t.accept(\"text\") for a prompt) or t.dismiss()."
+	}
+	return fmt.Sprintf("the page of tab %d has a dialog open and waits: %s. %s", d.tab, d.dialog, how)
 }
+
+func (d *dialogError) Error() string { return d.errorFor(false) }
 
 // heldDialog is a dialog an agent was told of, with the command it holds up.
 type heldDialog struct {
@@ -162,13 +178,16 @@ func (e *Engine) dialogResult(session string, h *heldDialog, before string) Resu
 		if e.prog != nil {
 			e.prog.web.did(webDone{})
 		}
+		if e.inProgram() {
+			return errorResult("%s went to another site, which has a dialog open and waits. t.dialog() asks the user for that site, then tells what it says.", before)
+		}
 		return errorResult("%s went to another site, which has a dialog open and waits. browser_dialog asks the user for that site, then tells what it says.", before)
 	}
 	if e.prog != nil {
 		e.prog.web.did(webDone{})
 		e.prog.web.dialog = &h.dialog
 	}
-	return Result{Text: fmt.Sprintf("%s opened a dialog and waits for the answer: %s.\n%s", before, h.dialog, howToAnswer)}
+	return Result{Text: fmt.Sprintf("%s opened a dialog and waits for the answer: %s.\n%s", before, h.dialog, e.howToAnswer())}
 }
 
 // unseenNote tells of the dialogs Chrome answered by itself.
@@ -270,6 +289,9 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 	}
 	if d == nil {
 		webDialogs.Delete(id)
+		if e.inProgram() {
+			return errorResult("No dialog is open in tab %d now; t.read() shows its page.", id)
+		}
 		return errorResult("No dialog is open in tab %d now; browser_read shows its page.", id)
 	}
 	if e.prog != nil {
@@ -280,13 +302,13 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 	if !told {
 		rememberDialog(&dialogError{tab: id, dialog: *d, session: session})
 		if a.Action != "" {
-			return errorResult("Nothing was pressed: this dialog is not one you have seen. It is %s. %s", d, howToAnswer)
+			return errorResult("Nothing was pressed: this dialog is not one you have seen. It is %s. %s", d, e.howToAnswer())
 		}
 	}
 	button := d.dismiss
 	switch strings.ToLower(strings.TrimSpace(a.Action)) {
 	case "": // to look only
-		return Result{Text: fmt.Sprintf("Tab %d has a dialog open: %s.\n%s", id, d, howToAnswer)}
+		return Result{Text: fmt.Sprintf("Tab %d has a dialog open: %s.\n%s", id, d, e.howToAnswer())}
 	case "accept":
 		button = d.accept
 		// What the click was agreed to for is not asked again; anything else it leads to is.
@@ -333,6 +355,9 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 		}
 		if goes(open, 2*time.Second) {
 			break
+		}
+		if e.inProgram() {
+			return errorResult("%q was pressed, and the dialog still shows: whether the page has the answer is not known. Look again with t.dialog().", button.Label)
 		}
 		return errorResult("%q was pressed, and the dialog still shows: whether the page has the answer is not known. Look again with browser_dialog.", button.Label)
 	}
@@ -447,7 +472,7 @@ func (e *Engine) dialogAnswered(session string, at browser.At, tab browser.TabNo
 				case err != nil && (writes || !gone): // a click is done once its page has gone on
 					return lost("ended with: " + err.Error())
 				case err == nil && writes:
-					done = typed(int(h.step.element), r.Typed, h.step.kind == actSubmit)
+					done = e.typed(int(h.step.element), r.Typed, h.step.kind == actSubmit)
 					done.note, done.in = note+" "+done.note, at
 				case err == nil:
 					done.Acted, went = r.Acted, r.Went

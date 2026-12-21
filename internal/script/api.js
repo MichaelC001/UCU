@@ -151,6 +151,30 @@
   const print = (...values) => {
     if (printed.length <= 16000) printed += values.map(show).join(" ") + "\n";
   };
+  const parseDurationMs = (v) => {
+    if (typeof v === "string") {
+      const m = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|second|seconds)\s*$/i.exec(v);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n >= 0) return m[2].toLowerCase() === "ms" ? n : n * 1000;
+      }
+    } else if (v && typeof v === "object" && !Array.isArray(v)) {
+      const hasMs = "ms" in v;
+      const hasSec = "seconds" in v || "s" in v;
+      if (hasMs && !hasSec && typeof v.ms === "number" && Number.isFinite(v.ms) && v.ms >= 0) return v.ms;
+      if (hasSec && !hasMs) {
+        const sec = "seconds" in v ? v.seconds : v.s;
+        if (typeof sec === "number" && Number.isFinite(sec) && sec >= 0) return sec * 1000;
+      }
+    }
+    throw new TypeError('sleep requires a unit: use sleepMs(500) or sleep("1s") / sleep("500ms")');
+  };
+  const sleepMs = (ms) => {
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+      throw new TypeError("sleepMs(ms) takes milliseconds as a number, e.g. sleepMs(500)");
+    }
+    return ask("sleep", { ms });
+  };
   const timers = [];
   let timerId = 0;
   const g = globalThis;
@@ -162,7 +186,8 @@
     openTab: (url, opts) => tabFor(ask("web.open", { value: String(url), args: opts ?? {} })),
     apps: () => ask("tool", { tool: "list_apps", args: {} }).text,
     tool: (name, args) => ask("tool", { tool: name, args: args ?? {} }),
-    sleep: (ms) => ask("sleep", { ms: +ms || 0 }),
+    sleepMs,
+    sleep: (duration) => ask("sleep", { ms: parseDurationMs(duration) }),
     assert: (ok, message) => { if (!ok) throw new Error("assert: " + (message ?? "the condition does not hold")); },
     help: (about) => print(ask("help", { about: String(about ?? "") })),
     print,
@@ -175,7 +200,14 @@
 
   let end; // how the program's promise settled
   return {
-    run: (program) => { program().then((value) => { end = { value }; }, (error) => { end = { error }; }); },
+    // QuickJS rejects with uncatchable JS_NULL when OOM happens without heap left to allocate
+    // an InternalError; wrapping in try/catch separates that from a script's own `throw null`.
+    run: (program) => {
+      (async () => {
+        try { return await program(); }
+        catch (error) { end = { error }; }
+      })().then((value) => { if (!end) end = { value }; }, (error) => { end = { error: error === null ? new Error("out of memory") : error }; });
+    },
     ended: () => !!end,
     failure: () => end?.error,
     failed: () => !!end && "error" in end,

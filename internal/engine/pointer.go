@@ -31,7 +31,7 @@ func resolvePoint(t target, p pointArgs, required bool) (float64, float64, *plat
 		n = platform.IntoView(t.app.PID, t.win.ID, n)
 		return n.X + n.W/2, n.Y + n.H/2, n, nil
 	case p.Element != 0:
-		n, err := platform.AXInfo(t.app.PID, t.win.ID, int(p.Element))
+		n, err := seeNode(t, int(p.Element))
 		if err != nil {
 			return 0, 0, nil, err
 		}

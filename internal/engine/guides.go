@@ -54,7 +54,7 @@ if (t.click("Delete").dialog) t.accept();
 
 - Target forms: ` + "`\"exact name\"`" + `, ` + "`{role, name, value, nth}`" + ` (name/value accept ` + "`/regex/`" + `; ` + "`nth`" + ` is 0-based), an element from ` + "`elements()`" + `/` + "`rows()`" + `/` + "`find()`" + `, or ` + "`[x, y]`" + ` for screenshot-only elements. Elements are safer than coordinates in moving lists.
 - Returning the text, rows, or values you need at the end of the same program often saves an extra read call.
-- Prefer ` + "`waitFor`" + ` / ` + "`waitGone`" + ` over fixed ` + "`sleep`" + ` when waiting for UI changes. Action targets fail after ~1 s when a loaded page is idle instead of waiting the full 3 s; use ` + "`waitFor`" + ` or ` + "`timeout`" + ` when expecting something to appear.
+- Prefer ` + "`waitFor`" + ` / ` + "`waitGone`" + ` over fixed ` + "`sleepMs(ms)`" + ` (or ` + "`sleep(\"1s\")`" + `) when waiting for UI changes. Action targets fail after ~1 s when a loaded page is idle instead of waiting the full 3 s; use ` + "`waitFor`" + ` or ` + "`timeout`" + ` when expecting something to appear.
 - Ambiguous matches stop and list candidates (when several web elements share a name and only one is actionable, click picks that one).
 - ` + "`rows()`" + ` omits a left sidebar tree by default; pass ` + "`{role: \"outline\"}`" + ` to read it.
 - ` + "`fill`" + `, ` + "`select`" + `, and ` + "`check`" + ` read back to verify.

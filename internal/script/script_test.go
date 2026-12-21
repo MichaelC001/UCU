@@ -99,9 +99,9 @@ func TestFailuresAreTold(t *testing.T) {
 	for source, line := range map[string]int{
 		"\napp('X').click('a')":         2,
 		"\n\nawait app('X').click('a')": 3,
-		"async function main() {\n sleep(1);\n await app('X').click('a')\n}\nmain()":   3,
-		"async function main() {\n await sleep(1);\n undefined.x\n}\nmain(); return 1": 3,
-		"[1].forEach(async n => {\n await sleep(1);\n app('X').click('a') });":         3,
+		"async function main() {\n sleepMs(1);\n await app('X').click('a')\n}\nmain()":   3,
+		"async function main() {\n await sleepMs(1);\n undefined.x\n}\nmain(); return 1": 3,
+		"[1].forEach(async n => {\n await sleepMs(1);\n app('X').click('a') });":         3,
 		"setTimeout(() => {\n app('X').click('a') }, 10)":                              2,
 		"let a = 1;\nlet b = ;": 2,
 		"try { app('X').click('a') } catch {}\nthrow new Error('mine')": 2,
@@ -166,6 +166,62 @@ func TestEndlessConversions(t *testing.T) {
 		cancel()
 		if o.Error == "" || time.Since(start) > 3*time.Second {
 			t.Errorf("%s: %+v after %s", source, o, time.Since(start))
+		}
+	}
+}
+
+// Waiting requires an explicit unit so a model never writes sleep(1) expecting 1 second
+// and silently gets 1 millisecond.
+func TestSleepRequiresExplicitUnit(t *testing.T) {
+	var got []float64
+	serve := func(r Request) Reply {
+		if r.Op == "sleep" {
+			var a struct {
+				MS float64 `json:"ms"`
+			}
+			_ = json.Unmarshal(r.Args, &a)
+			got = append(got, a.MS)
+		}
+		return Reply{}
+	}
+	o := run(t, context.Background(), `
+		sleepMs(250);
+		sleep("500ms");
+		sleep("1.5s");
+		sleep("2 seconds");
+		sleep({ms: 300});
+		sleep({seconds: 2});
+		sleep({s: 0.25});
+	`, "", serve)
+	if o.Error != "" {
+		t.Fatalf("explicit-unit waits failed: %+v", o)
+	}
+	want := []float64{250, 500, 1500, 2000, 300, 2000, 250}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("sleep[%d] = %v ms, want %v ms", i, got[i], want[i])
+		}
+	}
+
+	for _, bad := range []string{
+		`sleep(1)`,
+		`sleep(1000)`,
+		`sleep("1")`,
+		`sleep(-5)`,
+		`sleep({ms: 100, seconds: 1})`,
+		`sleepMs("500")`,
+		`sleepMs(-1)`,
+	} {
+		got = nil
+		o := run(t, context.Background(), bad, "", serve)
+		if o.Error == "" || !strings.Contains(o.Error, "sleepMs") {
+			t.Errorf("%s -> %+v, want error naming sleepMs", bad, o)
+		}
+		if len(got) != 0 {
+			t.Errorf("%s sent sleep request %v instead of failing", bad, got)
 		}
 	}
 }

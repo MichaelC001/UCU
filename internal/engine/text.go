@@ -75,6 +75,9 @@ func (e *Engine) typeText(session string, a typeArgs) (result Result) {
 	unsent := ""
 	if platform.Quiet(t.app.PID) && strings.Contains(a.Text, "\n") {
 		if a.Text = strings.TrimRight(a.Text, "\n"); a.Text == "" {
+			if e.inProgram() {
+				return errorResult("\\n only breaks a line in %s; press(\"Return\") sends the message", t.app.Name)
+			}
 			return errorResult("\\n only breaks a line in %s; press_key Return sends the message", t.app.Name)
 		}
 		a.Text = strings.ReplaceAll(a.Text, "\n", lineSeparator)

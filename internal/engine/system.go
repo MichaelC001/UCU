@@ -335,7 +335,11 @@ func (e *Engine) invokeMenu(session string, a menuArgs) Result {
 			}
 		}
 		if errors.Is(err, platform.ErrMenuDisabled) {
-			err = fmt.Errorf("menu item is disabled for this window (it may not apply to what is selected); foreground=true brings the app forward and tries again")
+			if e.inProgram() {
+				err = fmt.Errorf("menu item is disabled for this window (it may not apply to what is selected); {foreground: true} brings the app forward and tries again")
+			} else {
+				err = fmt.Errorf("menu item is disabled for this window (it may not apply to what is selected); foreground=true brings the app forward and tries again")
+			}
 		}
 	}
 	took, err := performed(err)

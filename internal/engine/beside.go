@@ -58,9 +58,15 @@ func (e *Engine) takeFront(t target, a *appArgs, need focusNeed) (note string, e
 	}
 	why := fmt.Sprintf("the user is in another window of this browser. %s would put window %d in front of it, so nothing was done", need.what, t.win.ID)
 	if need.web != "" && e.Browser.Has(t.app.PID) {
+		if e.inProgram() {
+			return "", fmt.Errorf("%s. Use tab(...) (tabs() lists the tabs): it works in the tab itself and leaves the windows alone. If it cannot do this, pass {foreground: true}, which waits for the user to pause", why)
+		}
 		return "", fmt.Errorf("%s. Use %s: it works in the tab itself and leaves the windows alone (browser_tabs lists the tabs). If it cannot do this, pass foreground=true, which waits for the user to pause", why, need.web)
 	}
 	if err := yieldToUser(t.app.PID, t.app.Name); err != nil {
+		if e.inProgram() {
+			return "", fmt.Errorf("%s. Wait until they pause, then pass {foreground: true}", why)
+		}
 		return "", fmt.Errorf("%s. Wait until they pause, then pass foreground=true", why)
 	}
 	a.Foreground = true

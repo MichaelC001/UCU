@@ -107,6 +107,9 @@ func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
 		for _, t := range tabs {
 			if t.Focused {
 				if t.Origin == "" || e.siteRefused(session, t.Origin) {
+					if e.inProgram() {
+						return 0, errors.New("the active tab is not on an allowed web page; tabs() lists open tabs")
+					}
 					return 0, errors.New("the active tab is not on an allowed web page; browser_tabs lists open tabs")
 				}
 				if _, err := e.approveFound(session, t.Origin); err != nil {
@@ -114,6 +117,9 @@ func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
 				}
 				return t.ID, nil
 			}
+		}
+		if e.inProgram() {
+			return 0, errors.New("no active web tab found; tabs() lists open tabs")
 		}
 		return 0, errors.New("no active web tab found; browser_tabs lists open tabs")
 	}
@@ -155,6 +161,9 @@ func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
 				}
 			}
 		}
+	}
+	if e.inProgram() {
+		return 0, fmt.Errorf("no open tab matches %q; tabs() lists open tabs and openTab(url) opens a URL", name)
 	}
 	return 0, fmt.Errorf("no open tab matches %q; browser_tabs lists open tabs and browser_open opens a URL", name)
 }
@@ -433,6 +442,13 @@ func (e *Engine) begun(err error) {
 // webInstead is said where the page tools come to their end.
 const webInstead = " The window is another way: browser_show shows the tab in its window, where click, type_text and the other app tools work, in embedded pages too."
 
+func (e *Engine) webInstead() string {
+	if e.inProgram() {
+		return " The window is another way: t.window() shows the tab in its window, where click, type and the other app methods work, in embedded pages too."
+	}
+	return webInstead
+}
+
 // webFailed is the result for a page command that failed, with what may help.
 func (e *Engine) webFailed(err error) Result {
 	var open *dialogError
@@ -445,16 +461,20 @@ func (e *Engine) webFailed(err error) Result {
 		if e.prog != nil && !open.elsewhere {
 			e.prog.web.dialog = &open.dialog
 		}
-		return errorResult("Nothing was done: %v", open)
+		return errorResult("Nothing was done: %s", open.errorFor(e.inProgram()))
+	}
+	forceFlag := "force=true"
+	if e.inProgram() {
+		forceFlag = "{force: true}"
 	}
 	text := err.Error()
 	switch browser.Code(err) {
 	case "covered":
-		text += ". It may be something to close or answer first. If it is not in the way after all, force=true clicks regardless."
+		text += ". It may be something to close or answer first. If it is not in the way after all, " + forceFlag + " clicks regardless."
 	case "hidden", "disabled":
-		text += ". Another step may have to come first; read the page again. force=true clicks regardless."
+		text += ". Another step may have to come first; read the page again. " + forceFlag + " clicks regardless."
 	case "not_editable", "failed", "no_result":
-		text += "." + webInstead
+		text += "." + e.webInstead()
 	case browser.Changed:
 		text += ". Nothing was done; read the page again."
 	case "turned":
@@ -620,20 +640,20 @@ func (e *Engine) webType(session string, a webTypeArgs) Result {
 			settle = e.webSettle(120, 80)
 		}
 		r, err := web.Type(at, int(a.Element), a.Text, a.Submit, settle, e.tabGroup(session))
-		return typed(int(a.Element), r, a.Submit), err
+		return e.typed(int(a.Element), r, a.Submit), err
 	}})
 }
 
 // typed is what writing into a field came to: it took when the field holds the text and, if
 // Return was to be pressed after, that was.
-func typed(element int, r browser.Typed, submit bool) webDone {
-	note, failed := typedNote(element, r, submit)
+func (e *Engine) typed(element int, r browser.Typed, submit bool) webDone {
+	note, failed := e.typedNote(element, r, submit)
 	return webDone{Acted: r.Acted, note: note, failed: failed, took: r.Same && !r.Replaced && (r.Submitted || !submit), typed: true}
 }
 
 // typedNote says what a field read back as. It failed when the page left it as it was, or did
 // not get the Return it was to get.
-func typedNote(element int, r browser.Typed, submit bool) (note string, failed bool) {
+func (e *Engine) typedNote(element int, r browser.Typed, submit bool) (note string, failed bool) {
 	switch {
 	case r.Replaced:
 		note, failed = fmt.Sprintf("The page put another field in place of element %d once it was written to: what that holds is not known. Read the page.", element), true
@@ -648,7 +668,7 @@ func typedNote(element int, r browser.Typed, submit bool) (note string, failed b
 		if form := valueForms[r.Kind]; form != "" {
 			note += " Such a field takes " + form + "."
 		} else {
-			note += webInstead
+			note += e.webInstead()
 		}
 	default:
 		note = fmt.Sprintf("Element %d now reads %q, not exactly what was written; the page may write it its own way.", element, clip(r.Holds, 80))

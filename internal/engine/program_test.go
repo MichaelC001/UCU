@@ -12,6 +12,7 @@ import (
 
 	"ucu/internal/control"
 	"ucu/internal/journal"
+	"ucu/internal/platform"
 	"ucu/internal/script"
 )
 
@@ -165,7 +166,7 @@ func TestAWaitEndsWhenTheAppIsShutOff(t *testing.T) {
 		}
 	}
 	for name, wait := range map[string]func(*Engine) Result{
-		"a program's sleep": func(e *Engine) Result { return runProgram(e, `tool("probe"); sleep(8000)`) },
+		"a program's sleep": func(e *Engine) Result { return runProgram(e, `tool("probe"); sleepMs(8000)`) },
 		"wait_for": func(e *Engine) Result {
 			e.using.Store(&appUse{"s", "desktop", "the screen"})
 			return e.waitFor("s", waitArgs{appArgs: appArgs{App: "no such app"}, Text: "x", Timeout: 8})
@@ -262,7 +263,7 @@ func TestConcurrentProgramStore(t *testing.T) {
 	probing(t, func(*Engine, int) Result { close(started); return Result{Text: "ok"} })
 	finished := make(chan Result, 1)
 	go func() {
-		finished <- runProgram(e.For(context.Background(), true), "store.first=1; tool('probe'); sleep(350)")
+		finished <- runProgram(e.For(context.Background(), true), "store.first=1; tool('probe'); sleepMs(350)")
 	}()
 	select {
 	case <-started:
@@ -272,4 +273,86 @@ func TestConcurrentProgramStore(t *testing.T) {
 	tells(t, runProgram(e.For(context.Background(), true), "store.second=2"), false, "Done")
 	tells(t, <-finished, false, "Done")
 	tells(t, runProgram(e, "return store.first+store.second"), false, "Returned: 3")
+}
+
+// Inside run_script, error hints must name run_script methods and JS option objects rather
+// than standalone MCP tool names (like set_value or browser_tabs), while standalone calls
+// and explicit tool(...) pass-throughs keep standalone tool wording.
+func TestProgramErrorHintsUseScriptAPI(t *testing.T) {
+	popup := platform.Node{ID: 7, Role: "AXPopUpButton", Label: "Start after", Value: "5 minutes", X: 100, Y: 100, W: 80, H: 24}
+	at := target{app: platform.App{PID: 1 << 30, Name: "Fake", BundleID: "test.fake"}, win: platform.Window{ID: 42, W: 400, H: 300}, view: View{Scale: 1}}
+	target0, seeTarget0, seeNodes0, seeNode0, subject0 := targetFor, seeTarget, seeNodes, seeNode, subjectFor
+	t.Cleanup(func() { targetFor, seeTarget, seeNodes, seeNode, subjectFor = target0, seeTarget0, seeNodes0, seeNode0, subject0 })
+	targetFor = func(string, string) (target, error) { return at, nil }
+	seeTarget = func(string, string, bool) (target, error) { return at, nil }
+	seeNodes = func(target) (*platform.Snapshot, error) {
+		return &platform.Snapshot{Nodes: []platform.Node{popup}, W: 400, H: 300}, nil
+	}
+	seeNode = func(_ target, id int) (*platform.Node, error) {
+		if id == popup.ID {
+			n := popup
+			return &n, nil
+		}
+		return nil, errors.New("element gone")
+	}
+	subjectFor = func(how admission, args json.RawMessage) (control.Subject, string, bool, error) {
+		var a struct{ App string }
+		if _ = json.Unmarshal(args, &a); a.App == "Fake" {
+			return control.Subject{ID: "test.fake", Name: "Fake"}, "", true, nil
+		}
+		return subject0(how, args)
+	}
+	e := New(nil)
+
+	// Standalone click on a popup menu suggests set_value and allow_focus_change=true.
+	standalone := e.click("s", clickArgs{appArgs: appArgs{App: "Fake"}, pointArgs: pointArgs{Element: 7}})
+	tells(t, standalone, true, "allow_focus_change=true", "set_value")
+
+	// Inside run_script, a.click on a popup menu suggests select(target, option) and {allow_focus_change: true}.
+	inProg := runProgram(e, `app("Fake").click({role: "popup"})`)
+	tells(t, inProg, true, "{allow_focus_change: true}", "select(target, option)")
+	if strings.Contains(inProg.Text, "set_value") {
+		t.Errorf("run_script popup error still mentioned set_value: %s", inProg.Text)
+	}
+
+	// Explicit tool("click", ...) inside run_script keeps standalone tool hints.
+	viaTool := runProgram(e, `tool("click", {app: "Fake", element: 7})`)
+	tells(t, viaTool, true, "allow_focus_change=true", "set_value")
+
+	// Lower-level helper error adaptation for run_script.
+	cases := []struct {
+		in, want, forbid string
+	}{
+		{
+			`TextEdit is not running. open_app("TextEdit") starts it in the background and reads its window as get_app_state does; for a task that is clear go on with run_script right away, beginning with const a = open("TextEdit")`,
+			`open("TextEdit") starts it in the background`, "open_app",
+		},
+		{
+			`Notes has no window matching "Foo"; use list_windows`,
+			`windows() lists them`, "list_windows",
+		},
+		{
+			`date failed; fill in its parts one by one with set_value on each`,
+			`with fill on each`, "set_value",
+		},
+		{
+			`there is no tab 9 known; browser_tabs lists the tabs`,
+			`tabs() lists the tabs`, "browser_tabs",
+		},
+		{
+			`keys need it in front; pass foreground=true once they pause`,
+			`pass {foreground: true}`, "foreground=true",
+		},
+	}
+	for _, tc := range cases {
+		got := adaptProgramError(tc.in)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.forbid) {
+			t.Errorf("adaptProgramError(%q) = %q, want %q without %q", tc.in, got, tc.want, tc.forbid)
+		}
+	}
+
+	// help("sleep") resolves to the sleepMs documentation.
+	if h := programHelp("sleep"); !strings.Contains(h, "sleepMs(ms)") {
+		t.Errorf("help(\"sleep\") = %q, want sleepMs(ms)", h)
+	}
 }

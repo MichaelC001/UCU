@@ -28,7 +28,11 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 		err = fmt.Errorf("%s is disabled, so nothing was written", describeTarget(n, t))
 	}
 	if err == nil && secret(n) && (e.prog == nil || !platform.AXTakesWhole(t.app.PID, t.win.ID, n.ID)) {
-		err = fmt.Errorf("a password field accepts a value written directly and may stay empty, so nothing was written; use type_text")
+		if e.inProgram() {
+			err = fmt.Errorf("a password field accepts a value written directly and may stay empty, so nothing was written; use type(text, target)")
+		} else {
+			err = fmt.Errorf("a password field accepts a value written directly and may stay empty, so nothing was written; use type_text")
+		}
 	}
 	if err != nil {
 		return errorResult("%v", err)

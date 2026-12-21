@@ -46,6 +46,9 @@ func (e *Engine) click(session string, a clickArgs) Result {
 	if opening {
 		if err := e.focusGate(a.AllowFocusChange, "this click opens a menu, which"); err != nil {
 			if !a.AllowFocusChange && node != nil && node.Role == "AXPopUpButton" {
+				if e.inProgram() {
+					return errorResult("%v. For a drop-down list, select(target, option) may do it in one step", err)
+				}
 				return errorResult("%v. For a drop-down list, set_value with the option's name may do it in one step", err)
 			}
 			return errorResult("%v", err)

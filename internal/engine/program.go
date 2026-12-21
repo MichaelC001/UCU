@@ -57,6 +57,7 @@ type program struct {
 	seen         *observation
 	quiet        bool // skip before/after reads on a step the program checks itself
 	chooseOption bool // set_value selects an option by name (platform.AXChoose)
+	inTool       bool // inside explicit tool(name, args), where standalone tool syntax applies
 	// The last listing may have been read while the previous action was settling.
 	readNow  listing
 	readAt   time.Time
@@ -384,10 +385,14 @@ func (p *program) part(tool string, args map[string]any, what string) (called, e
 		r = errorResult("%s. See what came of it before going on", r.Partial)
 	}
 	if r.IsError {
-		if what != "" && (p.acted || !beginsToAct[tool]) {
-			p.done = append(p.done, doneStep{line: p.line, what: what, seen: true, cut: clip(strings.TrimSpace(r.Text), 200)})
+		text := r.Text
+		if !p.inTool {
+			text = adaptProgramError(text)
 		}
-		return called{}, errors.New(r.Text)
+		if what != "" && (p.acted || !beginsToAct[tool]) {
+			p.done = append(p.done, doneStep{line: p.line, what: what, seen: true, cut: clip(strings.TrimSpace(text), 200)})
+		}
+		return called{}, errors.New(text)
 	}
 	if want, _ := args["screenshot"].(bool); want {
 		for _, img := range r.Images {
@@ -540,6 +545,38 @@ func (p *program) window(e *Engine, failed bool) string {
 	}
 	p.shots = append(p.shots, r.Images...)
 	return r.Text
+}
+
+// inProgram reports whether the engine is executing a run_script helper method (not an
+// explicit tool(name, args) pass-through), so error hints name run_script methods instead
+// of standalone MCP tools.
+func (e *Engine) inProgram() bool { return e != nil && e.prog != nil && !e.prog.inTool }
+
+// adaptProgramError rewrites standalone tool hints produced by lower-level helpers (which
+// do not hold *Engine) into their run_script equivalents.
+func adaptProgramError(msg string) string {
+	// resolveApp's "not running" hint recommends open_app/run_script for standalone calls;
+	// inside run_script, open("Name") starts the app directly.
+	if i := strings.Index(msg, ". open_app("); i >= 0 {
+		if end := strings.Index(msg[i+len(". open_app("):], ")"); end >= 0 {
+			spec := msg[i+len(". open_app(") : i+len(". open_app(")+end]
+			return msg[:i] + "; open(" + spec + ") starts it in the background"
+		}
+	}
+	repl := strings.NewReplacer(
+		"; open_app starts it. get_app_state takes a window's title too.", "; open(name) starts it.",
+		"; open_app or a menu command can show one)", "; open(name) or menu(...) can show one)",
+		"; use list_windows", "; windows() lists them",
+		"; fill in its parts one by one with set_value on each", "; fill in its parts one by one with fill on each",
+		"gets them from press_key", "gets them from press",
+		"; browser_tabs lists the tabs there are now", "; tabs() lists the tabs there are now",
+		"; browser_tabs lists the tabs", "; tabs() lists the tabs",
+		"pass foreground=true", "pass {foreground: true}",
+		"with foreground=true", "with {foreground: true}",
+		"use foreground=true", "use {foreground: true}",
+		"or foreground=true", "or {foreground: true}",
+	)
+	return repl.Replace(msg)
 }
 
 // sleep waits, unless the program has to end.

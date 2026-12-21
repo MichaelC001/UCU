@@ -21,6 +21,9 @@ const menuAutoClose = 20 * time.Second
 // waits until the user pauses typing or moving the mouse.
 func (e *Engine) focusGate(allowed bool, what string) error {
 	if !allowed {
+		if e.inProgram() {
+			return errors.New(what + " takes keyboard focus while it is open; pass {allow_focus_change: true} to proceed")
+		}
 		return errors.New(what + " takes keyboard focus while it is open; pass allow_focus_change=true to proceed")
 	}
 	return e.waitUserIdle()

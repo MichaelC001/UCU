@@ -199,6 +199,9 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 		return errorResult("drag start: %v", err)
 	}
 	if !src.win.Onscreen || platform.AXWindowMinimized(src.app.PID, src.win.ID) {
+		if e.inProgram() {
+			return errorResult("drag start: window %d of %s is minimized or off-screen; restore it first with manage(\"unminimize\")", src.win.ID, src.app.Name)
+		}
 		return errorResult("drag start: window %d of %s is minimized or off-screen; restore it first with manage_window", src.win.ID, src.app.Name)
 	}
 	x1, y1, fromNode, err := resolvePoint(src, pointArgs{Element: a.FromElement, Target: a.FromTarget, X: a.FromX, Y: a.FromY}, false)
@@ -265,6 +268,9 @@ func (e *Engine) crossDrag(session string, a dragArgs) Result {
 			return errorResult("drag end: %v", err)
 		}
 		if !dst.win.Onscreen || platform.AXWindowMinimized(dst.app.PID, dst.win.ID) {
+			if e.inProgram() {
+				return errorResult("drag end: window %d of %s is minimized or off-screen; restore it first with manage(\"unminimize\")", dst.win.ID, dst.app.Name)
+			}
 			return errorResult("drag end: window %d of %s is minimized or off-screen; restore it first with manage_window", dst.win.ID, dst.app.Name)
 		}
 		x2, y2, toNode, err = resolvePoint(dst, pointArgs{Element: a.ToElement, Target: a.ToTarget, X: a.ToX, Y: a.ToY}, false)
