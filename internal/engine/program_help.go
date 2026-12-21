@@ -7,24 +7,13 @@ import (
 	"ucu/internal/platform"
 )
 
-// programDescription is read by the agent at every turn, so it holds what most programs
-// need; the rest is in help().
-const programDescription = `Work an app with a short JavaScript program in ONE call: many steps with loops, conditions, waits and checks. Back comes what it returns or prints, and what changed in the window.
-It suits all steps that are clear: a form, the same for each row or file, settings, checking the result. Reading a list, filling in what it says, checking the result with an assert and then saving or sending fit in one program, which saves turns. Forty steps can take half a minute: one long wait is enough. get_app_state shows a window you do not know yet; pictures and unfamiliar screens are easier step by step with the other tools. If a program stops, go on from there, in the same or another way.
-const a = app("Stock", "New item");  // app(name, window?); open("Stock") starts it
-for (const [name, unit] of [["Jam", "box"], ["Oats", "bag"]]) {
-  a.fill({role: "textfield", name: "Item"}, name);
-  a.select("Unit", unit);
-  a.click("Add");
-}
-a.waitFor("2 items");
-const jams = a.rows().filter(r => /jam/i.test(r.cells[0]));
-jams.forEach((r, i) => a.click(r, i ? {modifiers: "` + sk + `"} : {}));  // selects them all, wherever in a row it clicks
-a.press("` + sk + `+c");  // or "Tab Tab Return"
-return jams.map(r => r.cells);
-A web page has the same functions on a tab: const t = tab("sign-up"), by a word of its title or site (tab() is the one the user is looking at), or openTab(url); then t.fill("Email", "a@b.c"), t.rows().filter(...), t.click("Next").
-App functions: elements rows exists find waitFor waitGone click(target, {modifiers, count: 2, button: "right"}) type("text\n", target?) press fill select check scroll drag hover action menu manage windows window ocr screenshot. Global: app open tab openTab tabs apps sleep assert print store tool help.
-A target is "its exact name", {role, name, value, nth} as get_app_state lists them (name, value: also /regex/; nth counts from 0), an element from elements, rows or find, or [x, y] for what only the screenshot shows: lists move, so the element is surer than its x, y. For wording you have not seen, a regex of the part you know works. It is waited for up to 3 s; if several fit, the program stops and lists them. rows() leaves out a sidebar. fill, select and check read back what they set. No await. store.x is kept for your next program. Not here: files, network, ask_user, batch. At most 2 minutes, 200 steps. help("drag") prints how one is used, help("tab") the rest on pages.` + platform.ProgramNote
+// programDescription is always loaded in tools/list, so it stays concise; full examples
+// live in the MCP resource ucu://guides/run-script and help().
+const programDescription = `Run a short JavaScript program to complete multiple clear steps (forms, rows, settings, waits, checks) in ONE call. Returns what it returns/prints and what changed. For visual inspection or unfamiliar screens, single tools work better; if a program stops mid-way, continue from there.
+Apps: const a = app("Name", window?) or open("Name"); methods: elements rows exists find waitFor waitGone click type press fill select check scroll drag hover action menu manage windows window ocr screenshot.
+Pages: const t = tab("words" | id?) or openTab(url); same methods plus read goto close accept dismiss dialog window.
+Globals: app open tab openTab tabs apps sleep assert print store tool help.
+Targets: "exact name", {role, name, value, nth} (regex allowed), element object, or [x, y]. Sync (no await); store keeps JSON across runs; limit 2 min / 200 steps. Call help("examples"), help("tab"), or read MCP resource ucu://guides/run-script for full examples.` + platform.ProgramNote
 
 // programHelps is what help() prints, by function.
 var programHelps = map[string]string{
@@ -72,7 +61,13 @@ Embedded pages are part of the page. A click returns {text, opened: [tab numbers
 }
 
 func programHelp(about string) string {
-	if h, ok := programHelps[strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(about), "()"), "a.")]; ok {
+	key := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(about), "()"), "a.")
+	if key == "examples" || key == "guide" || key == "guides" {
+		if g, ok := GuideByURI("ucu://guides/run-script"); ok {
+			return g.Content
+		}
+	}
+	if h, ok := programHelps[key]; ok {
 		return h
 	}
 	names := make([]string, 0, len(programHelps))

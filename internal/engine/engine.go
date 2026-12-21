@@ -72,6 +72,8 @@ type Engine struct {
 	ctx context.Context
 	// prog is the program whose step the call is (program.go), nil for a call of the agent.
 	prog *program
+	// inBatch is set for steps invoked inside batch so single-step nudges do not fire.
+	inBatch bool
 	// lasting is set when the session ends with the agent's connection. The command line's
 	// does not: all its calls share one, from any terminal.
 	lasting bool
@@ -104,6 +106,7 @@ type core struct {
 	rec     atomic.Pointer[recorder] // non-nil while recording
 	hinted  sync.Map                 // session|app -> shown the app's usage note
 	stores  sync.Map                 // session -> json.RawMessage, what its last program kept for the next
+	nudges  *nudgeTracker            // tracks consecutive single-step calls per session
 }
 
 // QuietApps watch for automation and act against it (WeChat logs out and blocks screen
@@ -115,7 +118,7 @@ var QuietApps = []string{"com.tencent.xinWeChat",
 
 // New creates an engine. The agent cursor is on unless UCU_CURSOR=0.
 func New(ctl *control.Controller) *Engine {
-	e := &Engine{core: &core{fg: make(chan struct{}, 1), cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub()}, ctx: context.Background(), lasting: true}
+	e := &Engine{core: &core{fg: make(chan struct{}, 1), cursor: os.Getenv("UCU_CURSOR") != "0", ctl: ctl, Browser: browser.NewHub(), nudges: newNudgeTracker()}, ctx: context.Background(), lasting: true}
 	e.Browser.Name = func(pid int) string { app, _ := platform.AppByPID(pid); return app.Name }
 	e.Browser.DataDir = platform.BrowserDataDir
 	if ctl != nil {
@@ -128,6 +131,11 @@ func New(ctl *control.Controller) *Engine {
 // that its session ends with its connection.
 func (e *Engine) For(ctx context.Context, lasting bool) *Engine {
 	return &Engine{core: e.core, ctx: ctx, lasting: lasting}
+}
+
+// forBatch returns a per-step engine view sharing core while marking calls as part of a batch.
+func (e *Engine) forBatch() *Engine {
+	return &Engine{core: e.core, ctx: e.ctx, lasting: e.lasting, inBatch: true}
 }
 
 // ended tells why a call has to stop where it is: its agent gave it up, the user paused or
@@ -221,6 +229,11 @@ func (e *Engine) Call(session, client, tool string, args json.RawMessage) (r Res
 	r = spec.run(e, session, run)
 	if err := e.shownKept(session, key); err != nil { // it has just loaded
 		r = errorResult("What the window shows is not passed on: %v", err)
+	}
+	if e.prog == nil && !e.inBatch && e.nudges != nil {
+		if tip := e.nudges.note(session, tool, r.IsError); tip != "" {
+			r.Text += tip
+		}
 	}
 	if e.ctx.Err() != nil { // the agent gave the call up, and may not come back to what it opened
 		e.menus.closeOf(session)

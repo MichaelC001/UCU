@@ -23,6 +23,9 @@ func (e *Engine) EndSession(session string) {
 	e.closeSessionTabs(session)
 	e.clients.Delete(session)
 	e.stores.Delete(session)
+	if e.nudges != nil {
+		e.nudges.drop(session)
+	}
 	e.apps.Delete("program:" + session)
 	e.hinted.Range(func(k, _ any) bool {
 		if strings.HasPrefix(k.(string), session+"|") {

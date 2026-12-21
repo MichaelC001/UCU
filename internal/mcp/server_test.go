@@ -77,3 +77,67 @@ func TestInstructionsBeginWithoutAsking(t *testing.T) {
 		}
 	}
 }
+
+func TestResourcesListAndRead(t *testing.T) {
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"test"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"ucu://guides/run-script"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"ucu://guides/missing"}}`,
+	}, "\n") + "\n"
+	var out bytes.Buffer
+	if err := Serve(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("got %d replies, want 4:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"resources":{}`) {
+		t.Fatalf("initialize missing resources capability: %s", lines[0])
+	}
+	var listed struct {
+		Result struct {
+			Resources []engine.Guide `json:"resources"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &listed); err != nil || len(listed.Result.Resources) != len(engine.Guides) {
+		t.Fatalf("resources/list reply: %s", lines[1])
+	}
+	var read struct {
+		Result struct {
+			Contents []struct {
+				URI      string `json:"uri"`
+				MIMEType string `json:"mimeType"`
+				Text     string `json:"text"`
+			} `json:"contents"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &read); err != nil || len(read.Result.Contents) != 1 ||
+		read.Result.Contents[0].URI != "ucu://guides/run-script" || !strings.Contains(read.Result.Contents[0].Text, "app(") {
+		t.Fatalf("resources/read reply: %s", lines[2])
+	}
+	if !strings.Contains(lines[3], `"code":-32002`) {
+		t.Fatalf("missing resource should return -32002: %s", lines[3])
+	}
+}
+
+// Guards against Codex's 40,000-character truncation when it repeats server instructions
+// after every tool description, while ensuring no tools were dropped.
+func TestToolCatalogBudget(t *testing.T) {
+	if len(engine.Tools) != 34 {
+		t.Fatalf("expected all 34 tools preserved, got %d", len(engine.Tools))
+	}
+	raw, err := json.Marshal(engine.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexTotal := len(raw) + len(engine.Tools)*len(instructions)
+	t.Logf("tools JSON = %d chars, instructions = %d chars, Codex combined = %d chars", len(raw), len(instructions), codexTotal)
+	if len(raw) > 20000 {
+		t.Errorf("tools JSON too large: %d chars (want <= 20000)", len(raw))
+	}
+	if codexTotal > 34000 {
+		t.Errorf("Codex combined catalog too close to 40,000-char limit: %d chars", codexTotal)
+	}
+}

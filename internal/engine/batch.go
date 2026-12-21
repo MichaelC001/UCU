@@ -45,6 +45,7 @@ func (e *Engine) batch(session string, a batchArgs) (result Result) {
 	// Of the steps before the last the agent gets a line each: what they changed counts as
 	// unseen, so that the last state lists all the batch did.
 	seen := e.seenBy(session)
+	stepEngine := e.forBatch()
 	for i, s := range a.Steps {
 		args := s.Args
 		if i < len(a.Steps)-1 {
@@ -52,7 +53,7 @@ func (e *Engine) batch(session string, a batchArgs) (result Result) {
 		} else {
 			e.setSeen(session, seen)
 		}
-		last = e.Call(session, client, s.Tool, args)
+		last = stepEngine.Call(session, client, s.Tool, args)
 		if last.log != "" {
 			summarize = true
 		}

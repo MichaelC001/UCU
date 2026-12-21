@@ -8,12 +8,12 @@ Temporary tracking checklist for the 8 improvements. Remove this file before fin
   - Routed Mac native non-password single-line text fields (`AXTextField`, `AXSearchField`, `AXComboBox`) in `set_value` through UTF-16 selection, non-IME unicode key input, and Tab/AXUnfocus commit without pressing Return or activating default buttons.
   - Verified all 5 e2e tests (including UTF-16 surrogate pairs, clearing, and multi-window focus routing) + engine unit tests + Windows cross-vet pass. Pending coordinator's second-model review before merge.
 
-- [ ] **2. Slim tool catalog, on-demand MCP guide resources, and consecutive single-step nudge**
-  - Keep all 34 tools and full capabilities intact; slim verbose tool descriptions and `programDescription` without rigid rules.
-  - Add MCP `resources/list` and `resources/read` serving embedded markdown guides (`run-script`, `gestures`, `browser`, `troubleshooting`) shared with `help()`.
-  - Add per-session consecutive single-step action nudge recommending `run_script` or `batch` (reset on batch/program/60s gap; skipped inside batch/program or on error; cleaned on `EndSession`).
-  - Document the new tool-description and resource structure in `docs/design.md` and `DETAILS.md`.
-  - Verify total tool schema + Codex concatenated size stays comfortably under 40,000 chars and all MCP/engine unit tests pass.
+- [x] **2. Slim tool catalog, on-demand MCP guide resources, and consecutive single-step nudge**
+  - Kept all 34 tools and all parameters intact; reduced tools JSON from 29,903 to 19,993 chars and instructions to 376 chars (Codex combined = 32,777 chars, well under 40,000).
+  - Added MCP `resources/list` and `resources/read` serving 4 embedded guides (`ucu://guides/run-script`, `gestures`, `browser`, `troubleshooting`) shared with `help("examples")`.
+  - Added per-session consecutive single-step action nudge (`nudgeTracker`) recommending `run_script` or `batch` after 2 consecutive single steps and every 3 thereafter (reset on compound calls, 60s gap, or `EndSession`; skipped in batch/script or on error).
+  - Documented the new three-tier tool description structure in `docs/design.md` and `DETAILS.md`.
+  - Verified with `internal/mcp` and `internal/engine` unit tests + Windows cross-vet.
 
 - [ ] **3. Non-blocking cursor flight & optional lossy JPEG screenshot compression**
   - Remove pre-action blocking wait in `moveCursor` (keep cursor appearance, cubic Bezier curve, and tip alignment untouched; defer click ripple to arrival while in flight so visuals stay crisp).
