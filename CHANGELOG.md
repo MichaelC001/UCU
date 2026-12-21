@@ -2,6 +2,28 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.4.7
+
+On Windows, the UCU window offers this version: click to install it.
+
+- Improved clicking in web pages: when several targets share a name, UCU picks the one that can be used; it waits out a loading cover that goes away by itself; and on a page that has settled, it reports a missing target in about a second instead of three.
+- Improved reading web pages: cards and labels made clickable by the page get a number the agent can click, parts of web components are read in the order shown, and an open dialog is marked.
+- Improved reading long pages: by default the agent gets the part near what is shown, with a line on how much is below; the whole page can still be read.
+- Added pictures, real key presses and hover to web pages in a program, and a line on its tabs at the end.
+- Fixed code and rich text editors showing new text while keeping the old.
+- Fixed a form not being sent when the page redrew its button.
+- Fixed pictures of web pages failing when taken in quick succession.
+
+Windows 版会在 UCU 窗口里提醒这个新版，点一下就能安装。
+
+- 提升了网页点击：几个目标同名时，UCU 会挑能用的那个；会等自己消失的加载遮罩过去再点；页面已经静止时，找不到目标约一秒就报告，不再等三秒。
+- 提升了网页读取：网页自己做成可点的卡片和标签也有编号，智能体能点到；网页组件里的内容按显示顺序读；打开着的弹窗会标出来。
+- 提升了长网页的读取：默认给看得见的部分附近，并说明下面还有多少；仍然可以读全页。
+- 添加了小程序里对网页截图、按真实按键和悬停，小程序结束时附一行标签页的情况。
+- 修复了代码编辑器和富文本编辑器显示了新内容、里面仍是旧内容的问题。
+- 修复了网页重画提交按钮后表单发不出去的问题。
+- 修复了连续给网页截图时失败的问题。
+
 ## 0.4.6
 
 On Windows, the UCU window offers this version: click to install it.
