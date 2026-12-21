@@ -33,6 +33,19 @@ type Config struct {
 	// A site's decision can cover its whole domain (sites.go).
 	Allow []string `json:"allow,omitempty"` // "*" allows everything: every app, the entire screen, all window titles and every site
 	Deny  []string `json:"deny,omitempty"`  // wins over every allowance
+	// Optional screenshot encoding defaults for returned images (OCR always uses lossless PNG).
+	ScreenshotFormat  string `json:"screenshot_format,omitempty"`  // "", "png", "jpeg", "auto"
+	ScreenshotQuality int    `json:"screenshot_quality,omitempty"` // 1-100, default 85
+}
+
+// ScreenshotOptions returns the configured default screenshot format and JPEG quality.
+func (c *Controller) ScreenshotOptions() (string, int) {
+	if c == nil {
+		return "", 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.ScreenshotFormat, c.cfg.ScreenshotQuality
 }
 
 // shortcuts are the pause shortcut choices shown in the menu bar. Windows has Win in

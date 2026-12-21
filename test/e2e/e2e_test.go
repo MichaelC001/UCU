@@ -362,6 +362,37 @@ func TestMCP(t *testing.T) {
 	}
 }
 
+// TestMCPJPEGAndOCR verifies optional lossy JPEG screenshot output over MCP while
+// ensuring local OCR still runs on the lossless capture.
+func TestMCPJPEGAndOCR(t *testing.T) {
+	_, pid, _ := launchNotes(t)
+	mcp := startMCP(t, "e2e-jpg")
+	pngRes := mcp.call(t, "get_app_state", map[string]any{"app": strconv.Itoa(pid), "screenshot_format": "png"})
+	jpgRes := mcp.call(t, "get_app_state", map[string]any{"app": strconv.Itoa(pid), "screenshot_format": "jpeg", "screenshot_quality": 85, "ocr": true})
+	pngContent := pngRes["content"].([]any)
+	jpgContent := jpgRes["content"].([]any)
+	if len(jpgContent) != 2 || jpgRes["isError"] == true {
+		t.Fatalf("unexpected jpeg result: %v", jpgRes)
+	}
+	pngImg := pngContent[1].(map[string]any)
+	jpgImg := jpgContent[1].(map[string]any)
+	if pngImg["mimeType"] != "image/png" {
+		t.Fatalf("expected image/png, got %v", pngImg["mimeType"])
+	}
+	if jpgImg["mimeType"] != "image/jpeg" {
+		t.Fatalf("expected image/jpeg, got %v", jpgImg["mimeType"])
+	}
+	pngLen := len(pngImg["data"].(string))
+	jpgLen := len(jpgImg["data"].(string))
+	t.Logf("MCP screenshot base64 size: PNG=%d, JPEG(q85)=%d (%.1f%%)", pngLen, jpgLen, 100*float64(jpgLen)/float64(pngLen))
+	if jpgLen >= pngLen {
+		t.Fatalf("expected JPEG (%d) smaller than PNG (%d)", jpgLen, pngLen)
+	}
+	if text := jpgContent[0].(map[string]any)["text"].(string); !strings.Contains(text, "Add") {
+		t.Fatalf("OCR/state text missing expected label: %s", text)
+	}
+}
+
 func TestAppendBeyondListing(t *testing.T) {
 	state, pid, _ := launchNotes(t)
 	app := strconv.Itoa(pid)

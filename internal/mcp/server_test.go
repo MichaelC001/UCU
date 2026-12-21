@@ -141,3 +141,13 @@ func TestToolCatalogBudget(t *testing.T) {
 		t.Errorf("Codex combined catalog too close to 40,000-char limit: %d chars", codexTotal)
 	}
 }
+
+func TestToolResultImageMIME(t *testing.T) {
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	jpgBytes := []byte{0xFF, 0xD8, 0xFF, 0xE0}
+	res := toolResult(engine.Result{Text: "ok", Images: [][]byte{pngBytes, jpgBytes}})
+	content := res["content"].([]map[string]any)
+	if content[1]["mimeType"] != "image/png" || content[2]["mimeType"] != "image/jpeg" {
+		t.Fatalf("unexpected MIME types: %v, %v", content[1]["mimeType"], content[2]["mimeType"])
+	}
+}

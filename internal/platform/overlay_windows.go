@@ -77,6 +77,7 @@ type cursorWin struct {
 	rippleAt            vec // global pixels
 	rippleStart         float64
 	rippling, rippleNew bool
+	pendingClick        bool
 	orderUntil, ordered float64
 	cv                  canvas
 	dib, dc             uintptr
@@ -209,8 +210,12 @@ func cursorFor(session string) *cursorWin {
 func OverlayStart() { overlayDo(func() {}) }
 
 // OverlayMove glides a session's cursor to a global point, stacked right above window
-// wid (0: above all windows), and blocks until it lands (or the timeout passes).
+// wid (0: above all windows). When timeoutMS <= 0 it returns immediately without waiting.
 func OverlayMove(session string, x, y float64, timeoutMS int, wid uint32) bool {
+	if timeoutMS <= 0 {
+		overlayDo(func() { cursorFor(session).flyTo(vec{x, y}, hwnd(wid), nil, nowSecs()) })
+		return true
+	}
 	arrived := make(chan struct{})
 	overlayDo(func() { cursorFor(session).flyTo(vec{x, y}, hwnd(wid), arrived, nowSecs()) })
 	select {
@@ -290,7 +295,7 @@ func scaleAt(p vec) float64 {
 
 func (c *cursorWin) flyTo(target vec, wid hwnd, arrived chan struct{}, now float64) {
 	c.signalArrival() // a superseded waiter
-	c.arrival, c.lastActivity, c.target, c.alphaTarget, c.ending = arrived, now, wid, 1, false
+	c.arrival, c.lastActivity, c.target, c.alphaTarget, c.ending, c.pendingClick = arrived, now, wid, 1, false, false
 	if wid != 0 && (!wid.valid() || wid.iconic() || wid.cloaked()) {
 		c.hide() // minimized, closed or on another desktop: no cursor to see
 		c.signalArrival()
@@ -311,8 +316,13 @@ func (c *cursorWin) flyTo(target vec, wid hwnd, arrived chan struct{}, now float
 }
 
 func (c *cursorWin) click(now float64) {
+	c.lastActivity = now
+	if c.m.flying && !c.m.landed {
+		c.pendingClick = true
+		return
+	}
 	c.m.click()
-	c.rippleNew, c.lastActivity = true, now
+	c.rippleNew = true
 }
 
 func (c *cursorWin) fail(now float64) {
@@ -369,6 +379,11 @@ func (c *cursorWin) step(dt, now float64) bool {
 	c.m.step(dt, now)
 	if c.m.landed {
 		c.signalArrival()
+		if c.pendingClick {
+			c.pendingClick = false
+			c.m.click()
+			c.rippleNew = true
+		}
 	}
 	if c.m.flying {
 		c.lastActivity = now

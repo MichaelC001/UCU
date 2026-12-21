@@ -14,7 +14,7 @@ import (
 // zoom returns a region of the window at full display resolution, to read small text.
 // region is [x, y, width, height] in the normal screenshot's pixels; actions keep using
 // those coordinates.
-func (e *Engine) zoom(t target, region []float64) Result {
+func (e *Engine) zoom(t target, region []float64, imgFormat string, imgQuality int) Result {
 	if len(region) != 4 || region[2] <= 0 || region[3] <= 0 {
 		return errorResult("zoom needs [x, y, width, height] in screenshot pixels")
 	}
@@ -57,7 +57,7 @@ func (e *Engine) zoom(t target, region []float64) Result {
 	return Result{
 		Text: fmt.Sprintf("Zoomed into %s window %d: region (%.0f,%.0f) %.0fx%.0f of the screenshot, shown %.1fx larger. "+
 			"Actions still take the normal screenshot's coordinates.", t.app.Name, t.win.ID, region[0], region[1], region[2], region[3], shown),
-		Images: [][]byte{buf.Bytes()},
+		Images: [][]byte{e.encodeOutputImage(buf.Bytes(), imgFormat, imgQuality)},
 	}
 }
 

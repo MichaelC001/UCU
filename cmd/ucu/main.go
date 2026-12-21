@@ -219,7 +219,7 @@ func runScript(args []string) int {
 
 // saveImage writes a screenshot under the temp dir, named by tool and process so calls
 // running at the same time keep their own; screenshots older than an hour are removed.
-func saveImage(tool string, i int, png []byte) (string, error) {
+func saveImage(tool string, i int, img []byte) (string, error) {
 	dir := filepath.Join(os.TempDir(), "ucu")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -231,12 +231,13 @@ func saveImage(tool string, i int, png []byte) (string, error) {
 			}
 		}
 	}
-	name := fmt.Sprintf("%s-%d.png", tool, os.Getpid())
+	ext := engine.ImageExt(img)
+	name := fmt.Sprintf("%s-%d%s", tool, os.Getpid(), ext)
 	if i > 0 {
-		name = fmt.Sprintf("%s-%d-%d.png", tool, os.Getpid(), i)
+		name = fmt.Sprintf("%s-%d-%d%s", tool, os.Getpid(), i, ext)
 	}
 	path := filepath.Join(dir, name)
-	return path, os.WriteFile(path, png, 0o600)
+	return path, os.WriteFile(path, img, 0o600)
 }
 
 func listTools(asJSON bool) {

@@ -267,7 +267,7 @@ func (r *recorder) save(tool string, args json.RawMessage, m *Mark, res Result) 
 		s.Outcome = "uncertain"
 	}
 	if len(res.Images) > 0 {
-		s.Image = fmt.Sprintf("step-%03d.png", r.n)
+		s.Image = fmt.Sprintf("step-%03d%s", r.n, ImageExt(res.Images[0]))
 		r.keep(os.WriteFile(filepath.Join(r.dir, s.Image), res.Images[0], 0o600))
 	}
 	b, _ := json.Marshal(s)

@@ -22,3 +22,21 @@ func CaptureWindow(wid uint32, width, height int) ([]byte, error) {
 	defer C.free(unsafe.Pointer(buf))
 	return C.GoBytes(unsafe.Pointer(buf), n), nil
 }
+
+// EncodeJPEG re-encodes a lossless PNG screenshot into JPEG at quality (1-100, default 85).
+func EncodeJPEG(pngBytes []byte, quality int) ([]byte, error) {
+	if len(pngBytes) == 0 {
+		return nil, nil
+	}
+	if quality < 1 || quality > 100 {
+		quality = 85
+	}
+	var n C.int
+	var cerr *C.char
+	buf := C.ucu_encode_jpeg((*C.uchar)(unsafe.Pointer(&pngBytes[0])), C.int(len(pngBytes)), C.int(quality), &n, &cerr)
+	if buf == nil {
+		return nil, takeError(cerr, "JPEG encoding failed")
+	}
+	defer C.free(unsafe.Pointer(buf))
+	return C.GoBytes(unsafe.Pointer(buf), n), nil
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"math"
 	"time"
@@ -205,6 +206,25 @@ func encodePNG(img image.Image) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := png.Encoder{CompressionLevel: png.BestSpeed}
 	if err := enc.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// EncodeJPEG re-encodes a lossless PNG screenshot into JPEG at quality (1-100, default 85).
+func EncodeJPEG(pngBytes []byte, quality int) ([]byte, error) {
+	if len(pngBytes) == 0 {
+		return nil, nil
+	}
+	if quality < 1 || quality > 100 {
+		quality = 85
+	}
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

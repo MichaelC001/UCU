@@ -215,7 +215,7 @@ func toolResult(r engine.Result) map[string]any {
 	content := []map[string]any{{"type": "text", "text": r.Text}}
 	for _, img := range r.Images {
 		content = append(content, map[string]any{
-			"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(img),
+			"type": "image", "mimeType": engine.ImageMIME(img), "data": base64.StdEncoding.EncodeToString(img),
 		})
 	}
 	return map[string]any{"content": content, "isError": r.IsError}

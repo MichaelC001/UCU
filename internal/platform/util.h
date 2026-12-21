@@ -95,6 +95,27 @@ static inline unsigned char *ucu_png_bytes(CGImageRef image, int *out_len, char 
     return buf;
 }
 
+// An image as a JPEG malloc'd for Go, with quality in (0, 1] and its length; NULL with
+// *err set when encoding fails.
+static inline unsigned char *ucu_jpeg_bytes(CGImageRef image, double quality, int *out_len, char **err) {
+    if (quality <= 0.0 || quality > 1.0) quality = 0.85;
+    NSMutableData *jpg = [NSMutableData data];
+    CGImageDestinationRef dest = image ? CGImageDestinationCreateWithData(
+        (__bridge CFMutableDataRef)jpg, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, NULL) : NULL;
+    BOOL ok = NO;
+    if (dest) {
+        NSDictionary *props = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality)};
+        CGImageDestinationAddImage(dest, image, (__bridge CFDictionaryRef)props);
+        ok = CGImageDestinationFinalize(dest);
+        CFRelease(dest);
+    }
+    unsigned char *buf = ok ? (unsigned char *)malloc(jpg.length) : NULL;
+    if (!buf) { ucu_set_err(err, @"JPEG encoding failed"); return NULL; }
+    memcpy(buf, jpg.bytes, jpg.length);
+    *out_len = (int)jpg.length;
+    return buf;
+}
+
 // A PNG from Go decoded, +1 retained, or NULL. The image reads from png's bytes, so it must
 // not outlive the call that was given them.
 static inline CGImageRef ucu_png_image(const unsigned char *png, int len) {

@@ -15,11 +15,11 @@ Temporary tracking checklist for the 8 improvements. Remove this file before fin
   - Documented the new three-tier tool description structure in `docs/design.md` and `DETAILS.md`.
   - Verified with `internal/mcp` and `internal/engine` unit tests + Windows cross-vet.
 
-- [ ] **3. Non-blocking cursor flight & optional lossy JPEG screenshot compression**
-  - Remove pre-action blocking wait in `moveCursor` (keep cursor appearance, cubic Bezier curve, and tip alignment untouched; defer click ripple to arrival while in flight so visuals stay crisp).
-  - Add optional JPEG screenshot compression (`screenshot_format`, `screenshot_quality`, config/env support, `auto` mode), keeping lossless PNG for internal OCR, pixel diffing, password dot detection, and annotation.
-  - Auto-detect image MIME type (`image/jpeg` vs `image/png`) in MCP server and file extension in CLI/recorder.
-  - Verify with targeted unit and e2e tests (including OCR accuracy on lossless source and size reduction on JPEG).
+- [x] **3. Non-blocking cursor flight & optional lossy JPEG screenshot compression**
+  - Removed pre-action blocking wait in `moveCursor` (`timeout_ms = 0` on both macOS and Windows) while keeping cursor appearance, cubic Bezier curve, and tip alignment intact; deferred click ripple to arrival when an action completes while still in flight.
+  - Added optional JPEG screenshot compression (`screenshot_format`, `screenshot_quality`, config/env `UCU_SCREENSHOT_FORMAT`/`UCU_SCREENSHOT_QUALITY`, `auto` mode), preserving lossless PNG for internal OCR, pixel diffing, password dot detection, and annotation.
+  - Auto-detected image MIME type (`image/jpeg` vs `image/png`) in MCP server and file extension in CLI/recorder.
+  - Verified with `internal/engine` (`TestEncodeOutputImage`, PNG 483 KB -> JPEG q85 137 KB), `internal/mcp` (`TestToolResultImageMIME`, `TestToolCatalogBudget`), e2e `TestMCPJPEGAndOCR` & `TestSwiftUI` (also observed ~29% wall-clock speedup on `TestAppKit` steps vs v0.4.6), and `GOOS=windows go vet ./...`.
 
 - [ ] **4. Mac AX background hover (`AXShowAlternateUI`) & Windows unowned tooltip reading**
   - Mac: expose `ShowAlternateUI` in element listings, try `AXShowAlternateUI` (up to 6 ancestors) in `hover` before falling back to foreground real pointer; track previous hovered element and collapse via `AXShowDefaultUI` on next hover or session end; require observed element change to treat background hover as succeeded.

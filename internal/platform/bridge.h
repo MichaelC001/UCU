@@ -47,8 +47,9 @@ int ucu_open_url(const char *url, const char *target, char **err);
 void ucu_set_quiet_apps(const char *json);
 int ucu_ax_quiet(int pid);
 
-// capture.m: one window's picture, PNG encoded.
+// capture.m: one window's picture, PNG encoded, plus optional JPEG transcoding.
 unsigned char *ucu_capture_window(uint32_t wid, int width, int height, int *out_len, char **err);
+unsigned char *ucu_encode_jpeg(const unsigned char *png, int len, int quality, int *out_len, char **err);
 
 // ax_tree.m, ax.m, ax_window.m: accessibility snapshots with ids that stay stable while the
 // element lives, the elements by id or at a point, and window management.

@@ -26,7 +26,7 @@ static const CGPoint kTip = {61.9, 61.9};      // where the tip sits: the fog's 
     BOOL _shown;
     UCUMotion _m;
     double _alpha, _alphaTarget;
-    BOOL _arrived, _ripple;
+    BOOL _arrived, _ripple, _pendingClick;
     dispatch_semaphore_t _arrival;
     CFTimeInterval _lastActivity;
     NSData *_press;            // the press being followed: x, y, t for each point
@@ -97,6 +97,7 @@ static const CGPoint kTip = {61.9, 61.9};      // where the tip sits: the fog's 
     if (_arrival && !_arrived) dispatch_semaphore_signal(_arrival); // superseded waiter
     _arrival = arrival;
     _arrived = NO;
+    _pendingClick = NO;
     _lastActivity = now;
     _wid = wid;
     _alphaTarget = 1;
@@ -119,9 +120,15 @@ static const CGPoint kTip = {61.9, 61.9};      // where the tip sits: the fog's 
 }
 
 - (void)clickAt:(CFTimeInterval)now {
+    _lastActivity = now;
+    if (_m.flying && !_m.landed) {
+        // Non-blocking actions can complete while the cursor is still gliding; play the
+        // press and ripple as the tip lands on the target.
+        _pendingClick = YES;
+        return;
+    }
     ucu_motion_click(&_m);
     _ripple = YES;
-    _lastActivity = now;
 }
 
 - (void)pressAlong:(NSData *)path up:(double)up now:(CFTimeInterval)now {
@@ -182,7 +189,14 @@ static const CGPoint kTip = {61.9, 61.9};      // where the tip sits: the fog's 
         _ordered = now;
     }
     ucu_motion_step(&_m, dt, now);
-    if (_m.landed) [self signalArrival]; // act as the cursor lands, not after it settles
+    if (_m.landed) {
+        [self signalArrival]; // act as the cursor lands, not after it settles
+        if (_pendingClick) {
+            _pendingClick = NO;
+            ucu_motion_click(&_m);
+            _ripple = YES;
+        }
+    }
     if (_m.flying) _lastActivity = now;
     if (!_m.flying && now - _lastActivity > 9) _alphaTarget = 0;
     double rate = dt / (_alphaTarget > _alpha ? 0.18 : 0.5);

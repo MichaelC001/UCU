@@ -128,6 +128,7 @@ internal/
     pick.go                  网页的下拉框和日期框：按键选、填，再核对
     desk / explorer / form / program / chrome / code_windows_test.go  在 Windows 上自己开窗口跑的测试：资源管理器、老式 .NET 窗口、一次写一小段程序、Chrome 的两个窗口、VS Code（见 docs/windows.md）
     zoom.go                  截图局部放大；标注截图用的元素框
+    imagefmt.go              返回给智能体的截图格式（PNG / 有损 JPEG / auto 自动压缩，本机 OCR 与像素对比仍用原图）
     coords.go                截图像素与屏幕坐标换算、截图尺寸规则
   platform/                  只做系统调用，Mac 和 Windows 各一份，函数和类型相同（见 docs/windows.md）
     types.go                 两个系统共用的类型：元素、快照、应用、窗口、显示器、按键、系统弹窗等

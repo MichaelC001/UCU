@@ -256,6 +256,10 @@ void ucu_overlay_start(void) { ucu_on_main(nil, ^{}); }
 int ucu_overlay_move(const char *session, double x, double y, int timeout_ms, uint32_t wid) {
     UCU_POOL;
     NSString *s = ucu_ns(session);
+    if (timeout_ms <= 0) {
+        ucu_on_main(s, ^{ [ucu_cursor_for(s) flyTo:CGPointMake(x, y) window:wid arrival:nil now:CACurrentMediaTime()]; });
+        return 1;
+    }
     dispatch_semaphore_t arrived = dispatch_semaphore_create(0);
     ucu_on_main(s, ^{ [ucu_cursor_for(s) flyTo:CGPointMake(x, y) window:wid arrival:arrived now:CACurrentMediaTime()]; });
     return dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, (int64_t)timeout_ms * NSEC_PER_MSEC)) == 0;

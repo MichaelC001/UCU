@@ -334,14 +334,10 @@ func wordFinished(pid int, deadline time.Time) error {
 var composing = platform.Composing // a variable for tests
 
 // moveCursor glides the session's cursor to a global point, stacked right above window
-// wid, and waits for it to land.
+// wid, asynchronously so actions proceed immediately while the cursor animates.
 func (e *Engine) moveCursor(session string, gx, gy float64, wid uint32) {
 	if e.cursor {
-		wait := 900
-		if e.prog != nil { // a program does not wait for the cursor between its steps
-			wait = 0
-		}
-		platform.OverlayMove(session, gx, gy, wait, wid)
+		platform.OverlayMove(session, gx, gy, 0, wid)
 	}
 }
 

@@ -400,7 +400,7 @@ func (e *Engine) getAppState(session string, a stateArgs) Result {
 		return errorResult("%v", err)
 	}
 	if len(a.Zoom) > 0 {
-		return e.zoom(t, a.Zoom)
+		return e.zoom(t, a.Zoom, a.ScreenshotFormat, a.ScreenshotQuality)
 	}
 	opt := a.optsFor(session, false)
 	opt.scope, opt.overview, opt.annotate = int(a.Scope), a.Overview, a.Annotate

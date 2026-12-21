@@ -13,8 +13,10 @@ import (
 )
 
 type desktopArgs struct {
-	Display    int   `json:"display"`
-	Screenshot *bool `json:"screenshot"`
+	Display           int    `json:"display"`
+	Screenshot        *bool  `json:"screenshot"`
+	ScreenshotFormat  string `json:"screenshot_format"`
+	ScreenshotQuality int    `json:"screenshot_quality"`
 }
 
 // getDesktopState shows one display plus the desktop's own controls: menu bar status
@@ -49,7 +51,7 @@ func (e *Engine) getDesktopState(a desktopArgs) Result {
 		if err != nil {
 			fmt.Fprintf(&b, "\nNo screenshot: %v", err)
 		} else {
-			r.Images, shot = [][]byte{png}, true
+			r.Images, shot = [][]byte{e.encodeOutputImage(png, a.ScreenshotFormat, a.ScreenshotQuality)}, true
 			fmt.Fprintf(&b, "\nScreenshot of display %d: %dx%d px; @x,y below are pixels in it (items on other displays have none).", a.Display, pw, ph)
 		}
 	}

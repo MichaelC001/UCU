@@ -124,3 +124,14 @@ unsigned char *ucu_capture_window(uint32_t wid, int width, int height, int *out_
     CGImageRelease(image);
     return buf;
 }
+
+unsigned char *ucu_encode_jpeg(const unsigned char *png, int len, int quality, int *out_len, char **err) {
+    UCU_POOL;
+    *out_len = 0;
+    CGImageRef image = ucu_png_image(png, len);
+    if (!image) { ucu_set_err(err, @"PNG decoding failed"); return NULL; }
+    if (quality < 1 || quality > 100) quality = 85;
+    unsigned char *buf = ucu_jpeg_bytes(image, (double)quality / 100.0, out_len, err);
+    CGImageRelease(image);
+    return buf;
+}

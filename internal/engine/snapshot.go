@@ -16,9 +16,11 @@ type stateOpts struct {
 	quiet   bool      // nothing is read or sent: the program that acts reads the control back (appArgs.Quiet)
 	actedAt time.Time // when the action was through, where that is less than settleTime before the reading
 	// What the caller is sent.
-	shot     shotMode // the screenshot
-	asked    bool     // the caller asked for it
-	ocr      ocrMode  // text recognized on the screenshot
+	shot       shotMode // the screenshot
+	asked      bool     // the caller asked for it
+	imgFormat  string   // "", "png", "jpeg", "auto"
+	imgQuality int      // 1-100 JPEG quality (default 85)
+	ocr        ocrMode  // text recognized on the screenshot
 	annotate bool     // element boxes and ids drawn on the screenshot
 	scope    int      // only this element's subtree
 	overview bool     // shallow listing with descendant counts
@@ -82,11 +84,13 @@ type stateExtra struct {
 }
 
 type appArgs struct {
-	App              string `json:"app"`
-	Window           string `json:"window"`
-	Screenshot       *bool  `json:"screenshot"`
-	AllowFocusChange bool   `json:"allow_focus_change"`
-	Foreground       bool   `json:"foreground"`
+	App               string `json:"app"`
+	Window            string `json:"window"`
+	Screenshot        *bool  `json:"screenshot"`
+	ScreenshotFormat  string `json:"screenshot_format"`
+	ScreenshotQuality int    `json:"screenshot_quality"`
+	AllowFocusChange  bool   `json:"allow_focus_change"`
+	Foreground        bool   `json:"foreground"`
 }
 
 // opts are the state options of a call whose listing is always a full one.
@@ -96,7 +100,8 @@ func (a appArgs) opts(action bool) stateOpts { return a.optsFor("", action) }
 // what changed since the session last looked. Unless the agent says otherwise, looking at
 // a window sends its screenshot; an action sends it only when the elements show no change.
 func (a appArgs) optsFor(session string, action bool) stateOpts {
-	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session}
+	o := stateOpts{action: action, takesFocus: a.Foreground || a.AllowFocusChange, session: session,
+		imgFormat: a.ScreenshotFormat, imgQuality: a.ScreenshotQuality}
 	if a.Foreground {
 		o.ignored = "The app may have ignored the input, which came from the real pointer and keyboard: check the screenshot, or try another way."
 	}
@@ -422,7 +427,7 @@ func (e *Engine) present(o observation, note string, opt stateOpts) Result {
 		if opt.annotate && o.snap != nil {
 			png = platform.Annotate(png, annotationBoxes(o.snap.Nodes, t.view))
 		}
-		r.Images = [][]byte{png}
+		r.Images = [][]byte{e.encodeOutputImage(png, opt.imgFormat, opt.imgQuality)}
 	}
 	return r
 }
