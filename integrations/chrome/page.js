@@ -24,7 +24,8 @@ export function pointOf(expectOrigin, number) {
     const el = globalThis.__ucu?.byId.get(number);
     if (!el || !el.isConnected) return { error: "stale_element", message: `element ${number} is gone; read the page again` };
     el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-    const rect = el.getBoundingClientRect();
+    // A link that wraps onto two lines is pressed in the larger of its parts, not between them.
+    const rect = [...el.getClientRects()].reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a), el.getBoundingClientRect());
     x = rect.left + rect.width / 2;
     y = rect.top + rect.height / 2;
   }
@@ -82,7 +83,7 @@ export async function clickElement(expectOrigin, number, ask) {
 
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   __ucu.watch();
-  const rect = el.getBoundingClientRect();
+  const rect = [...el.getClientRects()].reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a), el.getBoundingClientRect());
   const point = {
     bubbles: true,
     cancelable: true,
@@ -163,6 +164,15 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
   if (unfit) return unfit;
   secret();
 
+  // An editor that keeps its own text (ProseMirror, Lexical, CodeMirror) takes what is typed
+  // from beforeinput and cancels it, which execCommand does not send (Chrome 154): the page then
+  // showed the new text while the editor kept the old one. It gets the event first, and only
+  // what it leaves to the browser is written by it.
+  const rewrite = () => {
+    getSelection().selectAllChildren(el);
+    const before = new InputEvent("beforeinput", { inputType: text ? "insertText" : "deleteContentBackward", data: text || null, bubbles: true, cancelable: true, composed: true });
+    if (el.dispatchEvent(before)) document.execCommand(text ? "insertText" : "delete", false, text);
+  };
   let picked = text;
   let wanted = null; // the option of a popup
   if (el.tagName === "SELECT") {
@@ -193,8 +203,7 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
     el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   } else if (el.isContentEditable) {
-    getSelection().selectAllChildren(el);
-    document.execCommand(text ? "insertText" : "delete", false, text);
+    rewrite();
   } else {
     return { error: "not_editable", message: `element ${number} does not take text; if it opens a list, click it and then the option` };
   }
@@ -231,6 +240,31 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
     if (wanted) return [...el.selectedOptions].some((option) => option.value === wanted.value && option.text === wanted.text);
     return el.type === "password" ? read() === text : written(read(), picked);
   };
+  // An editor that keeps its own text, as CodeMirror does, takes input only once a pointer
+  // went down in it: before, what was written went nowhere or before what it held. It is pressed
+  // where it shows its own text, not on a link or a button in it, and written to again.
+  if (el.isContentEditable && text && !holdsIt()) {
+    const rect = el.getBoundingClientRect();
+    const own = (hit) => hit && el.contains(hit) && !el.contains(hit.closest('a[href],button,input,select,textarea,[role="button"],[role="link"],[contenteditable="false"]'));
+    const spot = [[0.5, 0.5], [0.95, 0.5], [0.95, 0.9], [0.5, 0.9], [0.05, 0.9], [0.95, 0.1]]
+      .map(([fx, fy]) => [rect.left + rect.width * fx, rect.top + rect.height * fy])
+      .find(([x, y]) => own(document.elementFromPoint(x, y)));
+    if (spot) {
+      const [x, y] = spot;
+      const target = document.elementFromPoint(x, y);
+      const point = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, clientX: x, clientY: y };
+      const pointer = { ...point, pointerId: 1, pointerType: "mouse", isPrimary: true };
+      target.dispatchEvent(new PointerEvent("pointerdown", pointer));
+      target.dispatchEvent(new MouseEvent("mousedown", point));
+      el.focus({ preventScroll: true });
+      target.dispatchEvent(new PointerEvent("pointerup", pointer));
+      target.dispatchEvent(new MouseEvent("mouseup", point));
+      target.dispatchEvent(new MouseEvent("click", point));
+      await pause(25);
+      rewrite();
+      await pause(25);
+    }
+  }
   const result = () => ({ done: true, kind: secret() ? "password" : kind, same: holdsIt(), submitted: false, ...(hidden ? {} : { holds: read(), was }) });
   if (!submit || !holdsIt()) return result();
   const unsent = (why) => (why.error === "stopped" ? why : { ...result(), unsent: why.message });
@@ -384,6 +418,12 @@ export function coverOf(expectOrigin, number, index, at, iframesOnly = false) {
     const spot = (fx, fy) => [rect.left + rect.width * fx, rect.top + rect.height * fy];
     const at = ([fx, fy]) => Object.assign(spot(fx, fy), { part: { x: fx, y: fy } });
     spots = iframesOnly ? [at([0.5, 0.5])] : [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.2, 0.7], [0.8, 0.7]].map(at);
+    // A link that wraps onto two lines is pressed in the middle of the larger of its parts.
+    const parts = [...el.getClientRects()];
+    if (parts.length > 1 && !iframesOnly && rect.width && rect.height) {
+      const big = parts.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a));
+      spots.unshift(at([(big.left + big.width / 2 - rect.left) / rect.width, (big.top + big.height / 2 - rect.top) / rect.height]));
+    }
     edges = iframesOnly ? [] : [[0.5, 0.1], [0.5, 0.9], [0.05, 0.5], [0.95, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]].map(at);
   } else {
     const style = getComputedStyle(el);

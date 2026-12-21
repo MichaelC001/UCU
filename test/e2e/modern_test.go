@@ -112,4 +112,22 @@ func TestModernPage(t *testing.T) {
 		}
 		call(t, "browser_close", map[string]any{"tab_id": openedTab(t, short)})
 	})
+
+	// An editor that takes input only once a pointer went down in it, as CodeMirror does, holds
+	// what was written, not that before what it had; a mention in a rich editor is not clicked.
+	// 0.4.6 said done while the editor still held its old text.
+	t.Run("Editors", func(t *testing.T) {
+		out := program(t, pageURL("127.0.0.1", "modern", "modern-edit"), `
+			const t = openTab(PAGE);
+			t.fill("代码编辑器", "replaced_new_code");
+			t.fill("富文本编辑器", "新的评论");
+			t.click("提交代码");
+			t.close();`)
+		if ev := reported("modern-edit", "code"); ev == nil || ev["code"] != "replaced_new_code" || ev["rich"] != "新的评论" {
+			t.Errorf("the editors hold what was written: %v\n%s", ev, out)
+		}
+		if reported("modern-edit", "mention") != nil {
+			t.Errorf("the mention in the editor was clicked:\n%s", out)
+		}
+	})
 }
