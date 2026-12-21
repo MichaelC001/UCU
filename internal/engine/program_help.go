@@ -9,11 +9,11 @@ import (
 
 // programDescription is always loaded in tools/list, so it stays concise; full examples
 // live in the MCP resource ucu://guides/run-script and help().
-const programDescription = `Run a short JavaScript program to complete multiple clear steps (forms, rows, settings, waits, checks) in ONE call. Returns what it returns/prints and what changed. For visual inspection or unfamiliar screens, single tools work better; if a program stops mid-way, continue from there.
+const programDescription = `Run a short JavaScript program for multiple clear steps (forms, rows, settings, waits, checks) in ONE call. Return needed text/rows at the end to save a follow-up read. For visual checks or unfamiliar screens, single tools work better; if stopped mid-way, continue from there.
 Apps: const a = app("Name", window?) or open("Name"); methods: elements rows exists find waitFor waitGone click type press fill select check scroll drag hover action menu manage windows window ocr screenshot.
 Pages: const t = tab("words" | id?) or openTab(url); same methods plus read goto close accept dismiss dialog window.
 Globals: app open tab openTab tabs apps sleep assert print store tool help.
-Targets: "exact name", {role, name, value, nth} (regex allowed), element object, or [x, y]. Sync (no await); store keeps JSON across runs; limit 2 min / 200 steps. Call help("examples"), help("tab"), or read MCP resource ucu://guides/run-script for full examples.` + platform.ProgramNote
+Targets: "exact name", {role, name, value, nth} (regex allowed), element, or [x, y]. Sync (no await); store keeps JSON across runs; limit 2 min / 200 steps. Full guide: help("examples"), help("tab"), or ucu://guides/run-script.` + platform.ProgramNote
 
 // programHelps is what help() prints, by function.
 var programHelps = map[string]string{
@@ -42,18 +42,21 @@ var programHelps = map[string]string{
 	"manage":     `a.manage("minimize" | "unminimize" | "raise" | "close", …) or ("move", {x, y}), ("resize", {width, height}), in screen ` + platform.ScreenUnit + `.`,
 	"ocr":        `a.ocr() -> the text in the window's picture: [{text, x, y, w, h}], for apps without elements: const t = a.ocr().find(t => t.text.includes("Send")); a.click([t.x, t.y]).`,
 	"screenshot": `a.screenshot() sends you the window's picture with the result (at most 4); the program cannot look at it.`,
-	"tab": `tab(number | "words" | nothing) -> a browser tab that is open: by its number, by words of its title, site or address (the last used of several), or the one the user is looking at. It has elements rows exists find waitFor waitGone click fill select check scroll drag as an app has (waitFor and waitGone wait up to 10 s, as a page may be loading), and:
+	"tab": `tab(number | "words" | nothing) -> a browser tab that is open: by its number, by words of its title, site or address (the last used of several), or the one the user is looking at. It has elements rows exists find waitFor waitGone click fill select check scroll drag press hover screenshot as an app has (waitFor and waitGone wait up to 10 s, as a page may be loading; action targets fail after ~1 s when a loaded page is idle, so pass waitFor or timeout when expecting something to appear), and:
   t.read() -> its text, as browser_read; t.goto(url); t.close(); t.id
-  t.fill(target, text, {submit: true}) presses Return after; t.click(target, {hold: seconds, force: true}).
+  t.press(key, target?) sends real keys to the tab in its own background window without disturbing the user.
+  t.screenshot() attaches the page's screenshot to the result (at most 4); the program itself cannot inspect it.
+  t.hover(target) dispatches pointer hover events to the page; for CSS-only :hover styles use t.window().hover.
+  t.fill(target, text, {submit: true}) presses Return after; t.click(target, {hold: seconds, force: true}). When several elements share a name and only one is actionable, click picks it; transient loading masks wait up to 2.5 s while dialogs report at once.
   t.scroll("down", pages = 1, region?) -> {moved, up, down, left, right}: which way there is more. A region is {role: "scrollarea", nth} or something in it.
   t.drag(from, to), or t.drag(from, [dx, dy]) by so many pixels.
   elements() tell the row they are in: const r = t.rows().find(r => r.name.includes("Jam")); t.click(t.elements({name: "Edit"}).find(e => e.row === r.id)). A row's name is its cells joined with " · ".
   What opens a dialog of the page returns it: if (t.click("Delete").dialog) t.accept(); or t.accept("text") for a prompt, t.dismiss(); t.dialog() looks for one.
-  t.window() shows the tab in its window and gives the app handle of that window, with type, press, ocr, [x, y] and the rest, for what a page function cannot do; the window turns back when the program has ended.
-Embedded pages are part of the page. A click returns {text, opened: [tab numbers], dialog}.`,
+  t.window() shows the tab in its window and gives the app handle of that window, with type, ocr, [x, y] and the rest, for what a page function cannot do; the window turns back when the program has ended.
+Embedded pages are part of the page. A click returns {text, opened: [tab numbers], dialog}. Return read text or rows at the end of the program to avoid another round-trip.`,
 	"openTab": `openTab(url, {browser}?) -> a new background tab with the address, see tab. With several browsers connected it is the one the user used last, or the one named as in tabs(). A page that is open already, such as one the user filled in, is tab("words").`,
 	"tabs":    `tabs() -> the open tabs, the last used first: [{id, title, site, url, used: minutes ago, looking, mine, browser}]; browser when several are connected.`,
-	"sleep":   `sleep(ms). Where something should appear, waitFor is quicker and surer.`,
+	"sleep":   `sleep(ms). Where something should appear or disappear, waitFor and waitGone are quicker and more reliable than a fixed sleep.`,
 	"assert":  `assert(condition, "message") stops the program when the condition does not hold.`,
 	"print":   `print(...values) adds to what you get back; also console.log. Returned and printed text is cut at 8000 characters each.`,
 	"store":   `store is an object your next program of this connection finds again: store.rows = rows. At most 1 MB of JSON; texts and numbers, not elements. Programs of the command line (ucu script) keep nothing.`,

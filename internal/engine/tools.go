@@ -239,7 +239,7 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "hover",
-		Description: "Reveal hover UI or tooltips at an element or x,y. Tries background accessibility expansion first when supported; otherwise rests the real pointer once the user pauses.",
+		Description: "Reveal hover UI or tooltips at an element or x,y. Tries background accessibility first when supported; else uses the real pointer once the user pauses.",
 		InputSchema: schema([]string{"app"}, with(base, map[string]any{
 			"element": pElement, "x": pX, "y": pY, "target": pTarget, "role": pRole,
 			"seconds": prop("number", "Dwell seconds, default 0.6, max 5."),
@@ -344,12 +344,12 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_read",
-		Description: "Read a tab as text with `[id] role \"name\" = value` (embedded pages included). Pass screenshot=true for charts, maps, canvases or images.",
+		Description: "Read a tab as text with `[id] role \"name\" = value` (embedded pages included). Long pages read around viewport; full=true reads all, screenshot=true adds image.",
 		InputSchema: schema([]string{"tab_id"}, map[string]any{
 			"tab_id":     pTab,
 			"max_chars":  prop("integer", "Default 12000."),
 			"full":       prop("boolean", "The whole of a long page, its long passages uncut."),
-			"screenshot": prop("boolean", "Also include a page screenshot."),
+			"screenshot": prop("boolean", "Include a page screenshot."),
 		}),
 		Annotations: readOnly,
 		run:         bind((*Engine).webRead),
@@ -357,13 +357,13 @@ var Tools = []ToolSpec{
 	},
 	{
 		Name:        "browser_click",
-		Description: "Click a page element; returns changes, opened tabs, or page dialogs. Reports overlays instead of clicking through unless force=true.",
+		Description: "Click a page element; returns changes, opened tabs, or dialogs. Reports overlays unless force=true.",
 		InputSchema: schema([]string{"tab_id", "element"}, map[string]any{
 			"tab_id": pTab, "element": pWebElement,
 			"hold":   prop("number", "Long-press seconds."),
-			"jitter": prop("boolean", "Slight hand tremor."),
+			"jitter": prop("boolean", "Hand tremor."),
 			"mode":   pWebMode,
-			"force":  prop("boolean", "Click even if overlapped."),
+			"force":  prop("boolean", "Click through overlay."),
 		}),
 		run:     bind((*Engine).webClick),
 		admitBy: bySelf,
@@ -455,7 +455,7 @@ var Tools = []ToolSpec{
 		Name:        "ask_user",
 		Description: "Hand a step to the user (passwords, 2FA, CAPTCHAs, payments); waits up to 4 min (panel stays 10 min; call again to keep waiting).",
 		InputSchema: schema([]string{"message"}, map[string]any{
-			"message": prop("string", "Instruction in user's language."),
+			"message": prop("string", "Message in user's language."),
 			"app":     pApp, "window": pWindow, "screenshot": pShot,
 		}),
 		run:    bind((*Engine).askUser),

@@ -53,7 +53,9 @@ if (t.click("Delete").dialog) t.accept();
 ## Targets & Rules
 
 - Target forms: ` + "`\"exact name\"`" + `, ` + "`{role, name, value, nth}`" + ` (name/value accept ` + "`/regex/`" + `; ` + "`nth`" + ` is 0-based), an element from ` + "`elements()`" + `/` + "`rows()`" + `/` + "`find()`" + `, or ` + "`[x, y]`" + ` for screenshot-only elements. Elements are safer than coordinates in moving lists.
-- Targets wait up to 3 s; ambiguous matches stop and list candidates.
+- Returning the text, rows, or values you need at the end of the same program often saves an extra read call.
+- Prefer ` + "`waitFor`" + ` / ` + "`waitGone`" + ` over fixed ` + "`sleep`" + ` when waiting for UI changes. Action targets fail after ~1 s when a loaded page is idle instead of waiting the full 3 s; use ` + "`waitFor`" + ` or ` + "`timeout`" + ` when expecting something to appear.
+- Ambiguous matches stop and list candidates (when several web elements share a name and only one is actionable, click picks that one).
 - ` + "`rows()`" + ` omits a left sidebar tree by default; pass ` + "`{role: \"outline\"}`" + ` to read it.
 - ` + "`fill`" + `, ` + "`select`" + `, and ` + "`check`" + ` read back to verify.
 - Synchronous API (no ` + "`await`" + `). ` + "`store.x`" + ` persists JSON across programs in the same MCP session.
@@ -96,9 +98,12 @@ if (t.click("Delete").dialog) t.accept();
 - **Continuing the user's page**: Users often open or half-fill a page and ask you to continue. Call ` + "`browser_tabs`" + ` (sorted by active tab first, then most recently used) and operate in place on that tab so their inputs stay intact.
 - **Opening a new page**: ` + "`browser_open`" + ` opens a background tab in your session's tab group (auto-closed when you disconnect). If the user already has that URL open in a background tab, it returns that tab so you can continue there; pass ` + "`new_tab: true`" + ` to force a fresh tab of your own.
 - **Multiple browsers/profiles**: Pass ` + "`browser`" + ` using the name reported by ` + "`browser_tabs`" + ` when more than one browser or profile is connected.
-- **Screenshots & real keys**: ` + "`browser_read`" + ` with ` + "`screenshot: true`" + ` pictures charts, canvases, and images. ` + "`browser_key`" + ` sends real browser keys (shortcuts, Escape, arrows, scrolling) to your own tabs; pass ` + "`element`" + ` when keys belong to a specific region or editor.
+- **Long pages**: Long pages read around the viewport; scroll and read again, or read with ` + "`full: true`" + ` for the whole page. Searching targets inside ` + "`run_script`" + ` still searches the whole page.
+- **Screenshots, real keys & hover**: ` + "`browser_read`" + ` with ` + "`screenshot: true`" + ` (or ` + "`t.screenshot()`" + ` in ` + "`run_script`" + `, up to 4 per run) pictures charts, canvases, and images. ` + "`browser_key`" + ` / ` + "`t.press(key, target?)`" + ` sends real browser keys (shortcuts, Escape, arrows, scrolling) to your tabs in a background window. ` + "`t.hover(target)`" + ` dispatches hover events inside the page (use ` + "`t.window().hover`" + ` for CSS-only ` + "`:hover`" + ` styles).
+- **Clicks & overlays**: When several elements share a name and only one is actionable, click chooses that one. Transient loading overlays wait up to 2.5 s; blocking dialogs report right away.
 - **Dialogs**: When a click or submit opens alert/confirm/prompt/leave dialogs, the result reports it; answer with ` + "`browser_dialog`" + `.
-- **Window fallback**: When page tools cannot reach a canvas, file picker, or blocked embedded frame, ` + "`browser_show`" + ` brings the tab up in a background browser window so desktop tools can operate it.
+- **Window fallback**: When page tools cannot reach a canvas, file picker, or blocked embedded frame, ` + "`browser_show`" + ` (or ` + "`t.window()`" + `) brings the tab up in a background browser window so desktop tools can operate it.
+- **Tab summary & efficiency**: ` + "`run_script`" + ` prints a summary of your session's tabs at the end (reusing tabs with ` + "`goto`" + ` or closing finished ones keeps things tidy), and returning the text or rows you need at the end of a script saves a follow-up read.
 `,
 	},
 	{
