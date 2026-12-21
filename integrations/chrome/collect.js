@@ -29,7 +29,12 @@ export function collectPage(expectOrigin, slot, first, detail) {
   const INTERACTIVE =
     'a[href],button,input:not([type="hidden"]),textarea,select,summary,[contenteditable=""],[contenteditable="true"],' +
     '[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="combobox"],[role="checkbox"],' +
-    '[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="option"]';
+    '[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="option"],[role="menuitemcheckbox"],[role="menuitemradio"],' +
+    '[role="treeitem"],[role="slider"],[role="spinbutton"]';
+  // What a page made clickable on its own: a card with a click handler or a hand pointer. Only
+  // where it is small and holds no control of its own, or every block of a page would count.
+  const MADE = '[onclick],[aria-haspopup]:not([aria-haspopup="false"]),[tabindex]:not([tabindex^="-"])';
+  const DIALOG = 'dialog[open],[role="dialog"],[role="alertdialog"],[popover]:popover-open';
   const ROW = 'tr,[role="row"],li,[role="listitem"]';
   const SKIPPED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "VIDEO", "AUDIO"]);
   const ROLES = { link: "link", tab: "tab", menuitem: "menuitem", option: "option", checkbox: "checkbox", radio: "radio", switch: "switch", textbox: "textfield", searchbox: "textfield", combobox: "popup" };
@@ -107,6 +112,7 @@ export function collectPage(expectOrigin, slot, first, detail) {
       return { role: "textarea", name: clean(el.getAttribute("aria-label") || labelledBy(el) || el.getAttribute("title")).slice(0, 300), value: el.innerText, rich: true };
     }
     if (role === "checkbox" || role === "radio" || role === "switch") return { role, name: nameOf(el), on: el.getAttribute("aria-checked") === "true" };
+    if (role === "menuitemcheckbox" || role === "menuitemradio") return { role: role.slice(8), name: nameOf(el), on: el.getAttribute("aria-checked") === "true" };
     if (tag === "A") return { role: ROLES[role] ?? "link", name: nameOf(el) };
     return { role: ROLES[role] ?? "button", name: nameOf(el) };
   };
@@ -293,12 +299,29 @@ export function collectPage(expectOrigin, slot, first, detail) {
       return;
     }
 
+    // A dialog that is open is told apart from the page under it.
+    const dialog = !quiet && node.matches(DIALOG) && node.checkVisibility();
+    if (dialog) {
+      flush();
+      const name = clean(node.getAttribute("aria-label") || labelledBy(node) || node.querySelector("h1,h2,h3,h4,[role=heading]")?.innerText).slice(0, 100);
+      items.push({ text: `--- dialog${name ? ` ${JSON.stringify(name)}` : ""}:`, bottom: node.getBoundingClientRect().top, mark: true });
+    }
     const rowBefore = row;
     if (detail && node.matches(ROW)) {
       flush();
       row = numberOf(node);
     }
-    if (node.matches(INTERACTIVE)) {
+    const made = () => {
+      if (quiet || node === document.body || node === document.documentElement) return false;
+      const hand = style.cursor === "pointer" && (!node.parentElement || getComputedStyle(node.parentElement).cursor !== "pointer");
+      if (!hand && !node.matches(MADE)) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width * rect.height <= innerWidth * innerHeight / 4 && clean(node.innerText).length <= 150 && !node.querySelector(INTERACTIVE);
+    };
+    // What an editor holds, a mention or a link in it, is its text, not a control of its own.
+    if (node.parentElement?.isContentEditable) {
+      // walked as text below
+    } else if (node.matches(INTERACTIVE) || made()) {
       flush();
       const rect = node.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) {
@@ -334,9 +357,13 @@ export function collectPage(expectOrigin, slot, first, detail) {
     const block = !style.display.startsWith("inline") && style.display !== "contents";
     if (block) flush();
     if (/^H[1-6]$/.test(tag) && !quiet) inline += "#".repeat(Number(tag[1])) + " ";
-    for (const child of node.childNodes) walk(child, quiet);
-    if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child, quiet);
+    // In the order the page shows them: a component's own nodes, with what its slots take in
+    // where they stand.
+    const assigned = tag === "SLOT" ? node.assignedNodes() : [];
+    const children = node.shadowRoot ? node.shadowRoot.childNodes : assigned.length > 0 ? assigned : node.childNodes;
+    for (const child of children) walk(child, quiet);
     if (block) flush();
+    if (dialog) items.push({ text: "--- end of the dialog", bottom: node.getBoundingClientRect().bottom, mark: true });
     if (row !== rowBefore) {
       flush();
       row = rowBefore;
