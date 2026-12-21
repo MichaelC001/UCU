@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func launchDoc(t *testing.T, initial string, env ...string) (statePath, docPath 
 		t.Fatal(err)
 	}
 	pid, win = launchEnv(t, env, app, app+"/Contents/MacOS/EvalDoc "+statePath, statePath, docPath,
-		ftoa(originX), ftoa(originY), "460", "320")
+		ftoa(originX), ftoa(originY), "460", "340")
 	return statePath, docPath, pid, win
 }
 
@@ -32,6 +33,9 @@ func launchDoc(t *testing.T, initial string, env ...string) (statePath, docPath 
 func TestSetValueSwiftUIBinding(t *testing.T) {
 	statePath, pid, win := launchCalc(t, originX+480, originY)
 	since := time.Now()
+	if platform.AXWindowHasDocumentUI(pid, win.ID) {
+		t.Fatalf("ordinary non-document window should not be classified as having document UI")
+	}
 	spec := strconv.Itoa(pid)
 	st := getState(t, spec)
 
@@ -78,6 +82,99 @@ func TestSetValueSingleLineCommitsWithoutSubmit(t *testing.T) {
 	assertUndisturbed(t, since, []int{pid}, [][2]float64{toGlobal(win, st, field.X, field.Y)})
 }
 
+// TestSetValueFormattedFieldNoSecondOverwrite verifies that when a single-line field
+// reformats typed input (e.g. "1234" -> "1,234"), set_value does NOT fall back to a
+// second whole-field AXSetValue overwrite and keeps the app's formatted value intact.
+func TestSetValueFormattedFieldNoSecondOverwrite(t *testing.T) {
+	statePath, _, pid, _ := launchDoc(t, "hello")
+	since := time.Now()
+	app := strconv.Itoa(pid)
+	st := getState(t, app)
+
+	fmtField := st.find(t, "textfield", "Formatted")
+	out, _ := callMaybe(t, "set_value", map[string]any{"app": app, "element": fmtField.ID, "value": "1234"})
+	t.Log(out)
+
+	eventually(t, "formatted field keeps app formatting", eq(statePath, "formatted", "1,234"))
+	if got := fmt.Sprint(readJSON(statePath)["formattedAXWrites"]); got != "0" {
+		t.Fatalf("expected 0 direct AXValue overwrites after edit attempt, got %s\noutput:\n%s", got, out)
+	}
+	if !strings.Contains(strings.ToLower(out), "not confirmed") && !strings.Contains(out, "1,234") {
+		t.Fatalf("expected output to report the formatted/unconfirmed value, got:\n%s", out)
+	}
+	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
+// TestSetValueValidatedFieldRefusingEndEditingReportsUncertain verifies that when a
+// single-line field rejects ending editing (remains focused and uncommitted), set_value
+// does NOT falsely report committed and does NOT perform a second AXValue overwrite.
+func TestSetValueValidatedFieldRefusingEndEditingReportsUncertain(t *testing.T) {
+	statePath, _, pid, _ := launchDoc(t, "hello")
+	since := time.Now()
+	app := strconv.Itoa(pid)
+	st := getState(t, app)
+
+	valField := st.find(t, "textfield", "Validated")
+	out, _ := callMaybe(t, "set_value", map[string]any{"app": app, "element": valField.ID, "value": "bad"})
+	t.Log(out)
+
+	if got := fmt.Sprint(readJSON(statePath)["validatedCommitted"]); got != "valid" {
+		t.Fatalf("expected uncommitted model to stay 'valid', got %q", got)
+	}
+	if got := fmt.Sprint(readJSON(statePath)["validatedAXWrites"]); got != "0" {
+		t.Fatalf("expected 0 direct AXValue overwrites when end-editing was refused, got %s", got)
+	}
+	if !strings.Contains(strings.ToLower(out), "not confirmed") {
+		t.Fatalf("expected unconfirmed/partial warning when field refused to end editing, got:\n%s", out)
+	}
+	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
+// TestDocumentWindowMaxLengthFieldNoDeletion verifies that typing into a max-length
+// non-body field inside a document window never triggers a blind space+Delete pair that
+// deletes the last character.
+func TestDocumentWindowMaxLengthFieldNoDeletion(t *testing.T) {
+	statePath, _, pid, _ := launchDoc(t, "hello")
+	since := time.Now()
+	app := strconv.Itoa(pid)
+	st := getState(t, app)
+
+	max5 := st.find(t, "textfield", "Max5")
+	// Clear Max5 first, then type 5 characters to hit its exact max length of 5.
+	call(t, "set_value", map[string]any{"app": app, "element": max5.ID, "value": ""})
+	eventually(t, "max5 cleared", eq(statePath, "max5", ""))
+	out := call(t, "type_text", map[string]any{"app": app, "element": max5.ID, "text": "12345"})
+	t.Log(out)
+	eventually(t, "max5 holds 12345 without losing last digit", eq(statePath, "max5", "12345"))
+	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
+// TestDocumentDirtyUntitledUnsaved verifies that an untitled unsaved NSDocument (no
+// local file path yet) is still recognized as a document window and marked edited after
+// an accessibility write, while an ordinary non-document window is not misclassified.
+func TestDocumentDirtyUntitledUnsaved(t *testing.T) {
+	statePath, _, pid, win := launchDoc(t, "", "UCU_TEST_UNTITLED_DOC=1")
+	since := time.Now()
+	app := strconv.Itoa(pid)
+	if path, _ := platform.AXWindowDocument(pid, win.ID); path != "" {
+		t.Fatalf("expected untitled document to have empty AXDocument, got %q", path)
+	}
+	if !platform.AXWindowHasDocumentUI(pid, win.ID) {
+		t.Fatalf("expected untitled NSDocument window to expose document UI")
+	}
+	st := getState(t, app)
+	body := st.find(t, "textarea", "DocBody")
+	out := call(t, "set_value", map[string]any{"app": app, "element": body.ID, "value": "unsaved draft"})
+	t.Log(out)
+
+	eventually(t, "untitled document body updated", eq(statePath, "body", "unsaved draft"))
+	eventually(t, "untitled NSDocument marked edited", eq(statePath, "edited", true))
+	if strings.Contains(out, "Warning:") {
+		t.Fatalf("unexpected warning on untitled document write:\n%s", out)
+	}
+	assertUndisturbed(t, since, []int{pid}, nil)
+}
+
 // TestDocumentDirtyAfterAXWrite verifies that writing to a native NSDocument text view
 // through accessibility marks the document edited so autosave does not silently drop edits.
 func TestDocumentDirtyAfterAXWrite(t *testing.T) {
@@ -92,12 +189,14 @@ func TestDocumentDirtyAfterAXWrite(t *testing.T) {
 
 	eventually(t, "document body updated", eq(statePath, "body", "original edited via ax"))
 	eventually(t, "NSDocument marked edited after accessibility write", eq(statePath, "edited", true))
+	if strings.Contains(out, "Warning:") {
+		t.Fatalf("unexpected warning when document became edited:\n%s", out)
+	}
 	assertUndisturbed(t, since, []int{pid}, nil)
 }
 
 // TestDocumentDirtyAfterTypeText verifies that type_text into a native NSDocument text view
-// (which uses accessibility insertion when an input method is enabled) marks the document
-// edited and preserves the exact text.
+// marks the document edited and preserves exact insertion order at a known caret position.
 func TestDocumentDirtyAfterTypeText(t *testing.T) {
 	statePath, _, pid, _ := launchDoc(t, "start-")
 	since := time.Now()
@@ -105,27 +204,43 @@ func TestDocumentDirtyAfterTypeText(t *testing.T) {
 	st := getState(t, app)
 
 	body := st.find(t, "textarea", "DocBody")
+	// Position caret explicitly at the end before typing so insertion order is verified strictly.
+	call(t, "click", map[string]any{"app": app, "element": body.ID, "screenshot": false})
+	call(t, "press_key", map[string]any{"app": app, "key": "cmd+down", "screenshot": false})
 	out := call(t, "type_text", map[string]any{"app": app, "element": body.ID, "text": "typed-line"})
 	t.Log(out)
 
-	eventually(t, "document body contains typed text", func() bool {
-		return fmt.Sprint(readJSON(statePath)["body"]) == "start-typed-line" || fmt.Sprint(readJSON(statePath)["body"]) == "typed-linestart-"
-	})
+	eventually(t, "document body appended strictly at end", eq(statePath, "body", "start-typed-line"))
 	eventually(t, "NSDocument marked edited after type_text", eq(statePath, "edited", true))
 	assertUndisturbed(t, since, []int{pid}, nil)
 }
 
 // TestDocumentDirtyMultiWindow verifies that marking a background document window edited
-// when the same app has another window open does not leak keystrokes into the other window.
+// when the same app has another window holding keyboard focus neither leaks any edit
+// events into the other window nor fails to restore keyboard focus back to it afterwards.
 func TestDocumentDirtyMultiWindow(t *testing.T) {
 	statePath, _, pid, _ := launchDoc(t, "base-", "UCU_TEST_SECOND_DOC=1")
 	since := time.Now()
 	app := strconv.Itoa(pid)
 
-	// First focus OtherField in OtherDocWindow so the other window holds the app's keys.
+	var otherWid uint32
+	wins, _ := platform.Windows(pid)
+	for _, w := range wins {
+		if w.Title == "OtherDocWindow" {
+			otherWid = w.ID
+		}
+	}
+	if otherWid == 0 {
+		t.Fatal("OtherDocWindow not found")
+	}
+
+	// Focus OtherField in OtherDocWindow and verify OtherDocWindow holds app keys before editing.
 	other := parseState(call(t, "get_app_state", map[string]any{"app": app, "window": "OtherDocWindow", "screenshot": false}))
 	otherField := other.find(t, "textfield", "OtherField")
 	call(t, "click", map[string]any{"app": app, "window": "OtherDocWindow", "element": otherField.ID, "screenshot": false})
+	eventually(t, "OtherDocWindow holds app focus", func() bool {
+		return platform.AXFocusedWindow(pid) == otherWid
+	})
 
 	// Target the document window explicitly by title while OtherDocWindow holds keys.
 	st := parseState(call(t, "get_app_state", map[string]any{"app": app, "window": ".txt", "screenshot": false}))
@@ -135,8 +250,14 @@ func TestDocumentDirtyMultiWindow(t *testing.T) {
 
 	eventually(t, "document body updated in named window", eq(statePath, "body", "base-multi"))
 	eventually(t, "NSDocument marked edited in multi-window app", eq(statePath, "edited", true))
+	eventually(t, "keyboard focus returned to OtherDocWindow", func() bool {
+		return platform.AXFocusedWindow(pid) == otherWid
+	})
 	if got := fmt.Sprint(readJSON(statePath)["secondField"]); got != "untouched" {
 		t.Fatalf("other window field was altered: %q", got)
+	}
+	if got := fmt.Sprint(readJSON(statePath)["secondFieldEvents"]); got != "0" {
+		t.Fatalf("other window field received %s unexpected edit event(s)", got)
 	}
 	assertUndisturbed(t, since, []int{pid}, nil)
 }

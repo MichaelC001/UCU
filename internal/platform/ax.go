@@ -105,7 +105,17 @@ func AXWindowEdited(pid int, wid uint32) (edited, known bool) {
 	return v == 1, v >= 0
 }
 
-// AXUnfocus clears keyboard focus from an element without pressing Return.
+// AXWindowHasDocumentUI reports whether a window exposes document UI (document URL,
+// proxy icon, or titlebar document actions button), including unsaved new documents.
+func AXWindowHasDocumentUI(pid int, wid uint32) bool {
+	if Quiet(pid) {
+		return false
+	}
+	return C.ucu_ax_window_has_document_ui(C.int(pid), C.uint32_t(wid)) != 0
+}
+
+// AXUnfocus clears keyboard focus from an element without pressing Return and verifies
+// via readback that focus is explicitly false.
 func AXUnfocus(pid int, wid uint32, id int) bool {
 	if Quiet(pid) {
 		return false
@@ -113,8 +123,8 @@ func AXUnfocus(pid int, wid uint32, id int) bool {
 	return C.ucu_ax_unfocus(C.int(pid), C.uint32_t(wid), C.int(id)) != 0
 }
 
-// AXSelectWholeText selects the full UTF-16 text range of a non-password field and returns
-// its UTF-16 length and whether the selection took effect.
+// AXSelectWholeText selects the full UTF-16 text range of a non-password string field and
+// returns its UTF-16 length and whether readback confirmed the selection.
 func AXSelectWholeText(pid int, wid uint32, id int) (utf16Len int, ok bool) {
 	if Quiet(pid) {
 		return 0, false
@@ -124,7 +134,21 @@ func AXSelectWholeText(pid int, wid uint32, id int) (utf16Len int, ok bool) {
 	return int(n), res != 0
 }
 
-// AXCollapseCaret collapses a non-empty text selection to a zero-length caret.
+// AXTextSelection returns the current UTF-16 selection range (location, length) of a
+// non-password text field, or ok=false when unavailable.
+func AXTextSelection(pid int, wid uint32, id int) (loc, length int, ok bool) {
+	if Quiet(pid) {
+		return 0, 0, false
+	}
+	var cloc, clen C.int
+	if C.ucu_ax_text_selection(C.int(pid), C.uint32_t(wid), C.int(id), &cloc, &clen) == 0 {
+		return 0, 0, false
+	}
+	return int(cloc), int(clen), true
+}
+
+// AXCollapseCaret collapses a non-empty text selection to a zero-length caret and verifies
+// via readback that the selection is empty.
 func AXCollapseCaret(pid int, wid uint32, id int) bool {
 	if Quiet(pid) {
 		return false

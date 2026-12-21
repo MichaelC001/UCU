@@ -78,7 +78,7 @@ func (t target) checkSend(d delivery) error {
 					return err
 				}
 			}
-			to, err := platform.PrepareKey(pid, d.text)
+			to, err := prepareKey(pid, d.text)
 			if err != nil {
 				return err
 			}
@@ -154,6 +154,7 @@ func (t target) checkSend(d delivery) error {
 var (
 	windowOwned = platform.WindowOf
 	inputGets   = platform.InputReaches
+	prepareKey  = platform.PrepareKey
 )
 
 // Where an app's keys go, of its windows; variables for tests. A dialog or panel that came

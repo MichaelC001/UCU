@@ -75,12 +75,14 @@ int ucu_ax_focus(int pid, uint32_t wid, int ident, char **err);
 int ucu_ax_unfocus(int pid, uint32_t wid, int ident);
 int ucu_ax_select_whole_text(int pid, uint32_t wid, int ident, int *out_len);
 int ucu_ax_collapse_caret(int pid, uint32_t wid, int ident);
+int ucu_ax_text_selection(int pid, uint32_t wid, int ident, int *out_loc, int *out_len);
 int ucu_ax_drop_completion(int pid, uint32_t wid, int ident, const char *text); // 1 when there was one
 int ucu_ax_insert_text(int pid, uint32_t wid, int ident, const char *text, char **err);
 int ucu_ax_splice_value(int pid, uint32_t wid, int ident, const char *text, char **err);
 void ucu_ax_forget(int pid, uint32_t wid);
 char *ucu_ax_window_document(int pid, uint32_t wid);
 int ucu_ax_window_edited(int pid, uint32_t wid); // 1 edited, 0 clean, -1 unknown
+int ucu_ax_window_has_document_ui(int pid, uint32_t wid); // 1 document window, 0 not
 int ucu_ax_window_present(int pid, uint32_t wid);
 int ucu_ax_inside(int pid, uint32_t wid, int inner, int outer);
 char *ucu_ax_row_words(int pid, uint32_t wid, int ident); // a JSON array, NULL outside a row

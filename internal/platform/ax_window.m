@@ -176,6 +176,44 @@ char *ucu_ax_window_document(int pid, uint32_t wid) {
     }
 }
 
+// Checks whether a direct child of an AXWindow is the AppKit titlebar document-actions
+// menu button (macOS autosavesInPlace documents expose "Edited" / localized status here
+// while leaving AXCloseButton.AXEdited at 0; measured on macOS 27.2, 2026-12-21).
+static BOOL ucu_is_doc_actions_button(AXUIElementRef child) {
+    NSString *role = ucu_attr(child, kAXRoleAttribute) ?: @"";
+    if (![role isEqualToString:@"AXMenuButton"]) return NO;
+    NSString *desc = ucu_attr(child, kAXDescriptionAttribute) ?: @"";
+    if ([desc.lowercaseString containsString:@"document"]) return YES;
+    NSString *appKitDesc = [[NSBundle bundleWithIdentifier:@"com.apple.AppKit"]
+        localizedStringForKey:@"document actions" value:@"document actions" table:@"Document"];
+    return appKitDesc.length > 0 && [desc isEqualToString:appKitDesc];
+}
+
+int ucu_ax_window_has_document_ui(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element(app, wid);
+        CFRelease(app);
+        if (!win) return 0;
+        BOOL hasDoc = ucu_attr(win, kAXDocumentAttribute) != nil || ucu_attr(win, kAXProxyAttribute) != nil;
+        if (!hasDoc) {
+            for (id kid in (NSArray *)ucu_attr(win, kAXChildrenAttribute) ?: @[]) {
+                if (ucu_is_doc_actions_button((__bridge AXUIElementRef)kid)) {
+                    hasDoc = YES;
+                    break;
+                }
+            }
+        }
+        CFRelease(win);
+        return hasDoc ? 1 : 0;
+    }
+}
+
+// Reports whether a document window shows as modified: 1 edited, 0 clean, -1 unknown.
+// Checks AXWindow.AXEdited, AXCloseButton.AXEdited (classic NSDocument), and the
+// titlebar document-actions AXMenuButton title (autosavesInPlace NSDocument on macOS 27).
 int ucu_ax_window_edited(int pid, uint32_t wid) {
     UCU_POOL;
     @synchronized(ucu_ax_lock(pid)) {
@@ -184,10 +222,32 @@ int ucu_ax_window_edited(int pid, uint32_t wid) {
         AXUIElementRef win = ucu_window_element(app, wid);
         CFRelease(app);
         if (!win) return -1;
+        BOOL sawKnownClean = NO;
         id edited = ucu_attr(win, CFSTR("AXEdited"));
+        if ([edited isKindOfClass:NSNumber.class]) {
+            if ([edited boolValue]) { CFRelease(win); return 1; }
+            sawKnownClean = YES;
+        }
+        id closeBtn = ucu_attr(win, kAXCloseButtonAttribute);
+        if (closeBtn) {
+            id cbEdited = ucu_attr((__bridge AXUIElementRef)closeBtn, CFSTR("AXEdited"));
+            if ([cbEdited isKindOfClass:NSNumber.class]) {
+                if ([cbEdited boolValue]) { CFRelease(win); return 1; }
+                sawKnownClean = YES;
+            }
+        }
+        for (id kid in (NSArray *)ucu_attr(win, kAXChildrenAttribute) ?: @[]) {
+            AXUIElementRef c = (__bridge AXUIElementRef)kid;
+            if (!ucu_is_doc_actions_button(c)) continue;
+            NSString *title = ucu_attr(c, kAXTitleAttribute);
+            if ([title isKindOfClass:NSString.class] && [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0) {
+                CFRelease(win);
+                return 1;
+            }
+            sawKnownClean = YES;
+        }
         CFRelease(win);
-        if (![edited isKindOfClass:NSNumber.class]) return -1;
-        return [edited boolValue] ? 1 : 0;
+        return sawKnownClean ? 0 : -1;
     }
 }
 

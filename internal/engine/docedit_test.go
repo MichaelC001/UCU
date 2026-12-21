@@ -1,0 +1,490 @@
+package engine
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"ucu/internal/platform"
+)
+
+type docEditTestEnv struct {
+	origDirtyMark     bool
+	origSingleLine    bool
+	origQuiet         func(int) bool
+	origWindowPath    func(int, uint32) (string, bool)
+	origWindowHasUI   func(int, uint32) bool
+	origWindowEdited  func(int, uint32) (bool, bool)
+	origFocusedWindow func(int) uint32
+	origKeysTo        func(int, uint32, bool) uint32
+	origKeyWindow     func(int, uint32)
+	origFocusElement  func(target, *platform.Node) error
+	origCollapseCaret func(int, uint32, int) bool
+	origTextSelection func(int, uint32, int) (int, int, bool)
+	origSelectWhole   func(int, uint32, int) (int, bool)
+	origUnfocus       func(int, uint32, int) bool
+	origKeymap        func() map[string]platform.KeyStroke
+	origReadFile      func(string) ([]byte, error)
+	origInFront       func(int) bool
+
+	origSeeNode    func(target, int) (*platform.Node, error)
+	origFocusedIn  func(int, uint32) *platform.Node
+	origKeysToVar  func(int, uint32) uint32
+	origOwnWindow  func(int, uint32) bool
+	origWindowsOf  func(int) ([]platform.Window, error)
+	origPrepareKey func(int, bool) (int, error)
+	origKeyEvent   func(int, int, uint64, bool)
+	origUnicode    func(int, string)
+	origUserIdle   func() float64
+	origComposing  func(int) bool
+}
+
+func setupDocEditHooks(t *testing.T) {
+	t.Helper()
+	e := docEditTestEnv{
+		origDirtyMark:     docNeedsDirtyMark,
+		origSingleLine:    docNeedsSingleLineCommit,
+		origQuiet:         docQuiet,
+		origWindowPath:    docWindowPath,
+		origWindowHasUI:   docWindowHasUI,
+		origWindowEdited:  docWindowEdited,
+		origFocusedWindow: docFocusedWindow,
+		origKeysTo:        docKeysTo,
+		origKeyWindow:     docKeyWindow,
+		origFocusElement:  docFocusElement,
+		origCollapseCaret: docCollapseCaret,
+		origTextSelection: docTextSelection,
+		origSelectWhole:   docSelectWholeText,
+		origUnfocus:       docUnfocus,
+		origKeymap:        docKeymap,
+		origReadFile:      docReadFile,
+		origInFront:       docInFront,
+		origSeeNode:       seeNode,
+		origFocusedIn:     focusedIn,
+		origKeysToVar:     keysTo,
+		origOwnWindow:     ownWindow,
+		origWindowsOf:     windowsOf,
+		origPrepareKey:    prepareKey,
+		origKeyEvent:      keyEvent,
+		origUnicode:       unicodeEvent,
+		origUserIdle:      userIdle,
+		origComposing:     composing,
+	}
+	t.Cleanup(func() {
+		docNeedsDirtyMark = e.origDirtyMark
+		docNeedsSingleLineCommit = e.origSingleLine
+		docQuiet = e.origQuiet
+		docWindowPath = e.origWindowPath
+		docWindowHasUI = e.origWindowHasUI
+		docWindowEdited = e.origWindowEdited
+		docFocusedWindow = e.origFocusedWindow
+		docKeysTo = e.origKeysTo
+		docKeyWindow = e.origKeyWindow
+		docFocusElement = e.origFocusElement
+		docCollapseCaret = e.origCollapseCaret
+		docTextSelection = e.origTextSelection
+		docSelectWholeText = e.origSelectWhole
+		docUnfocus = e.origUnfocus
+		docKeymap = e.origKeymap
+		docReadFile = e.origReadFile
+		docInFront = e.origInFront
+		seeNode = e.origSeeNode
+		focusedIn = e.origFocusedIn
+		keysTo = e.origKeysToVar
+		ownWindow = e.origOwnWindow
+		windowsOf = e.origWindowsOf
+		prepareKey = e.origPrepareKey
+		keyEvent = e.origKeyEvent
+		unicodeEvent = e.origUnicode
+		userIdle = e.origUserIdle
+		composing = e.origComposing
+		forgetWindows()
+	})
+
+	docNeedsDirtyMark = true
+	docNeedsSingleLineCommit = true
+	docQuiet = func(int) bool { return false }
+	docWindowPath = func(int, uint32) (string, bool) { return "/tmp/doc.txt", true }
+	docWindowHasUI = func(int, uint32) bool { return true }
+	docWindowEdited = func(int, uint32) (bool, bool) { return true, true }
+	docFocusedWindow = func(int) uint32 { return 100 }
+	docKeysTo = func(int, uint32, bool) uint32 { return 0 }
+	docKeyWindow = func(int, uint32) {}
+	docFocusElement = func(target, *platform.Node) error { return nil }
+	docCollapseCaret = func(int, uint32, int) bool { return true }
+	docTextSelection = func(int, uint32, int) (int, int, bool) { return 0, 0, true }
+	docSelectWholeText = func(int, uint32, int) (int, bool) { return 0, true }
+	docUnfocus = func(int, uint32, int) bool { return false }
+	docKeymap = func() map[string]platform.KeyStroke { return map[string]platform.KeyStroke{"a": {Code: 0}} }
+	docReadFile = func(string) ([]byte, error) { return nil, errors.New("not on disk") }
+	docInFront = func(int) bool { return false }
+
+	keysTo = func(int, uint32) uint32 { return 0 }
+	ownWindow = func(int, uint32) bool { return false }
+	windowsOf = func(int) ([]platform.Window, error) { return []platform.Window{{ID: 100}}, nil }
+	forgetWindows()
+	prepareKey = func(pid int, _ bool) (int, error) { return pid, nil }
+	keyEvent = func(int, int, uint64, bool) {}
+	unicodeEvent = func(int, string) {}
+	userIdle = func() float64 { return 5.0 }
+	composing = func(int) bool { return false }
+}
+
+func makeDocTarget() target {
+	return target{
+		app: platform.App{PID: 4242, Name: "TestDoc"},
+		win: platform.Window{ID: 100, Title: "doc.txt"},
+	}
+}
+
+// Finding 1: Never send Delete when the space did not land at the exact caret,
+// never touch non-AXTextArea controls inside a document window, and handle UTF-16 offsets.
+func TestMarkDocumentEditedSkipsDeleteWhenSpaceRejected(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+
+	// (a) Single-line field inside a document window must be ignored completely.
+	field := &platform.Node{ID: 1, Role: "AXTextField", TextInput: true, Focused: true, Window: 100, Value: "12345"}
+	unicodeSent, deleteSent := 0, 0
+	unicodeEvent = func(int, string) { unicodeSent++ }
+	keyEvent = func(_ int, code int, _ uint64, down bool) {
+		if down && code == platform.KeyDelete {
+			deleteSent++
+		}
+	}
+	seeNode = func(_ target, _ int) (*platform.Node, error) { return field, nil }
+	focusedIn = func(int, uint32) *platform.Node { return field }
+	note, mismatch := markDocumentEdited(tg, field)
+	if note != "" || mismatch || unicodeSent != 0 || deleteSent != 0 {
+		t.Fatalf("non-AXTextArea field should be skipped: note=%q mismatch=%v unicode=%d del=%d", note, mismatch, unicodeSent, deleteSent)
+	}
+
+	// (b) AXTextArea that rejects the space (e.g. max-length or read-only) must NOT receive Delete.
+	body := &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: "12345"}
+	seeNode = func(_ target, _ int) (*platform.Node, error) { return body, nil }
+	focusedIn = func(int, uint32) *platform.Node { return body }
+	docTextSelection = func(int, uint32, int) (int, int, bool) { return 5, 0, true }
+	note, mismatch = markDocumentEdited(tg, body)
+	if !mismatch || unicodeSent != 1 || deleteSent != 0 {
+		t.Fatalf("rejected space must abort without Delete: note=%q mismatch=%v unicode=%d del=%d", note, mismatch, unicodeSent, deleteSent)
+	}
+	if !strings.Contains(note, "Delete was not sent") {
+		t.Fatalf("expected warning mentioning Delete was not sent, got %q", note)
+	}
+
+	// (c) Non-empty or unreadable selection must abort before sending any key.
+	unicodeSent, deleteSent = 0, 0
+	docTextSelection = func(int, uint32, int) (int, int, bool) { return 1, 2, true }
+	note, mismatch = markDocumentEdited(tg, body)
+	if !mismatch || unicodeSent != 0 || deleteSent != 0 {
+		t.Fatalf("non-empty selection must abort before sending keys: note=%q mismatch=%v unicode=%d del=%d", note, mismatch, unicodeSent, deleteSent)
+	}
+
+	// (d) Valid UTF-16 surrogate pair body: space lands at UTF-16 offset 3, Delete restores exact value.
+	text := "a😀b" // UTF-16 units: 'a'(1) + '😀'(2) + 'b'(1) = 4
+	caret := 3
+	editedFlag := false
+	unicodeSent, deleteSent = 0, 0
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: text}, nil
+	}
+	focusedIn = func(int, uint32) *platform.Node {
+		return &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: text}
+	}
+	docTextSelection = func(int, uint32, int) (int, int, bool) { return caret, 0, true }
+	unicodeEvent = func(_ int, s string) {
+		unicodeSent++
+		if s == " " {
+			if next, ok := insertUTF16(text, caret, " "); ok {
+				text = next
+				caret++
+				editedFlag = true
+			}
+		}
+	}
+	keyEvent = func(_ int, code int, _ uint64, down bool) {
+		if down && code == platform.KeyDelete {
+			deleteSent++
+			if text == "a😀 b" && caret == 4 {
+				text = "a😀b"
+				caret = 3
+			}
+		}
+	}
+	docWindowEdited = func(int, uint32) (bool, bool) { return editedFlag, true }
+	note, mismatch = markDocumentEdited(tg, body)
+	if mismatch || note != "" || text != "a😀b" || unicodeSent != 1 || deleteSent != 1 {
+		t.Fatalf("UTF-16 dirty mark failed: note=%q mismatch=%v text=%q unicode=%d del=%d", note, mismatch, text, unicodeSent, deleteSent)
+	}
+}
+
+// Finding 3: Document still reporting unmodified (and not saved on disk) must report mismatch,
+// while autosaved disk match and untitled document windows are handled accurately.
+func TestMarkDocumentEditedReportsUnmodifiedAndAcceptsAutosavedOrUntitled(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+	body := &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: "hello"}
+
+	var text string
+	var caret int
+	wireCleanSpaceDelete := func(initial string) {
+		text, caret = initial, utf16Len(initial)
+		seeNode = func(_ target, _ int) (*platform.Node, error) {
+			return &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: text}, nil
+		}
+		focusedIn = func(int, uint32) *platform.Node {
+			return &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: text}
+		}
+		docTextSelection = func(int, uint32, int) (int, int, bool) { return caret, 0, true }
+		unicodeEvent = func(_ int, s string) {
+			if s == " " {
+				text += " "
+				caret++
+			}
+		}
+		keyEvent = func(_ int, code int, _ uint64, down bool) {
+			if down && code == platform.KeyDelete && strings.HasSuffix(text, " ") {
+				text = strings.TrimSuffix(text, " ")
+				caret--
+			}
+		}
+	}
+
+	// (a) Window stays unmodified and disk still holds stale content -> mismatch=true.
+	wireCleanSpaceDelete("updated body")
+	docWindowEdited = func(int, uint32) (bool, bool) { return false, true }
+	docReadFile = func(string) ([]byte, error) { return []byte("old body"), nil }
+	note, mismatch := markDocumentEdited(tg, body)
+	if !mismatch || !strings.Contains(note, "still reports unmodified") {
+		t.Fatalf("unmodified document with stale disk must warn and set mismatch: note=%q mismatch=%v", note, mismatch)
+	}
+
+	// (b) Window edited state unknown and disk stale -> mismatch=true.
+	wireCleanSpaceDelete("updated body")
+	docWindowEdited = func(int, uint32) (bool, bool) { return false, false }
+	note, mismatch = markDocumentEdited(tg, body)
+	if !mismatch || !strings.Contains(note, "could not confirm") {
+		t.Fatalf("unknown edited state must warn and set mismatch: note=%q mismatch=%v", note, mismatch)
+	}
+
+	// (c) Autosave already flushed updated body to disk -> clean success even when edited==false.
+	wireCleanSpaceDelete("updated body")
+	docWindowEdited = func(int, uint32) (bool, bool) { return false, true }
+	docReadFile = func(string) ([]byte, error) { return []byte("updated body"), nil }
+	note, mismatch = markDocumentEdited(tg, body)
+	if mismatch || note != "" {
+		t.Fatalf("autosaved disk match should succeed: note=%q mismatch=%v", note, mismatch)
+	}
+
+	// (d) Untitled unsaved NSDocument (docPath == "", docWindowHasUI == true) must be marked.
+	wireCleanSpaceDelete("draft text")
+	docWindowPath = func(int, uint32) (string, bool) { return "", false }
+	docWindowHasUI = func(int, uint32) bool { return true }
+	docWindowEdited = func(int, uint32) (bool, bool) { return true, true }
+	note, mismatch = markDocumentEdited(tg, body)
+	if mismatch || note != "" {
+		t.Fatalf("untitled document window should be dirty-marked cleanly: note=%q mismatch=%v", note, mismatch)
+	}
+
+	// (e) Ordinary non-document window (no path, no document UI) must be skipped with 0 keys.
+	docWindowPath = func(int, uint32) (string, bool) { return "", false }
+	docWindowHasUI = func(int, uint32) bool { return false }
+	keys := 0
+	unicodeEvent = func(int, string) { keys++ }
+	note, mismatch = markDocumentEdited(tg, body)
+	if mismatch || note != "" || keys != 0 {
+		t.Fatalf("ordinary non-document window must be skipped: note=%q mismatch=%v keys=%d", note, mismatch, keys)
+	}
+}
+
+// Finding 2: Once single-line edit sends keys, verification mismatch returns editUncertain
+// (blocking AXSetValue fallback); unverified Cmd+A selection aborts before typing.
+func TestSetSingleLineByEditNoFallbackAfterMutation(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+	field := &platform.Node{ID: 10, Role: "AXTextField", Label: "Formatted", TextInput: true, Focused: true, Window: 100, Value: ""}
+
+	// (a) Field reformats "1234" -> "1,234": must return editUncertain, never editNotAttempted.
+	val := ""
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 10, Role: "AXTextField", Label: "Formatted", TextInput: true, Focused: true, Window: 100, Value: val}, nil
+	}
+	focusedIn = func(int, uint32) *platform.Node {
+		return &platform.Node{ID: 10, Role: "AXTextField", Label: "Formatted", TextInput: true, Focused: true, Window: 100, Value: val}
+	}
+	unicodeEvent = func(_ int, s string) {
+		val += s
+		if val == "1234" {
+			val = "1,234"
+		}
+	}
+	res := setSingleLineByEdit(tg, field, "1234")
+	if res.err != nil || res.status != editUncertain {
+		t.Fatalf("reformatted field must return editUncertain (no fallback): got %+v", res)
+	}
+	if !strings.Contains(res.note, "1,234") || !strings.Contains(res.note, "did not overwrite it again") {
+		t.Fatalf("unexpected note for formatted field: %q", res.note)
+	}
+
+	// (b) Non-empty field where AXSelectWholeText fails and Cmd+A cannot verify selection:
+	// must NOT type any replacement character.
+	val = "existing"
+	typed := 0
+	docSelectWholeText = func(int, uint32, int) (int, bool) { return 0, false }
+	docTextSelection = func(int, uint32, int) (int, int, bool) { return 0, 0, false }
+	unicodeEvent = func(int, string) { typed++ }
+	res = setSingleLineByEdit(tg, field, "newval")
+	if res.err != nil || res.status != editNotAttempted || typed != 0 {
+		t.Fatalf("unverified Cmd+A must abort before typing: res=%+v typed=%d", res, typed)
+	}
+}
+
+// Finding 4: Single-line commit must verify focus left and final value still matches after unfocus.
+func TestSetSingleLineByEditEndEditingChecksFocusAndFinalValue(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+	field := &platform.Node{ID: 11, Role: "AXTextField", Label: "Validated", TextInput: true, Focused: true, Window: 100, Value: "valid"}
+
+	// (a) Field stays focused after Tab (refuses end editing) -> editUncertain.
+	val := "valid"
+	focused := true
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 11, Role: "AXTextField", Label: "Validated", TextInput: true, Focused: focused, Window: 100, Value: val}, nil
+	}
+	focusedIn = func(int, uint32) *platform.Node {
+		if focused {
+			return &platform.Node{ID: 11, Role: "AXTextField", Label: "Validated", TextInput: true, Focused: true, Window: 100, Value: val}
+		}
+		return &platform.Node{ID: 99, Role: "AXTextField", TextInput: true, Focused: true, Window: 100}
+	}
+	docSelectWholeText = func(int, uint32, int) (int, bool) { return utf16Len(val), true }
+	selectedAll := true
+	unicodeEvent = func(_ int, s string) {
+		if selectedAll {
+			val = s
+			selectedAll = false
+		} else {
+			val += s
+		}
+	}
+	res := setSingleLineByEdit(tg, field, "bad")
+	if res.err != nil || res.status != editUncertain || !strings.Contains(res.note, "remained focused") {
+		t.Fatalf("field refusing end-editing must return editUncertain: %+v", res)
+	}
+
+	// (b) Field loses focus on Tab, but reverts its displayed value -> editUncertain.
+	val = "old"
+	focused = true
+	selectedAll = true
+	keyEvent = func(_ int, code int, _ uint64, down bool) {
+		if down && code == platform.KeyTab {
+			focused = false
+			val = "old" // reverted upon losing focus
+		}
+	}
+	res = setSingleLineByEdit(tg, field, "new")
+	if res.err != nil || res.status != editUncertain || !strings.Contains(res.note, `"old"`) {
+		t.Fatalf("reverted value after unfocus must return editUncertain: %+v", res)
+	}
+
+	// (c) Field loses focus on Tab and keeps its committed value -> editCommitted.
+	val = "old"
+	focused = true
+	selectedAll = true
+	keyEvent = func(_ int, code int, _ uint64, down bool) {
+		if down && code == platform.KeyTab {
+			focused = false
+		}
+	}
+	res = setSingleLineByEdit(tg, field, "committed")
+	if res.err != nil || res.status != editCommitted {
+		t.Fatalf("clean Tab commit must return editCommitted: %+v", res)
+	}
+}
+
+// Finding 5: Stop immediately when user resumes typing, starts IME composition,
+// focus becomes untold, or keys move to another window.
+func TestDocEditStopsOnUserTakeoverComposingAndUnknownFocus(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+	field := &platform.Node{ID: 12, Role: "AXTextField", Label: "Input", TextInput: true, Focused: true, Window: 100, Value: ""}
+
+	// (a) User resumes typing after 2 characters of "hello".
+	var sent []string
+	val := ""
+	docInFront = func(int) bool { return true }
+	userIdle = func() float64 {
+		if len(sent) >= 2 {
+			return 0.1
+		}
+		return 5.0
+	}
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 12, Role: "AXTextField", Label: "Input", TextInput: true, Focused: true, Window: 100, Value: val}, nil
+	}
+	focusedIn = func(int, uint32) *platform.Node {
+		return &platform.Node{ID: 12, Role: "AXTextField", Label: "Input", TextInput: true, Focused: true, Window: 100, Value: val}
+	}
+	tabSent := 0
+	keyEvent = func(_ int, code int, _ uint64, down bool) {
+		if down && code == platform.KeyTab {
+			tabSent++
+		}
+	}
+	unicodeEvent = func(_ int, s string) {
+		sent = append(sent, s)
+		val += s
+	}
+	res := setSingleLineByEdit(tg, field, "hello")
+	if res.err == nil || !strings.Contains(res.err.Error(), "user resumed working") {
+		t.Fatalf("expected error on user takeover mid-typing, got %+v", res)
+	}
+	if len(sent) != 2 || tabSent != 0 {
+		t.Fatalf("expected stop after 2 chars with no Tab, got sent=%v tab=%d", sent, tabSent)
+	}
+
+	// (b) User begins IME composing right after typing finishes -> stops before unfocus/Tab.
+	sent = nil
+	val = ""
+	docInFront = func(int) bool { return false }
+	userIdle = func() float64 { return 5.0 }
+	composing = func(int) bool { return val == "hi" }
+	res = setSingleLineByEdit(tg, field, "hi")
+	if res.err != nil || res.status != editUncertain || tabSent != 0 {
+		t.Fatalf("IME composing after typing must stop before Tab with editUncertain: res=%+v tab=%d", res, tabSent)
+	}
+
+	// (c) Focus becomes untold right after markDocumentEdited sends space -> never sends Delete.
+	body := &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: "abc"}
+	composing = func(int) bool { return false }
+	bodyText := "abc"
+	bodyCaret := 3
+	focusKnown := true
+	deleteSent := 0
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: focusKnown, Window: 100, Value: bodyText}, nil
+	}
+	focusedIn = func(int, uint32) *platform.Node {
+		if focusKnown {
+			return &platform.Node{ID: 2, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: bodyText}
+		}
+		return nil
+	}
+	docTextSelection = func(int, uint32, int) (int, int, bool) { return bodyCaret, 0, true }
+	unicodeEvent = func(_ int, s string) {
+		if s == " " {
+			bodyText += " "
+			bodyCaret++
+			focusKnown = false // focus becomes untold right after space
+		}
+	}
+	keyEvent = func(_ int, code int, _ uint64, down bool) {
+		if down && code == platform.KeyDelete {
+			deleteSent++
+		}
+	}
+	note, mismatch := markDocumentEdited(tg, body)
+	if !mismatch || deleteSent != 0 || !strings.Contains(note, "could not confirm keyboard focus") {
+		t.Fatalf("untold focus after space must abort before Delete: note=%q mismatch=%v del=%d", note, mismatch, deleteSent)
+	}
+}

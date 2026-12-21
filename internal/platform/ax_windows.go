@@ -936,11 +936,13 @@ func AXWindowPresent(pid int, wid uint32) bool {
 // AXWindowEdited, AXUnfocus, AXSelectWholeText, AXCollapseCaret, AXHover and AXUnhover
 // are macOS-specific helpers; Windows uses UI Automation and real-pointer hover.
 func AXWindowEdited(pid int, wid uint32) (edited, known bool) { return false, false }
+func AXWindowHasDocumentUI(pid int, wid uint32) bool          { return false }
 func AXUnfocus(pid int, wid uint32, id int) bool              { return false }
 func AXSelectWholeText(pid int, wid uint32, id int) (int, bool) {
 	return 0, false
 }
-func AXCollapseCaret(pid int, wid uint32, id int) bool       { return false }
+func AXTextSelection(pid int, wid uint32, id int) (int, int, bool) { return 0, 0, false }
+func AXCollapseCaret(pid int, wid uint32, id int) bool             { return false }
 func AXHover(pid int, wid uint32, id int) (int, bool, error) { return 0, false, nil }
 func AXUnhover(pid int, wid uint32)                          {}
 func PopupHostWindow(pid int, wid uint32) uint32             { return 0 }

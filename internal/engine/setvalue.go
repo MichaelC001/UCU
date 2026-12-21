@@ -51,19 +51,24 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 	if ownList(n) {
 		return e.setByKeys(session, t, n, a, func() error { return chooseOwn(t, n, a.Value) })
 	}
+	t.others = notNamed(t, n)
 	opt := a.optsFor(session, true)
 	e.begin(t, 0, 0, false, &opt)
 	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, t.win.ID)
 	noteEdit(t.app.PID)
 
-	committed, editErr := setSingleLineByEdit(t, n, a.Value)
-	if editErr != nil {
+	editRes := setSingleLineByEdit(t, n, a.Value)
+	if editRes.err != nil {
 		e.cursorFail(session)
-		return errorResult("%v", editErr)
+		return errorResult("%v", editRes.err)
 	}
 	var docNote string
 	var docMismatch bool
-	if !committed {
+	if editRes.status == editNotAttempted {
+		if err := checkUserTakeover(t); err != nil {
+			e.cursorFail(session)
+			return errorResult("%v; nothing was written", err)
+		}
 		if err := t.inputFor(n).AXSetValue(n.ID, a.Value); err != nil {
 			e.cursorFail(session)
 			return errorResult("%v", err)
@@ -72,10 +77,15 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 	}
 	settleDirect(&opt)
 	note, partial := fmt.Sprintf("Set the value of %s.", describe(n, t, 0, 0)), ""
-	if committed {
+	switch editRes.status {
+	case editCommitted:
 		note = fmt.Sprintf("Set and committed the value of %s.", describe(n, t, 0, 0))
+	case editUncertain:
+		note = strings.TrimSpace(editRes.note)
+		partial = note
+		opt.verdict = "Result: not confirmed: " + note
 	}
-	if e.prog == nil || !n.TextInput && !opt.quiet { // of a text a program reads back what it wrote itself
+	if editRes.status != editUncertain && (e.prog == nil || !n.TextInput && !opt.quiet) { // of a text a program reads back what it wrote itself
 		other, err := wroteValue(t, n, a.Value)
 		if err != nil {
 			e.cursorFail(session)
@@ -94,7 +104,7 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 			opt.verdict = "Result: not confirmed:" + docNote
 		}
 	}
-	if n.TextInput && !committed {
+	if n.TextInput && editRes.status == editNotAttempted {
 		note += " A direct value write may be ignored by " + platform.TypedInto + "; use type_text if the app does not react."
 	}
 	r := e.state(t, note, opt)
