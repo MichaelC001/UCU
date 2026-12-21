@@ -59,14 +59,21 @@ func TestSentinelDualUseTyping(t *testing.T) {
 	since := time.Now()
 	var wg sync.WaitGroup
 	// Concurrently stream real keystrokes into the foreground "user" window.
+	// Use static US-ANSI virtual keycodes rather than platform.Keymap(), because
+	// ucu_keymap_json dispatches synchronously to the main Cocoa queue which is not
+	// pumped in a Go test binary.
 	const userWord = "user0123456789"
-	km := platform.Keymap()
+	usANSI := map[rune]int{
+		'u': 32, 's': 1, 'e': 14, 'r': 15,
+		'0': 29, '1': 18, '2': 19, '3': 20, '4': 21,
+		'5': 23, '6': 22, '7': 26, '8': 28, '9': 25,
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		for _, ch := range userWord {
-			if ks, ok := km[string(ch)]; ok {
-				platform.HIDCombo(ks.Code, ks.Flags)
+			if code, ok := usANSI[ch]; ok {
+				platform.HIDCombo(code, 0)
 			}
 			time.Sleep(120 * time.Millisecond)
 		}

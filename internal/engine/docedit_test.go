@@ -619,29 +619,38 @@ func TestTypeStringsStopsBetweenChunksOnUserTakeover(t *testing.T) {
 	}
 }
 
-// Verifies that when an editor rejects direct insert/splice and the user starts composing
-// while waiting for readback before falling back to key events, zero chunks are sent.
+// Verifies that when an editor accepts splice without reflecting the text during readback
+// wait and the user starts composing during that wait before falling back to key events,
+// zero fallback chunks are sent.
 func TestWritePlainLinesStopsBeforeKeysFallbackOnUserTakeover(t *testing.T) {
 	setupDocEditHooks(t)
 	tg := makeDocTarget()
 	body := &platform.Node{ID: 4, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: "old"}
 
+	spliced := false
+	userActive := false
+	seeCallsAfterSplice := 0
 	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		if spliced {
+			seeCallsAfterSplice++
+			if seeCallsAfterSplice >= 2 {
+				userActive = true // user starts composing during the valueContains readback poll
+			}
+		}
 		return &platform.Node{ID: 4, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: "old"}, nil
 	}
-	userActive := false
 	composing = func(int) bool { return userActive }
 	keysCalls := 0
 	f := &rejectDirectField{
-		onSplice: func() { userActive = true }, // user starts composing during splice/readback wait
+		onSplice: func() { spliced = true },
 		onKeys:   func(string) { keysCalls++ },
 	}
 	_, _, err := writePlainLines(f, tg, body, "replacement text")
 	if err == nil || !strings.Contains(err.Error(), "nothing was typed") {
-		t.Fatalf("expected abort before keys fallback when user started composing during splice wait, got err=%v keysCalls=%d", err, keysCalls)
+		t.Fatalf("expected abort before keys fallback when user started composing during readback wait, got err=%v keysCalls=%d", err, keysCalls)
 	}
-	if keysCalls != 0 {
-		t.Fatalf("expected 0 key fallback sends after user takeover, got %d", keysCalls)
+	if seeCallsAfterSplice < 2 || keysCalls != 0 {
+		t.Fatalf("expected readback poll before abort and 0 key fallback sends, got reads=%d keysCalls=%d", seeCallsAfterSplice, keysCalls)
 	}
 }
 
@@ -655,7 +664,7 @@ func (r *rejectDirectField) splice(string) error {
 	if r.onSplice != nil {
 		r.onSplice()
 	}
-	return errors.New("refused")
+	return nil // accepted, triggering the 600ms valueContains readback wait
 }
 func (r *rejectDirectField) ready() error        { return nil }
 func (r *rejectDirectField) keys(s string) error { r.onKeys(s); return nil }

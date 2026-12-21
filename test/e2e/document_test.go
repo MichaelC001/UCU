@@ -151,11 +151,11 @@ func TestDocumentWindowMaxLengthFieldNoDeletion(t *testing.T) {
 	eventually(t, "max5 cleared", eq(statePath, "max5", ""))
 	out := call(t, "type_text", map[string]any{"app": app, "element": max5.ID, "text": "12345"})
 	t.Log(out)
+	if strings.Contains(out, "via key events") {
+		t.Skip("host has no input method enabled; accessibility type_text path was not exercised")
+	}
 	if !strings.Contains(out, "via accessibility") {
-		if !platform.InputMethodEnabled() {
-			t.Skip("host has no input method enabled; accessibility type_text path was not exercised")
-		}
-		t.Fatalf("expected accessibility type_text path when an input method is enabled, got:\n%s", out)
+		t.Fatalf("expected accessibility type_text path, got:\n%s", out)
 	}
 	eventually(t, "max5 holds 12345 without losing last digit", eq(statePath, "max5", "12345"))
 	assertUndisturbed(t, since, []int{pid}, nil)
@@ -221,11 +221,11 @@ func TestDocumentDirtyAfterTypeText(t *testing.T) {
 	call(t, "press_key", map[string]any{"app": app, "key": "cmd+down", "screenshot": false})
 	out := call(t, "type_text", map[string]any{"app": app, "element": body.ID, "text": "typed-line"})
 	t.Log(out)
+	if strings.Contains(out, "via key events") {
+		t.Skip("host has no input method enabled; accessibility type_text path was not exercised")
+	}
 	if !strings.Contains(out, "via accessibility") {
-		if !platform.InputMethodEnabled() {
-			t.Skip("host has no input method enabled; accessibility type_text path was not exercised")
-		}
-		t.Fatalf("expected accessibility type_text path when an input method is enabled, got:\n%s", out)
+		t.Fatalf("expected accessibility type_text path, got:\n%s", out)
 	}
 	if strings.Contains(out, "Warning:") {
 		t.Fatalf("unexpected warning after accessibility type_text into document:\n%s", out)

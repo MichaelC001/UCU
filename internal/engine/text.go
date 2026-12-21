@@ -491,6 +491,9 @@ func writePlainLines(f textField, t target, n *platform.Node, text string) (how 
 			return "", false, fmt.Errorf("%w; the text was not typed", err)
 		}
 		if err := f.keys(line); err != nil {
+			if len(lines) > 1 {
+				return "", false, fmt.Errorf("line %d of %d: %w", i+1, len(lines), err)
+			}
 			return "", false, err
 		}
 		method = "text key events"

@@ -213,9 +213,16 @@ var swiftVersion = sync.OnceValue(func() []byte {
 })
 
 // cachedApp is the fixture compiled, with the window code they share, into a minimal app
-// bundle. The fixture is compiled as main.swift, the one file that may run code at its top.
-// The build of an earlier version of the fixture is removed.
+// bundle. When UCU_E2E_FIXTURES_DIR holds a prebuilt <name>.app (e.g. built on the host
+// for a headless VM without Xcode Command Line Tools), that copy is reused directly.
+// Otherwise the build is cached in the user's cache folder by source hash.
 func cachedApp(name, src string) string {
+	if prebuiltDir := os.Getenv("UCU_E2E_FIXTURES_DIR"); prebuiltDir != "" {
+		prebuilt := filepath.Join(prebuiltDir, name+".app")
+		if info, err := os.Stat(prebuilt); err == nil && info.IsDir() {
+			return prebuilt
+		}
+	}
 	fixtures := filepath.Join(root, "test/e2e/fixtures")
 	code, err1 := os.ReadFile(filepath.Join(fixtures, src))
 	window, err2 := os.ReadFile(filepath.Join(fixtures, "window.swift"))
@@ -566,6 +573,8 @@ func assertUndisturbed(t *testing.T, since time.Time, pids []int, targets [][2]f
 			WID     int     `json:"wid"`
 			OverPID int     `json:"over_pid"`
 			ID      string  `json:"id"`
+			Owner   string  `json:"owner"`
+			Title   string  `json:"title"`
 			X, Y    float64
 		}
 		if json.Unmarshal([]byte(line), &ev) != nil {
@@ -598,7 +607,7 @@ func assertUndisturbed(t *testing.T, since time.Time, pids []int, targets [][2]f
 			t.Errorf("the active desktop Space switched during background automation")
 		case "user_popup":
 			if strict && !isFixture[ev.PID] {
-				t.Errorf("unexpected popup window %d appeared on user app pid %d", ev.WID, ev.PID)
+				t.Errorf("unexpected popup window %d appeared on user app pid %d (owner=%q title=%q)", ev.WID, ev.PID, ev.Owner, ev.Title)
 			}
 		case "mouse":
 			if strict && hasStartMouse && math.Hypot(ev.X-startX, ev.Y-startY) > 1.0 {

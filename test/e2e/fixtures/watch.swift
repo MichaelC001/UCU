@@ -40,6 +40,8 @@ struct WinSnap {
     let wid: Int
     let pid: Int32
     let layer: Int
+    let owner: String
+    let title: String
 }
 
 func visibleNormalWindows() -> [WinSnap] {
@@ -57,7 +59,9 @@ func visibleNormalWindows() -> [WinSnap] {
               let bounds = w[kCGWindowBounds as String] as? [String: Any],
               let bw = bounds["Width"] as? Double, let bh = bounds["Height"] as? Double,
               bw >= 40 && bh >= 40 else { continue }
-        snaps.append(WinSnap(wid: wid, pid: pid, layer: layer))
+        let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
+        let title = (w[kCGWindowName as String] as? String) ?? ""
+        snaps.append(WinSnap(wid: wid, pid: pid, layer: layer, owner: owner, title: title))
     }
     return snaps
 }
@@ -68,7 +72,11 @@ var lastMouse = CGEvent(source: nil)!.location
 var lastClip = NSPasteboard.general.changeCount
 var lastFrontWid: Int = visibleNormalWindows().first(where: { $0.pid == currentFrontPID })?.wid ?? 0
 var userAppWids = Set(visibleNormalWindows().filter { $0.pid == currentFrontPID }.map { $0.wid })
-var lastAboveFront = Set<Int>()
+var lastBelowFront: Set<Int> = {
+    let wins = visibleNormalWindows()
+    guard lastFrontWid != 0, let idx = wins.firstIndex(where: { $0.wid == lastFrontWid }) else { return [] }
+    return Set(wins.enumerated().compactMap { i, w in (i > idx && w.pid != currentFrontPID && w.layer == 0) ? w.wid : nil })
+}()
 
 log([
     "ev": "start",
@@ -91,14 +99,27 @@ DistributedNotificationCenter.default().addObserver(
     }
 }
 
+let ignoredSystemOverlays: Set<String> = [
+    "com.apple.UserNotificationCenter",
+    "com.apple.notificationcenterui",
+    "com.apple.controlcenter",
+]
+
 NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
     let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
     let pid = a?.processIdentifier ?? 0
+    if let bid = a?.bundleIdentifier, ignoredSystemOverlays.contains(bid) {
+        return
+    }
     currentFrontPID = pid
     let wins = visibleNormalWindows()
     lastFrontWid = wins.first(where: { $0.pid == pid })?.wid ?? 0
     userAppWids = Set(wins.filter { $0.pid == pid }.map { $0.wid })
-    lastAboveFront.removeAll()
+    if lastFrontWid != 0, let idx = wins.firstIndex(where: { $0.wid == lastFrontWid }) {
+        lastBelowFront = Set(wins.enumerated().compactMap { i, w in (i > idx && w.pid != pid && w.layer == 0) ? w.wid : nil })
+    } else {
+        lastBelowFront.removeAll()
+    }
     log(["ev": "activate", "pid": pid, "name": a?.localizedName ?? ""])
 }
 
@@ -130,25 +151,27 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
     let wins = visibleNormalWindows()
     if currentFrontPID != 0 {
         // Track unexpected new windows/dialogs on the user's frontmost app.
-        let nowUserWids = Set(wins.filter { $0.pid == currentFrontPID }.map { $0.wid })
-        for wid in nowUserWids.subtracting(userAppWids) {
-            log(["ev": "user_popup", "pid": currentFrontPID, "wid": wid])
+        let nowUserWins = wins.filter { $0.pid == currentFrontPID }
+        let nowUserWids = Set(nowUserWins.map { $0.wid })
+        for w in nowUserWins where !userAppWids.contains(w.wid) {
+            log(["ev": "user_popup", "pid": currentFrontPID, "wid": w.wid, "owner": w.owner, "title": w.title])
         }
         userAppWids = nowUserWids
 
-        // Detect any other process raising a normal window above the user's frontmost window.
+        // Detect any existing background window of another process raising from below
+        // the user's frontmost window to above it (true Z-order raise).
         if lastFrontWid != 0, let idx = wins.firstIndex(where: { $0.wid == lastFrontWid }) {
-            var above = Set<Int>()
-            for i in 0..<idx {
-                let w = wins[i]
-                if w.pid != currentFrontPID && w.layer == 0 {
-                    above.insert(w.wid)
-                    if !lastAboveFront.contains(w.wid) {
+            var below = Set<Int>()
+            for (i, w) in wins.enumerated() where w.pid != currentFrontPID && w.layer == 0 {
+                if i < idx {
+                    if lastBelowFront.contains(w.wid) {
                         log(["ev": "zorder", "pid": w.pid, "wid": w.wid, "over_pid": currentFrontPID])
                     }
+                } else if i > idx {
+                    below.insert(w.wid)
                 }
             }
-            lastAboveFront = above
+            lastBelowFront = below
         }
     }
 }
