@@ -188,13 +188,15 @@ func KeepBackgroundFileKeys(wid uint32) func() {
 		}
 		return false
 	})
+	entry := fileKeyWatches.add(targetPID, watch.end)
 	return func() {
 		if locked {
 			unlockFront()
 		}
 		// Keep the 5 ms watch briefly after press_key returns: Explorer finishes an async
 		// Ctrl+V paste and activates the destination window 100-300 ms later (2026-12-18).
-		time.AfterFunc(350*time.Millisecond, watch.end)
+		// StandDownFileKeys stops this immediately when a foreground action activates Explorer.
+		entry.linger(350*time.Millisecond, func() { fileKeyWatches.remove(targetPID, entry) })
 	}
 }
 
@@ -202,10 +204,11 @@ func KeepBackgroundFileKeys(wid uint32) func() {
 // forward, and notes which did: the window that answers for an app already open may not be
 // a new one.
 type launchFront struct {
-	mu   sync.Mutex
-	came map[hwnd]bool
-	stop chan struct{}
-	done chan struct{}
+	mu      sync.Mutex
+	came    map[hwnd]bool
+	stop    chan struct{}
+	done    chan struct{}
+	endOnce sync.Once
 }
 
 // keepBehind watches from now until end. theirs picks the app's windows. File Explorer came
@@ -307,7 +310,7 @@ func (l *launchFront) took(h hwnd) bool {
 }
 
 func (l *launchFront) end() {
-	close(l.stop)
+	l.endOnce.Do(func() { close(l.stop) })
 	<-l.done
 }
 

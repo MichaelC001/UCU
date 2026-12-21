@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf16"
@@ -336,23 +335,29 @@ func explorerKeys(pid int, h hwnd) hwnd {
 	if explorerBarActive(root, h) {
 		return h
 	}
-	if !strings.HasPrefix(h.baseClass(), "edit") {
-		if n := AXFocused(pid, uint32(root)); n == nil || !n.TextInput {
-			if list := explorerList(h); list != 0 {
-				// A window that was never in front has not given its list the focus, and the list
-				// then leaves Ctrl+X, F2, Return and Ctrl+A alone: in one window of six nothing
-				// was cut or renamed, while Alt+Up, which is the window's, worked (2026-12-12).
-				if !list.holdsFocus() {
-					_, tid := h.pidTID()
-					gi, _ := threadInfo(tid)
-					err := takeFocus(list)
-					debugf("the keys of File Explorer were with %s, now with its list: %v", gi.hwndFocus.class(), err)
-				}
-				h = list
-			}
-		}
-	}
-	return h
+	return hwnd(resolveExplorerKeyTarget(uintptr(h), explorerKeyOps{
+		rootClass: root.class(),
+		baseClass: h.baseClass(),
+		axTextFocused: func() bool {
+			n := AXFocused(pid, uint32(root))
+			return n != nil && n.TextInput
+		},
+		listOf:     func() uintptr { return uintptr(explorerList(h)) },
+		holdsFocus: func(w uintptr) bool { return hwnd(w).holdsFocus() },
+		takeListFocus: func(w uintptr) error {
+			// A window that was never in front has not given its list the focus, and the list
+			// then leaves Ctrl+X, F2, Return and Ctrl+A alone: in one window of six nothing
+			// was cut or renamed, while Alt+Up, which is the window's, worked (2026-12-12).
+			_, tid := h.pidTID()
+			gi, _ := threadInfo(tid)
+			err := takeFocus(hwnd(w))
+			debugf("the keys of File Explorer were with %s, now with its list: %v", gi.hwndFocus.class(), err)
+			return err
+		},
+		currentFocus: func() uintptr { return uintptr(focusIn(root)) },
+		isIsland:     func(w uintptr) bool { return isExplorerIsland(hwnd(w)) },
+		markBar:      func() { explorerBar.Store(root, time.Now()) },
+	}))
 }
 
 // explorerList is the file list of a File Explorer window, or 0. In the background the

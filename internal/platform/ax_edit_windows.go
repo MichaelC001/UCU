@@ -294,12 +294,40 @@ func (t Target) AXFocus(id int) error {
 		}
 		return errors.New("focusing an element of a Chromium window from the background brings the window forward")
 	}
-	return shielded(h, func() error {
+	if err := shielded(h, func() error {
 		if err := t.check(); err != nil {
 			return err
 		}
 		return focus(el)
-	})
+	}); err != nil {
+		return err
+	}
+	// UIA SetFocus on a background WinUI island (such as File Explorer's address bar) can
+	// briefly activate the window; putting the user's window back clears the thread's focus,
+	// leaving nothing focused even though SetFocus succeeded (Windows 11, 2026-12-21).
+	// Re-attach thread focus to the XAML island hosting the element; if the field still does
+	// not hold focus, report the miss so click falls back to a background pointer click.
+	if root := h.rootOwner(); root != 0 {
+		cur := focusIn(root)
+		if cur == 0 && root.class() == "CabinetWClass" {
+			if n, err := AXInfo(pid, wid, id); err == nil && n.W > 0 && n.H > 0 {
+				if island := deepestChild(root, int32(math.Round(n.X+n.W/2)), int32(math.Round(n.Y+n.H/2))); isExplorerIsland(island) {
+					_ = focusWithin(island)
+					cur = focusIn(root)
+				}
+			}
+		}
+		if cur == 0 {
+			return errors.New("the field did not take the focus")
+		}
+		if root.class() == "CabinetWClass" {
+			if n, err := AXInfo(pid, wid, id); err == nil && n.TextInput && !n.Focused {
+				return errors.New("the field did not take the focus")
+			}
+			noteExplorerClick(root, cur)
+		}
+	}
+	return nil
 }
 
 // focusWithin gives a control the keyboard focus inside its own app. Its thread is not in

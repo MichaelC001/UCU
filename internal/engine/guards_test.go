@@ -678,3 +678,18 @@ func TestInForegroundDoesNotRunTargetEndedBeforeActivate(t *testing.T) {
 		t.Fatalf("err=%v endedCalls=%d, want post-activation one-shot error once", err, endedCalls)
 	}
 }
+
+// KeepBackgroundFileKeys keeps a 5 ms foreground watch alive for 350 ms after a background
+// key action on Windows File Explorer. Without standing it down too, bringing Explorer
+// forward within that window was immediately pushed back behind the previous window
+// (Windows 11, 2026-12-22).
+func TestStandDownStopsFileKeyWatches(t *testing.T) {
+	old := standDownFileKeys
+	t.Cleanup(func() { standDownFileKeys = old })
+	var gotPID int
+	standDownFileKeys = func(pid int) { gotPID = pid }
+	standDown(6220)
+	if gotPID != 6220 {
+		t.Fatalf("standDown did not stand down File Explorer key watches: got pid %d, want 6220", gotPID)
+	}
+}

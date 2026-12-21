@@ -247,7 +247,9 @@ func TestExperimentExplorerAddressBar(t *testing.T) {
 		bringFront(t, pid, win)
 		_ = callRaw("press_key", map[string]any{"key": "ctrl+l", "foreground": true})
 		_ = callRaw("type_text", map[string]any{"text": dirA + "\n", "foreground": true})
-		within(4*time.Second, func() bool { return strings.EqualFold(docNow(), dirA) })
+		if !within(4*time.Second, func() bool { return strings.EqualFold(docNow(), dirA) }) {
+			t.Logf("[resetToA] warning: Explorer stayed at %q instead of %q", docNow(), dirA)
+		}
 		bringFront(t, other.pid, other.window)
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -352,6 +354,7 @@ func TestExperimentExplorerAddressBar(t *testing.T) {
 	if c := pickAddressField(findAddressCandidates("case5b-pre")); c != nil {
 		r2 = callRaw("type_text", map[string]any{"element": c.ID, "text": dirB + "\n", "foreground": true})
 		t.Logf("case5b fg type(elem,\\n): isErr=%v %s", r2.IsError, Gist(r2.Text, true))
+		inspect("case5b-after-fg-type")
 		ok5b := within(2*time.Second, func() bool { return strings.EqualFold(docNow(), dirB) })
 		t.Logf("RESULT case5b (fg type(elem,+\\n), user in front): navigated=%v doc=%q", ok5b, docNow())
 	}

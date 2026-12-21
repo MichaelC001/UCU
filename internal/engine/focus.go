@@ -163,11 +163,14 @@ func guardFocusFrom(pid int, window uint32, prev front, span time.Duration, most
 	}()
 }
 
+var standDownFileKeys = platform.StandDownFileKeys // a variable for tests
+
 // standDown stops the watches on an app: a foreground action is bringing it forward.
 func standDown(pid int) {
 	focusGuards.Lock()
 	focusGuards.round[pid]++
 	focusGuards.Unlock()
+	standDownFileKeys(pid)
 }
 
 // inFront reports whether the app has the keyboard and is in front: where the system goes by

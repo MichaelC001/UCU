@@ -172,12 +172,14 @@ func startChromeAt(t *testing.T, path string) twoWindows {
 	return two
 }
 
-// bringFront puts the window that stands for the user's in front.
+// bringFront puts a window in front, standing down any background focus watch on its pid
+// first so an earlier background action does not immediately send the window back.
 func bringFront(t *testing.T, pid int, w uint32) {
 	t.Helper()
+	standDown(pid)
 	_ = platform.Activate(pid, w)
 	if !within(3*time.Second, func() bool { return platform.KeyboardWindow() == w }) {
-		t.Fatal("the window that stands for the user's did not come to the front")
+		t.Fatalf("window 0x%x (pid %d) did not come to the front; foreground is now 0x%x", w, pid, platform.KeyboardWindow())
 	}
 }
 
