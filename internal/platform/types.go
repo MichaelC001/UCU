@@ -56,14 +56,15 @@ func (n Node) HasAction(name string) bool {
 
 // Snapshot is a pruned accessibility view of one window.
 type Snapshot struct {
-	Title     string  `json:"title"`
-	Nodes     []Node  `json:"nodes"`
-	Truncated bool    `json:"truncated"`
-	Elided    bool    `json:"-"` // element list deliberately left out (unchanged since last time)
-	X         float64 `json:"x"`
-	Y         float64 `json:"y"`
-	W         float64 `json:"w"`
-	H         float64 `json:"h"`
+	Title      string  `json:"title"`
+	Nodes      []Node  `json:"nodes"`
+	Truncated  bool    `json:"truncated"`
+	Elided     bool    `json:"-"` // element list deliberately left out (unchanged since last time)
+	HostWindow uint32  `json:"host_window,omitempty"`
+	X          float64 `json:"x"`
+	Y          float64 `json:"y"`
+	W          float64 `json:"w"`
+	H          float64 `json:"h"`
 }
 
 // MenuItem is an entry of an app's menu bar.
@@ -105,6 +106,7 @@ type Window struct {
 	Order    int     `json:"order"` // front-to-back position among all windows
 	Owner    uint32  `json:"-"`     // the window it belongs to, where the system tells (DialogWindows)
 	Popup    bool    `json:"-"`     // a list of suggestions under a field, which keeps the keys
+	PopupOf  uint32  `json:"-"`     // original popup window id when resolved to its host main window
 }
 
 // Screen is a display frame in global Quartz points.

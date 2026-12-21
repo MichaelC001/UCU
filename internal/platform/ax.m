@@ -475,6 +475,23 @@ int ucu_ax_perform(int pid, uint32_t wid, int ident, const char *action, char **
     }
 }
 
+int ucu_ax_choose_silent(int pid, uint32_t wid, int ident, const char *value) {
+    UCU_POOL;
+    AXUIElementRef el = NULL;
+    BOOL web = NO;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef found = ucu_lookup(pid, wid, ident, &web, NULL);
+        if (found && !web && [ucu_attr(found, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXPopUpButtonRole]) {
+            el = (AXUIElementRef)CFRetain(found);
+        }
+    }
+    if (!el) return 0;
+    NSString *s = [NSString stringWithUTF8String:value];
+    int ok = ucu_choose_item_silent(pid, wid, el, s);
+    CFRelease(el);
+    return ok;
+}
+
 int ucu_ax_set_value(int pid, uint32_t wid, int ident, const char *value, char **err) {
     UCU_POOL;
     @synchronized(ucu_ax_lock(pid)) {

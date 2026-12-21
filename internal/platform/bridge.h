@@ -90,6 +90,9 @@ uint32_t ucu_ax_sheet(int pid, uint32_t wid); // the sheet on a window, or 0
 int ucu_ax_stands_alone(int pid, uint32_t wid); // whether a window is a document's, not a dialog or panel
 int ucu_belongs_to(int pid, uint32_t wid, uint32_t other); // whether a window is wid or hangs on it
 int ucu_ax_is_list(int pid, uint32_t wid); // a window that is nothing but a list
+uint32_t ucu_ax_popup_host(int pid, uint32_t wid); // host main window id for an unowned popup window, or 0
+int ucu_window_rect_covered(int pid, uint32_t wid, double x, double y, double w, double h);
+int ucu_ax_choose_silent(int pid, uint32_t wid, int ident, const char *value);
 uint32_t ucu_ax_keys_to(int pid, uint32_t wid, int change); // the other window that takes the keys, or 0
 int ucu_ax_window(int pid, uint32_t wid, const char *action, double x, double y, double w, double h, char **err);
 int ucu_ax_window_minimized(int pid, uint32_t wid);

@@ -346,6 +346,14 @@ func windowIn(app platform.App, spec string, list func(pid int) ([]platform.Wind
 		if w, ok := windowNamed(all, spec); ok {
 			return w, nil
 		}
+		if id, err := strconv.ParseUint(spec, 10, 32); err == nil && id > 0 {
+			if host := platform.PopupHostWindow(app.PID, uint32(id)); host != 0 {
+				if w, ok := windowNamed(all, strconv.FormatUint(uint64(host), 10)); ok {
+					w.PopupOf = uint32(id)
+					return w, nil
+				}
+			}
+		}
 		return platform.Window{}, fmt.Errorf("%s has no window matching %q; use list_windows", app.Name, spec)
 	}
 	if w, ok := hostedAlert(all); ok {

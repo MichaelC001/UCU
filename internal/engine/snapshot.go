@@ -264,6 +264,11 @@ func (e *Engine) observe(t target, opt stateOpts) observation {
 		}
 		trace("ocr", start)
 	}
+	if t.win.PopupOf != 0 {
+		o.notes = append(o.notes, fmt.Sprintf("Note: popup window %d belongs to main window %d; showing the host window and its open menu.", t.win.PopupOf, t.win.ID))
+	} else if o.snap != nil && o.snap.HostWindow != 0 && o.snap.HostWindow != t.win.ID {
+		o.notes = append(o.notes, fmt.Sprintf("Note: popup window %d belongs to main window %d.", t.win.ID, o.snap.HostWindow))
+	}
 	if o.snap != nil && opt.scope == 0 && !opt.overview && !platform.HasPage(o.snap.Nodes) {
 		off := platform.PagesOff(t.win.ID)
 		if off == "" && platform.Chromium(t.app.PID) {

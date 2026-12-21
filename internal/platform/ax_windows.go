@@ -940,9 +940,13 @@ func AXUnfocus(pid int, wid uint32, id int) bool              { return false }
 func AXSelectWholeText(pid int, wid uint32, id int) (int, bool) {
 	return 0, false
 }
-func AXCollapseCaret(pid int, wid uint32, id int) bool           { return false }
-func AXHover(pid int, wid uint32, id int) (int, bool, error)     { return 0, false, nil }
-func AXUnhover(pid int, wid uint32)                              {}
+func AXCollapseCaret(pid int, wid uint32, id int) bool       { return false }
+func AXHover(pid int, wid uint32, id int) (int, bool, error) { return 0, false, nil }
+func AXUnhover(pid int, wid uint32)                          {}
+func PopupHostWindow(pid int, wid uint32) uint32             { return 0 }
+func WindowRectCovered(pid int, wid uint32, x, y, w, h float64) bool {
+	return false
+}
 
 // AXFocusedWindow is the window the app has its focus in, or 0.
 func AXFocusedWindow(pid int) uint32 {

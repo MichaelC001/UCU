@@ -305,9 +305,35 @@ func AXUnhover(pid int, wid uint32) {
 	C.ucu_ax_unhover(C.int(pid), C.uint32_t(wid))
 }
 
+// PopupHostWindow resolves an unowned popup window id (such as a context menu or
+// borderless popover) to its host main window id, or 0 if not a popup or unresolvable.
+func PopupHostWindow(pid int, wid uint32) uint32 {
+	if Quiet(pid) {
+		return 0
+	}
+	return uint32(C.ucu_ax_popup_host(C.int(pid), C.uint32_t(wid)))
+}
+
+// WindowRectCovered reports whether the rect inside wid is covered by another visible app
+// window (or whether wid is not currently on screen).
+func WindowRectCovered(pid int, wid uint32, x, y, w, h float64) bool {
+	return C.ucu_window_rect_covered(C.int(pid), C.uint32_t(wid), C.double(x), C.double(y), C.double(w), C.double(h)) != 0
+}
+
+func startsWithASCIIAlnum(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
 // AXSetValue writes an element's value attribute, or chooses the option a pop-up button has
-// by that name. The button's menu opens for it and takes the user's keys for a moment, so
-// that waits until they pause.
+// by that name. When a native pop-up button is covered by another window and the option
+// starts with an ASCII letter or digit, silent type-ahead selection is attempted first so
+// no menu draws over the user's window; otherwise (or on fallback) the menu opens briefly
+// once the user pauses.
 func (t Target) AXSetValue(id int, value string) error {
 	pid, wid := t.PID, t.Window
 
@@ -322,6 +348,17 @@ func (t Target) AXSetValue(id int, value string) error {
 		return t.setPageField(n, value)
 	}
 	if n.Role == "AXPopUpButton" && !n.Web {
+		if WindowRectCovered(pid, wid, n.X, n.Y, n.W, n.H) && startsWithASCIIAlnum(value) {
+			if err := t.check(); err != nil {
+				return err
+			}
+			c, free := cstr(value)
+			ok := C.ucu_ax_choose_silent(C.int(pid), C.uint32_t(wid), C.int(id), c) != 0
+			free()
+			if ok {
+				return nil
+			}
+		}
 		for deadline := time.Now().Add(5 * time.Second); UserIdleSeconds() < 1; time.Sleep(100 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				return errors.New("the user is typing or using the mouse, and the list takes the keyboard while it is open, so it waits for a pause. Retry shortly")

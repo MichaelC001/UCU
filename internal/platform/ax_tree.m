@@ -161,6 +161,18 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     BOOL fresh = ucu_enable_web_accessibility(pid, app);
     AXUIElementRef win = ucu_window_element(app, wid);
+    uint32_t hostWid = 0;
+    BOOL popupRootIsMenu = NO;
+    if (!win) {
+        AXUIElementRef popupEl = NULL;
+        hostWid = ucu_popup_host_window(pid, wid, &popupEl);
+        if (popupEl) {
+            win = popupEl;
+            popupRootIsMenu = [ucu_attr(win, kAXRoleAttribute) isEqualToString:@"AXMenu"];
+        } else if (hostWid != 0) {
+            win = ucu_window_element(app, hostWid);
+        }
+    }
     id focused = ucu_attr(app, kAXFocusedUIElementAttribute);
     // Context and pop-up menus hang off the application element while open.
     NSMutableArray *menus = [NSMutableArray array];
@@ -206,10 +218,13 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
             w.maxNodes = max_nodes > 0 ? max_nodes : 400;
             w.maxDepth = max_depth;
             w.focused = focused;
-            CGRect clip = CGRectIsNull(wf) ? CGRectInfinite : wf;
+            w.inMenu = popupRootIsMenu;
+            CGRect clip = (popupRootIsMenu || CGRectIsNull(wf)) ? CGRectInfinite : wf;
             ucu_walk(w, (__bridge AXUIElementRef)root, scope > 0 ? 1 : 0, 0, inWeb, clip, nil, nil);
-            if (scope == 0) {
+            if (scope == 0 && !popupRootIsMenu) {
                 for (id menu in menus) ucu_walk(w, (__bridge AXUIElementRef)menu, 1, 0, NO, CGRectInfinite, nil, nil);
+                [reg endSnapshot];
+            } else if (scope == 0) {
                 [reg endSnapshot];
             }
         }
@@ -219,7 +234,7 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
         // the view as a group with no children at all, and one a moment later the page. A
         // process whose groups stay so for a second is not waking up, and is not waited for
         // again.
-        if (w.webContent || scope > 0) break;
+        if (w.webContent || scope > 0 || popupRootIsMenu) break;
         BOOL chromiumWarming = age >= 0 && age + attempt * 0.25 <= 4;
         BOOL webkitWaking = w.webPending && attempt < 4 && !ucu_web_settled(pid, NO);
         if (!chromiumWarming && !webkitWaking) {
@@ -229,6 +244,8 @@ char *ucu_ax_snapshot(int pid, uint32_t wid, int max_nodes, int scope, int max_d
         [NSThread sleepForTimeInterval:0.25];
     }
     CFRelease(win);
-    return ucu_json(@{@"title": title, @"nodes": w.nodes, @"truncated": @((BOOL)(w.truncated || w.tooDeep)),
-                      @"x": @(wf.origin.x), @"y": @(wf.origin.y), @"w": @(wf.size.width), @"h": @(wf.size.height)});
+    NSMutableDictionary *res = [@{@"title": title, @"nodes": w.nodes, @"truncated": @((BOOL)(w.truncated || w.tooDeep)),
+                                  @"x": @(wf.origin.x), @"y": @(wf.origin.y), @"w": @(wf.size.width), @"h": @(wf.size.height)} mutableCopy];
+    if (hostWid != 0 && hostWid != wid) res[@"host_window"] = @(hostWid);
+    return ucu_json(res);
 }

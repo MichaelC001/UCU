@@ -30,10 +30,10 @@ Temporary tracking checklist for the 8 improvements. Remove this file before fin
   - Added `SetWindowLongPtrW` / `setExStyle` in `win32_windows.go` and `guardHiddenChromium` in `front_windows.go` (`shielded()`), disabling and marking `WS_EX_NOACTIVATE` on hidden (`!visible`) same-process `Chrome_WidgetWin_*` and `Chrome_RenderWidgetHostHWND` helper windows only, with idempotent deferred restoration and zero effect on visible browser windows.
   - Added `TestIsChromiumHelperClass` and `TestHiddenChromiumGuard` in `front_windows_test.go`; verified `TestAddressesReachTheSystemWhole` and Windows amd64 cross-compile (`go vet` + `go test -c`), ready for real Windows execution via Windows Test conversation.
 
-- [ ] **6. Mac covered native popup button silent selection & unowned popup host lookup**
-  - Mac covered native `AXPopUpButton`: when covered by another window (or offscreen) and option begins with ASCII alphanumeric, attempt silent type-ahead selection without opening the menu (guarding against unexpected panels and verifying value readback), falling back smoothly to menu open if unsupported or unsuccessful.
-  - Mac unowned popup windows: when a window id has no direct `AXWindow`, perform a bounded 300 ms hit test at its center and walk ancestors to detect menu/popup and identify its host main window id; handle both `resolveWindow` and `AXSnapshot` cleanly.
-  - Verify with targeted non-focus e2e tests.
+- [x] **6. Mac covered native popup button silent selection & unowned popup host lookup**
+  - Mac covered native `AXPopUpButton`: added `ucu_window_rect_covered` and `ucu_choose_item_silent` (non-space ASCII prefix type-ahead with non-IME key events, multi-window key routing restoration, unexpected menu/panel guard, and readback verification over AppKit's ~1 s commit window) before falling back smoothly to the menu-open path.
+  - Mac unowned popup windows: added `ucu_popup_host_window` (bounded 300 ms center hit test + 40-level ancestor walk + SkyLight parent fallback) wired into both `ucu_ax_snapshot` (`Snapshot.HostWindow`) and `windowIn` (`Window.PopupOf`).
+  - Verified with `TestCoveredPopupSilentSelect` (`menuOpens == 0`, 13.64s, undisturbed), `TestUnownedPopupHostLookup` (`popup -> host` resolved, 3.50s, undisturbed), and `GOOS=windows GOARCH=amd64 go vet ./internal/platform ./internal/engine`.
 
 - [ ] **7. Unattended isolated VM/Sandbox regression runner & 8-check zero-disturbance sentinel**
   - Expand Mac e2e sentinel (`watch.swift` + `harness_test.go`) and Windows sentinel (`front.ps1` / `fgwatch.ps1`) to cover all 8 zero-disturbance checks: focus loss, window raise/Z-order, user typing loss/misdirection, real pointer drift >1 px (strict mode), clipboard change, Space/desktop switch, unexpected popup on user app, activation change.

@@ -205,6 +205,33 @@ BOOL ucu_normal_window(uint32_t wid) {
     return w && (layer == 0 || layer == kCGModalPanelWindowLevel);
 }
 
+// Reports 1 when the rect (x, y, w, h) inside wid is covered by another visible app window
+// or when wid is not on screen; 0 when the rect is uncovered on the current Space.
+int ucu_window_rect_covered(int pid, uint32_t wid, double x, double y, double w, double h) {
+    UCU_POOL;
+    CGRect target = CGRectMake(x, y, w, h);
+    if (CGRectIsEmpty(target)) return 0;
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    pid_t selfPID = getpid();
+    for (NSDictionary *win in windows) {
+        uint32_t curID = [win[(id)kCGWindowNumber] unsignedIntValue];
+        if (curID == wid) return 0;
+        pid_t owner = [win[(id)kCGWindowOwnerPID] intValue];
+        if (owner == pid || owner == selfPID) continue;
+        int layer = [win[(id)kCGWindowLayer] intValue];
+        if (layer != 0 && layer != kCGFloatingWindowLevel && layer != kCGModalPanelWindowLevel) continue;
+        double alpha = win[(id)kCGWindowAlpha] ? [win[(id)kCGWindowAlpha] doubleValue] : 1.0;
+        if (alpha <= 0.05) continue;
+        CGRect r = CGRectNull;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)win[(id)kCGWindowBounds], &r)) continue;
+        if (r.size.width < 20 || r.size.height < 20) continue;
+        if (CGRectIntersectsRect(r, target)) return 1;
+    }
+    // wid was not among on-screen windows (e.g., on another Space or minimized).
+    return 1;
+}
+
 // The windows every app has open, front to back.
 char *ucu_open_windows_json(void) {
     UCU_POOL;

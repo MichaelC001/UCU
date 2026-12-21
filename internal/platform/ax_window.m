@@ -397,3 +397,97 @@ int ucu_ax_window_minimized(int pid, uint32_t wid) {
     CFRelease(win);
     return minimized;
 }
+
+static BOOL ucu_is_popup_role(NSString *role, NSString *subrole) {
+    if ([role isEqualToString:@"AXMenu"] || [role isEqualToString:@"AXMenuItem"] ||
+        [role isEqualToString:@"AXPopover"] || [role isEqualToString:@"AXSheet"]) return YES;
+    if ([subrole isEqualToString:@"AXDialog"] || [subrole isEqualToString:@"AXSystemDialog"] ||
+        [subrole isEqualToString:@"AXFloatingWindow"]) return YES;
+    return NO;
+}
+
+// Resolves an unowned popup window id (such as a context menu or borderless popover that
+// has no direct AXWindow entry) by running a bounded 300 ms hit test at its center and
+// walking ancestors up to 40 levels to identify its host main window id. If out_popup is
+// non-NULL and a popup/menu container element is found, retains and stores it there.
+uint32_t ucu_popup_host_window(int pid, uint32_t wid, AXUIElementRef *out_popup) {
+    if (out_popup) *out_popup = NULL;
+    NSDictionary *info = ucu_window_info(wid);
+    if (!info) return 0;
+    if ([info[(id)kCGWindowOwnerPID] intValue] != pid) return 0;
+    if (![info[(id)kCGWindowIsOnscreen] boolValue]) return 0;
+    CGRect bounds = CGRectNull;
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &bounds) ||
+        bounds.size.width <= 0 || bounds.size.height <= 0) return 0;
+
+    uint32_t parentWid = ucu_parent_window(wid);
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    if (!app) return parentWid;
+    AXUIElementSetMessagingTimeout(app, 0.3f);
+
+    AXUIElementRef hit = NULL;
+    AXError err = AXUIElementCopyElementAtPosition(app, (float)CGRectGetMidX(bounds), (float)CGRectGetMidY(bounds), &hit);
+    uint32_t hostWid = 0;
+    BOOL sawPopup = NO;
+    id popupRoot = nil;
+
+    if (err == kAXErrorSuccess && hit) {
+        id cur = (__bridge id)hit;
+        for (int depth = 0; cur && depth < 40; depth++) {
+            AXUIElementRef c = (__bridge AXUIElementRef)cur;
+            NSString *role = ucu_attr(c, kAXRoleAttribute) ?: @"";
+            NSString *subrole = ucu_attr(c, kAXSubroleAttribute) ?: @"";
+            if (ucu_is_popup_role(role, subrole)) {
+                sawPopup = YES;
+                if ([role isEqualToString:@"AXMenu"] || [role isEqualToString:@"AXPopover"] || [role isEqualToString:@"AXSheet"]) {
+                    popupRoot = cur;
+                }
+            }
+            uint32_t curWid = ucu_window_id_of(c);
+            if (curWid != 0 && curWid != wid && hostWid == 0) {
+                if ([role isEqualToString:@"AXWindow"]) {
+                    hostWid = curWid;
+                    break;
+                }
+                id wAttr = ucu_attr(c, kAXWindowAttribute);
+                if (wAttr) {
+                    uint32_t aw = ucu_window_id_of((__bridge AXUIElementRef)wAttr);
+                    if (aw != 0 && aw != wid) hostWid = aw;
+                }
+            }
+            if ([role isEqualToString:@"AXApplication"]) break;
+            cur = ucu_attr(c, kAXParentAttribute);
+        }
+        CFRelease(hit);
+    }
+
+    if (!sawPopup && parentWid != 0 && !ucu_normal_window(wid)) {
+        sawPopup = YES;
+    }
+    if (hostWid == 0 && sawPopup && parentWid != 0 && parentWid != wid) {
+        hostWid = parentWid;
+    }
+    if (hostWid == 0 && sawPopup) {
+        // Fallback when the menu hangs directly off AXApplication: prefer the app's
+        // focused or main window if it differs from wid.
+        for (NSString *attrName in @[(__bridge NSString *)kAXFocusedWindowAttribute, (__bridge NSString *)kAXMainWindowAttribute]) {
+            id w = ucu_attr(app, (__bridge CFStringRef)attrName);
+            if (w) {
+                uint32_t wnum = ucu_window_id_of((__bridge AXUIElementRef)w);
+                if (wnum != 0 && wnum != wid) { hostWid = wnum; break; }
+            }
+        }
+    }
+    CFRelease(app);
+    if (out_popup && popupRoot) {
+        *out_popup = (AXUIElementRef)CFRetain((__bridge CFTypeRef)popupRoot);
+    }
+    return sawPopup ? hostWid : 0;
+}
+
+uint32_t ucu_ax_popup_host(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        return ucu_popup_host_window(pid, wid, NULL);
+    }
+}

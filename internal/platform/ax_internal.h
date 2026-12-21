@@ -74,7 +74,15 @@ NSMutableDictionary *ucu_node_json(AXUIElementRef el, int ident, NSString *role,
 NSDictionary *ucu_element_json(AXUIElementRef el, int ident, BOOL web); // read here, with its focus and window
 
 // app.m: whether a running app is built on Chromium (Electron too), whose web content
-// has an accessibility tree only once asked for.
+// has an accessibility tree only once asked for, and window server metadata helpers.
 BOOL ucu_app_is_chromium(int pid);
+NSDictionary *ucu_window_info(uint32_t wid);
+int ucu_window_rect_covered(int pid, uint32_t wid, double x, double y, double w, double h);
+
+// ax_window.m: resolves an unowned popup window id (menu/popover) to its host main window id.
+uint32_t ucu_popup_host_window(int pid, uint32_t wid, AXUIElementRef *out_popup);
+
+// ax_menu.m: silent type-ahead selection for covered native pop-up buttons; 1 chosen, 0 fallback.
+int ucu_choose_item_silent(int pid, uint32_t wid, AXUIElementRef popup, NSString *title);
 
 #endif
