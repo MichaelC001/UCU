@@ -13,9 +13,9 @@ import { addToGroup, closeGroup, groupWindow, sessionGroup } from "./groups.js";
 import { unwatchDialogs, watchDialogs } from "./dialogs.js";
 import { CommandError, frameOfElement, frameTree, linesOf, originOf, readDocuments, keptInView, readRows, runInPage, sitesIn, throughParents } from "./frames.js";
 import { listing } from "./listing.js";
-import { cancelCall, changesSince } from "./collect.js";
+import { cancelCall, changesSince, quietFor } from "./collect.js";
 import { instance } from "./numbers.js";
-import { clickElement, coverOf, focusElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement } from "./page.js";
+import { clickElement, coverOf, focusElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement, unusableOf } from "./page.js";
 import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
 import { capture, stage, stagedWindows, unstage } from "./stage.js";
 
@@ -288,6 +288,9 @@ async function watchingDialogs(args, act) {
  * Refuses a press that something on the page keeps from the element (coverOf in page.js), and
  * returns where in the element to press. real is for input that goes to whatever is there.
  */
+/** How long a click waits for a veil over its element to go (requireReachable), in ms. */
+const VEIL_WAIT = 2500;
+
 async function requireReachable(args, real = false, iframesOnly = false) {
   const middle = { x: 0.5, y: 0.5 };
   if (args.force && !iframesOnly) return middle;
@@ -296,7 +299,13 @@ async function requireReachable(args, real = false, iframesOnly = false) {
     if (state) throw new CommandError(state, `element ${args.element} is ${state} now, so nothing was clicked`);
     if (cover ?? (!iframesOnly && real && other)) throw new CommandError("covered", `${cover ?? other} lies over element ${args.element}, so nothing was clicked`);
   };
-  const on = await runInPage(args, coverOf, [args.element, 0, null, iframesOnly]);
+  // A veil that goes away by itself, as a page shows while it saves, is waited out: nothing
+  // has been pressed yet, so trying again presses once.
+  let on = await runInPage(args, coverOf, [args.element, 0, null, iframesOnly]);
+  for (const end = Date.now() + VEIL_WAIT; on.cover && !on.lasting && Date.now() < end; ) {
+    await sleep(120);
+    on = await runInPage(args, coverOf, [args.element, 0, null, iframesOnly]);
+  }
   refuse(on);
   const spot = { ...on.spot, inner: on.inner };
   if (!args.documentId) return spot;
@@ -506,6 +515,18 @@ const handlers = {
   /** Answered at once, unless the page's script is held up. */
   async probe(args) {
     return runInPage({ tabId: args.tabId }, () => ({ done: true }));
+  },
+
+  /** Of the elements, those nobody could use now (unusableOf). */
+  async unusable(args) {
+    await requireOrigin(args);
+    return runInPage(args, unusableOf, [args.elements ?? []]);
+  },
+
+  /** How long the page has been still (quietFor). */
+  async quiet(args) {
+    await requireOrigin(args);
+    return runInPage(args, quietFor);
   },
 
   async keptInView(args) {

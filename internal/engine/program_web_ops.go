@@ -104,18 +104,18 @@ func (p *program) onPage(op string, a programArgs) (any, error) {
 		if more != nil {
 			more(&l)
 		}
-		_, err := p.call("web_look", map[string]any{"tab_id": tab, "aim": l.Aim, "want": l.Want, "timeout": l.Timeout, "gone": l.Gone, "any": l.Any, "all": l.All, "read": l.Read}, "")
+		_, err := p.call("web_look", map[string]any{"tab_id": tab, "aim": l.Aim, "want": l.Want, "timeout": l.Timeout, "gone": l.Gone, "any": l.Any, "all": l.All, "read": l.Read, "quick": l.Quick}, "")
 		return p.found, err
 	}
 	one := func(target *aim, want string) (platform.Node, error) {
 		if target == nil || target.point() {
 			return platform.Node{}, errors.New("this needs an element of the page: \"its name\", {role, name, value, nth}, or one of elements() or rows(). A place in the picture is for the window: tab.window().click([x, y])")
 		}
-		wait := 3000.0
+		wait, quick := 3000.0, true
 		if t, ok := a.Args["timeout"].(float64); ok {
-			wait = min(max(t, 0), 60000)
+			wait, quick = min(max(t, 0), 60000), false
 		}
-		nodes, err := look(target, want, wait, nil)
+		nodes, err := look(target, want, wait, func(l *lookArgs) { l.Quick = quick })
 		if err != nil {
 			return platform.Node{}, err
 		}

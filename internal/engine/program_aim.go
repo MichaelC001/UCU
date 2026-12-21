@@ -191,6 +191,7 @@ type lookArgs struct {
 	Any     bool    `json:"any"`     // several will do: it is only waited for
 	All     bool    `json:"all"`     // every match there is now, without waiting
 	Read    bool    `json:"read"`    // the program goes by what a page shows: its last action is waited for (webSettled)
+	Quick   bool    `json:"quick"`   // an action's own look: a still page that shows none does not have it waited for
 
 	rows  map[int]*rowText // of the window, where a row fits along with its parts
 	cells map[int][]string // of its rows

@@ -294,6 +294,33 @@ func (c Calls) Changes(at At) (Changes, error) {
 	return r, err
 }
 
+// Unusable is which of the elements nobody could use now: disabled, not shown, or under
+// something else where the viewport shows them.
+// Modal names the modal dialog open over the page, if one is.
+func (c Calls) Unusable(at At, elements []int) (Unusable, error) {
+	var r Unusable
+	_, err := c.do("unusable", at, map[string]any{"elements": elements}, &r)
+	return r, err
+}
+
+type Unusable struct {
+	Unusable []int  `json:"unusable"`
+	Modal    string `json:"modal"`
+}
+
+// Quiet is how still a page is.
+type Quiet struct {
+	Ready  bool    `json:"ready"`
+	Hidden bool    `json:"hidden"`
+	Quiet  float64 `json:"quiet"` // ms since something in it changed or a request of it ended
+}
+
+func (c Calls) Quiet(at At) (Quiet, error) {
+	var r Quiet
+	_, err := c.do("quiet", at, nil, &r)
+	return r, err
+}
+
 // Probe is answered by the page at once unless something holds its script up.
 func (c Calls) Probe(at At) error {
 	_, err := c.do("probe", at, nil, nil)
@@ -448,14 +475,14 @@ type Spots struct {
 	To      PagePoint  `json:"to"`
 	ToMid   *PagePoint `json:"toMid,omitempty"` // unclamped center of to_element when dragging to an element
 	Drop    *Subject   `json:"drop,omitempty"`  // element currently under To
-	Width   float64   `json:"width"`
-	Height  float64   `json:"height"`
-	Inner   bool      `json:"inner"` // a control inside the element takes a press anywhere in it
-	Visible bool      `json:"visible"`
-	Zoom    float64   `json:"zoom"`
-	Origin  PagePoint `json:"origin"`
-	Scale   PagePoint `json:"scale"`
-	Window  Rect      `json:"window"`
+	Width   float64    `json:"width"`
+	Height  float64    `json:"height"`
+	Inner   bool       `json:"inner"` // a control inside the element takes a press anywhere in it
+	Visible bool       `json:"visible"`
+	Zoom    float64    `json:"zoom"`
+	Origin  PagePoint  `json:"origin"`
+	Scale   PagePoint  `json:"scale"`
+	Window  Rect       `json:"window"`
 }
 
 // Spots finds where a press from element from goes: element to's middle or, with to 0,

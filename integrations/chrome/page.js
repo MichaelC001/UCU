@@ -471,7 +471,48 @@ export function coverOf(expectOrigin, number, index, at, iframesOnly = false) {
   const heading = named.querySelector?.("h1,h2,h3,h4,[role=heading]")?.innerText;
   const dialog = named.matches('dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
   const name = clean(named.getAttribute("aria-label") || heading || named.innerText || cover.innerText);
-  return { done: true, cover: `${dialog ? "the dialog" : cover.tagName === "IFRAME" ? "an embedded page" : "another element"}${name ? ` ${JSON.stringify(name)}` : ` <${cover.tagName.toLowerCase()}>`}`, ...(point ?? {}) };
+  // A dialog, an embedded page or a layer with controls of its own waits for someone to close
+  // it; a loading veil or a toast goes away by itself.
+  let layer = cover;
+  for (let node = cover; node && !holds(node, el); node = up(node)) if (node.nodeType === Node.ELEMENT_NODE) layer = node;
+  const lasting = dialog || cover.tagName === "IFRAME" || cover.tagName === "FRAME" ||
+    !!layer.querySelector?.("a[href],button,input,select,textarea,[role=button],[role=link]");
+  return { done: true, cover: `${dialog ? "the dialog" : cover.tagName === "IFRAME" ? "an embedded page" : "another element"}${name ? ` ${JSON.stringify(name)}` : ` <${cover.tagName.toLowerCase()}>`}`, lasting, ...(point ?? {}) };
+}
+
+/**
+ * Of elements that fit a name, those nobody could use now, without scrolling: disabled,
+ * not shown, or, where the viewport shows them, under something else at their middle.
+ */
+export function unusableOf(expectOrigin, numbers) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const up = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null;
+  const holds = (outer, node) => {
+    for (; node; node = up(node)) if (node === outer) return true;
+    return false;
+  };
+  const modal = [...document.querySelectorAll("dialog[open]")].find((d) => d.matches(":modal"));
+  const unusable = [];
+  for (const number of numbers) {
+    const el = globalThis.__ucu?.byId.get(number);
+    if (!el?.isConnected) continue;
+    if (modal && !holds(modal, el)) {
+      unusable.push(number);
+      continue;
+    }
+    const rect = el.getBoundingClientRect();
+    if (el.matches(":disabled") || el.closest('[aria-disabled="true"]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || !rect.width || !rect.height) {
+      unusable.push(number);
+      continue;
+    }
+    const [x, y] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+    let hit = document.elementFromPoint(x, y);
+    for (let inner; hit?.shadowRoot && (inner = hit.shadowRoot.elementFromPoint(x, y)) && inner !== hit; ) hit = inner;
+    if (hit && !holds(el, hit) && !holds(hit, el) && ![...(el.labels ?? [])].some((label) => holds(label, hit))) unusable.push(number);
+  }
+  const title = modal && (modal.getAttribute("aria-label") || modal.querySelector("h1,h2,h3,h4,[role=heading]")?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return { unusable, modal: modal ? `the dialog${title ? ` ${JSON.stringify(title)}` : ""}` : "" };
 }
 
 /**

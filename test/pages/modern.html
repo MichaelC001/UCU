@@ -1,0 +1,83 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>现代网页</title><link rel="stylesheet" href="style.css">
+<style>
+.stack { position: relative; display: inline-block; }
+.stack .lid { position: absolute; inset: -6px; background: #eee; }
+#veil { position: fixed; inset: 0; background: rgba(255,255,255,.9); display: none; place-items: center; font-size: 20px; }
+.card { display: inline-block; padding: 12px; border: 1px solid #ccc; border-radius: 8px; cursor: pointer; }
+.board { cursor: pointer; }
+.editor { border: 1px solid #999; min-height: 40px; padding: 6px; font-family: monospace; white-space: pre-wrap; }
+</style></head><body>
+<h1>现代网页</h1>
+<h2>同名按钮</h2>
+<button style="display:none">保存更改</button>
+<button disabled>保存更改</button>
+<span class="stack"><button id="buried">保存更改</button><span class="lid">已锁定</span></span>
+<button id="save">保存更改</button>
+<p><button id="prepare">准备提交</button> <button id="finish">确认完成</button></p>
+<div id="veil">正在保存中，请稍候...</div>
+
+<h2>无语义的控件</h2>
+<div class="card" id="card"><b>打开详情卡片</b><br><small>点开看订单详情</small></div>
+<span id="pill" onclick="log('pill', {}, event)">快捷筛选标签</span>
+<div class="board"><p>这一整块都是手形光标的说明文字，用来检验不会把整块和里面每一段都编上号。</p><p>第二段说明。</p><p>第三段说明。</p></div>
+
+<h2>组件</h2>
+<x-panel><button id="slotted">槽位里的确认按钮</button></x-panel>
+<p><button id="ask">删除这条记录</button></p>
+<dialog id="dlg"><h3>确认删除</h3><p>删除后不能恢复。</p><button id="yes">弹窗内确认</button></dialog>
+
+<h2>编辑器</h2>
+<div class="editor" id="code" contenteditable="true" role="textbox" aria-label="代码编辑器" aria-multiline="true">old_template_code</div>
+<div class="editor" id="rich" contenteditable="true" role="textbox" aria-label="富文本编辑器" aria-multiline="true"><a href="#mention" id="mention">@周宁</a> 旧的评论</div>
+<p><button id="submitCode">提交代码</button></p>
+
+<h2>正文</h2>
+<script src="common.js"></script>
+<script>
+document.getElementById("save").onclick = (e) => log("save", {}, e);
+document.getElementById("buried").onclick = (e) => log("buried", {}, e);
+const veil = document.getElementById("veil");
+document.getElementById("prepare").onclick = () => { veil.style.display = "grid"; setTimeout(() => (veil.style.display = "none"), 600); };
+document.getElementById("finish").onclick = (e) => log("finish", { veiled: veil.style.display !== "none" }, e);
+document.getElementById("card").addEventListener("click", (e) => log("card", {}, e));
+customElements.define("x-panel", class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<h3>影子节点面板</h3><button>影子节点内部按钮</button><slot></slot>"; }
+});
+document.getElementById("slotted").onclick = (e) => log("slotted", {}, e);
+document.getElementById("ask").onclick = () => document.getElementById("dlg").showModal();
+document.getElementById("yes").onclick = (e) => { document.getElementById("dlg").close(); log("deleted", {}, e); };
+document.getElementById("mention").onclick = (e) => { e.preventDefault(); log("mention", {}, e); };
+
+// Like CodeMirror 6: the editor keeps the text itself and shows it, and takes no input until a
+// pointer has gone down in it; before that, what is typed is put before what it holds.
+const editors = {};
+for (const el of document.querySelectorAll(".editor")) {
+  const ed = (editors[el.id] = { value: el.textContent, active: false, html: el.innerHTML });
+  el.addEventListener("pointerdown", () => (ed.active = true));
+  el.addEventListener("mousedown", () => (ed.active = true));
+  el.addEventListener("beforeinput", (e) => {
+    e.preventDefault();
+    const text = e.data ?? e.dataTransfer?.getData("text/plain") ?? "";
+    if (!ed.active) ed.value = text + ed.value;
+    else if (e.inputType.startsWith("delete")) ed.value = "";
+    else {
+      const sel = getSelection();
+      const all = sel.rangeCount && sel.toString() === el.textContent;
+      ed.value = all ? text : ed.value + text;
+    }
+    el.textContent = ed.value;
+  });
+}
+document.getElementById("submitCode").onclick = (e) => log("code", { code: editors.code.value, rich: editors.rich.value }, e);
+
+const words = "这是一段很长的正文，讲的是一家店铺的退换货规则、运费、售后时限和各种例外情况，";
+for (let i = 1; i <= 20; i++) {
+  const p = document.createElement("p");
+  p.textContent = `第${i}段：` + words.repeat(12);
+  document.body.append(p);
+}
+const last = document.createElement("button");
+last.textContent = "页底的按钮";
+last.onclick = (e) => log("bottom", {}, e);
+document.body.append(last);
+</script></body></html>

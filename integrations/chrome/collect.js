@@ -423,3 +423,21 @@ export function changesSince(expectOrigin) {
   if (!seen) return { changed: false, since: 1e9, last: 0, after: 0, hidden };
   return { hidden, changed: seen.last > 0, since: now - seen.at, last: now - seen.last, after: seen.last - seen.at };
 }
+
+/**
+ * How still the page is: loaded, shown, and for how many ms nothing in it changed and no
+ * request of it ended. Changes are watched from the first call on.
+ */
+export function quietFor(expectOrigin) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const now = performance.now();
+  if (!globalThis.__ucuStill) {
+    const still = { last: globalThis.__ucu?.seen?.last ?? 0 }; // what changed before is known since the last action only
+    new MutationObserver(() => (still.last = performance.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    globalThis.__ucuStill = still;
+  }
+  const still = globalThis.__ucuStill;
+  const requests = performance.getEntriesByType("resource");
+  const ended = Math.max(0, ...requests.slice(-20).map((r) => r.responseEnd));
+  return { ready: document.readyState === "complete", hidden: document.hidden, quiet: now - Math.max(still.last, ended) };
+}

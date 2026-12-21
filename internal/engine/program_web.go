@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,15 +18,15 @@ import (
 
 // webRun is what a program's page calls leave for it.
 type webRun struct {
-	tab      int // the one it worked in last, 0 once it went on in an app
-	actedAt  time.Time
-	settled  bool                // what the last action does to the page was waited for (webSettled)
-	done     webDone             // of the last action
-	dialog   *pageDialog         // the one open in the page, as last seen
-	tabs     []browser.ListedTab // of browser_tabs
-	opened   int                 // of browser_open
-	window   uint32              // of browser_show
-	scrolled *browser.Scrolled
+	tab       int // the one it worked in last, 0 once it went on in an app
+	actedAt   time.Time
+	settled   bool                // what the last action does to the page was waited for (webSettled)
+	done      webDone             // of the last action
+	dialog    *pageDialog         // the one open in the page, as last seen
+	tabs      []browser.ListedTab // of browser_tabs
+	opened    int                 // of browser_open
+	window    uint32              // of browser_show
+	scrolled  *browser.Scrolled
 	items     map[int]browser.Item
 	rowText   map[int]string // what the rows elements are in show
 	rows      []browser.Row
@@ -63,6 +64,11 @@ func (e *Engine) webLook(session string, a webLookArgs) Result {
 	}
 	start := time.Now()
 	deadline := start.Add(time.Duration(a.Timeout) * time.Millisecond)
+	if a.Quick { // the page's changes are watched from now on
+		if at, _, err := e.webTab(session, a.TabID); err == nil {
+			_, _ = e.web(session).Quiet(at)
+		}
+	}
 	for {
 		at, _, err := e.webTab(session, a.TabID)
 		var nodes []platform.Node
@@ -97,11 +103,22 @@ func (e *Engine) webLook(session string, a webLookArgs) Result {
 			time.Sleep(60 * time.Millisecond)
 			continue
 		}
+		absent := false
 		if err == nil {
 			found, why := choose(nodes, a.lookArgs)
 			if a.Aim != nil && a.Aim.ID != 0 && len(found) > 1 {
 				found, why = found[:1], "" // a passage in several parts
 			}
+			if len(found) > 1 && why != "" && a.Want != "" && !a.All && !a.Any && !a.Gone {
+				usable, cover := e.usableOnly(session, at, found)
+				switch {
+				case len(usable) == 1:
+					found, why = usable, ""
+				case len(usable) == 0 && cover != "":
+					return errorResult("%s lies over every element that fits %s, so nothing was done", cover, a.Aim)
+				}
+			}
+			absent = len(found) == 0 && !a.Gone
 			if a.Aim != nil && a.Aim.Ref != 0 && len(found) == 1 && p.web.refOf(found[0].ID) != a.Aim.Ref {
 				return errorResult("the row element %d was in shows something else now: look for it anew", a.Aim.ID)
 			}
@@ -143,6 +160,11 @@ func (e *Engine) webLook(session string, a webLookArgs) Result {
 		if why := p.over(); why != "" {
 			return errorResult("%s", why)
 		}
+		if absent && a.Quick && time.Since(start) >= stillFor && time.Since(p.web.actedAt) >= time.Second {
+			if q, qerr := e.web(session).Quiet(at); qerr == nil && q.Ready && q.Quiet >= stillness(q) {
+				return errorResult("%v (the page is loaded and has not changed for %.1f s)", err, q.Quiet/1000)
+			}
+		}
 		if !time.Now().Before(deadline) {
 			if a.Timeout > 0 {
 				return errorResult("%v (waited %.1f s)", err, a.Timeout/1000)
@@ -151,6 +173,39 @@ func (e *Engine) webLook(session string, a webLookArgs) Result {
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
+}
+
+// stillFor is how long a loaded page that shows no target has to be still, without a change or
+// a request ending, before an action stops waiting for the target. Right after an action of the
+// program a second goes by first, for a request that answers late.
+const stillFor = 700 * time.Millisecond
+
+// stillness is how many ms the page has to have been still. A tab no window shows, as the
+// agent's own are, has its timers go off up to a second late.
+func stillness(q browser.Quiet) float64 {
+	if q.Hidden {
+		return float64(2 * stillFor.Milliseconds())
+	}
+	return float64(stillFor.Milliseconds())
+}
+
+// usableOnly is, of elements that fit a name, those someone could use now: of a hidden copy, a
+// disabled one, one under a cover and the real one, the real one.
+// cover names a modal dialog that lies over all of them.
+func (e *Engine) usableOnly(session string, at browser.At, found []platform.Node) (usable []platform.Node, cover string) {
+	usable = slices.DeleteFunc(slices.Clone(found), func(n platform.Node) bool { return n.Disabled })
+	if len(usable) < 2 {
+		return usable, ""
+	}
+	ids := make([]int, len(usable))
+	for i, n := range usable {
+		ids[i] = n.ID
+	}
+	out, err := e.web(session).Unusable(at, ids)
+	if err != nil {
+		return found, ""
+	}
+	return slices.DeleteFunc(usable, func(n platform.Node) bool { return slices.Contains(out.Unusable, n.ID) }), out.Modal
 }
 
 // unreadWait is how long a list waits for embedded pages that cannot be read yet.
