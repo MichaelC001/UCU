@@ -114,10 +114,16 @@ type axField struct {
 }
 
 func (f axField) insert(line string) error {
+	if err := checkUserTakeover(f.t); err != nil {
+		return err
+	}
 	return f.t.inputFor(f.n).AXInsertText(f.n.ID, line)
 }
 
 func (f axField) splice(line string) error {
+	if err := checkUserTakeover(f.t); err != nil {
+		return err
+	}
 	return f.t.inputFor(f.n).AXSpliceValue(f.n.ID, line)
 }
 
@@ -132,6 +138,9 @@ func (f axField) keys(line string) error {
 }
 
 func (f axField) enter() error {
+	if err := checkUserTakeover(f.t); err != nil {
+		return err
+	}
 	to, err := f.t.keyRoute(platform.KeyReturn, false)
 	if err != nil {
 		return err
@@ -351,9 +360,21 @@ func writeSecret(f textField, web bool, text string) (string, error) {
 			err = f.insert(line)
 			method = "accessibility text insertion"
 		}
+		if errors.Is(err, errUserTakeover) {
+			if i == 0 {
+				return "", fmt.Errorf("%w; nothing was typed", err)
+			}
+			return "", fmt.Errorf("%w; part of the password is in the field", err)
+		}
 		if err != nil && !errors.Is(err, platform.ErrNoAnswer) {
 			err = f.splice(line)
 			method = "accessibility value"
+		}
+		if errors.Is(err, errUserTakeover) {
+			if i == 0 {
+				return "", fmt.Errorf("%w; nothing was typed", err)
+			}
+			return "", fmt.Errorf("%w; part of the password is in the field", err)
 		}
 		switch {
 		case errors.Is(err, platform.ErrNoAnswer):

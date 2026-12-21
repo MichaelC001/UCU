@@ -102,14 +102,16 @@ func insertUTF16(s string, offset int, ins string) (string, bool) {
 	return "", false
 }
 
+var errUserTakeover = errors.New("user resumed input")
+
 // checkUserTakeover reports an error when the user has resumed physical input in the target
 // app or is composing a word with an input method.
 func checkUserTakeover(t target) error {
 	if docInFront(t.app.PID) && userIdle() < 1.0 {
-		return fmt.Errorf("the user resumed working in %s", t.app.Name)
+		return fmt.Errorf("%w: the user resumed working in %s", errUserTakeover, t.app.Name)
 	}
 	if composing(t.app.PID) {
-		return fmt.Errorf("the user is composing text with an input method in %s", t.app.Name)
+		return fmt.Errorf("%w: the user is composing text with an input method in %s", errUserTakeover, t.app.Name)
 	}
 	return nil
 }

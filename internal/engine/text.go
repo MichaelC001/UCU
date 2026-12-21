@@ -221,6 +221,11 @@ func (e *Engine) typeText(session string, a typeArgs) (result Result) {
 	method, shown, err := insertText(t, node, a.Text)
 	if err != nil {
 		e.cursorFail(session)
+		if node != nil && node.Role == "AXTextArea" && !node.Web && !secret(node) && !strings.Contains(err.Error(), "nothing was typed") {
+			if p, _ := docWindowPath(t.app.PID, t.win.ID); p != "" || docWindowHasUI(t.app.PID, t.win.ID) {
+				return errorResult("typing failed: %v Note: any text already written to this document may not be marked modified yet; verify and save before closing.", err)
+			}
+		}
 		return errorResult("typing failed: %v", err)
 	}
 	var docNote string
@@ -476,6 +481,12 @@ func writePlainLines(f textField, t target, n *platform.Node, text string) (how 
 				return "accessibility value (the page does not show it yet; read the field before typing again)", false, nil
 			}
 		}
+		if err := checkUserTakeover(t); err != nil {
+			if i == 0 {
+				return "", false, fmt.Errorf("%v; nothing was typed", err)
+			}
+			return "", false, fmt.Errorf("%v; %d of %d lines were typed, the rest was not", err, i, len(lines))
+		}
 		if err := f.ready(); err != nil {
 			return "", false, fmt.Errorf("%w; the text was not typed", err)
 		}
@@ -514,6 +525,9 @@ func typeStrings(t target, text string) error {
 	flush := func() error {
 		if len(chunk) == 0 {
 			return nil
+		}
+		if err := checkUserTakeover(t); err != nil {
+			return cutShort(err, sent, text)
 		}
 		to, err := t.keyRoute(-1, true)
 		if err != nil {

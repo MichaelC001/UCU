@@ -580,3 +580,83 @@ func (m *multilineSpyField) splice(line string) error { m.onInsert(line); return
 func (m *multilineSpyField) ready() error             { return nil }
 func (m *multilineSpyField) keys(line string) error   { m.onInsert(line); return nil }
 func (m *multilineSpyField) enter() error             { m.onEnter(); return nil }
+
+// Verifies that chunked typeStrings (without t.stays, e.g. editor key fallback) checks
+// user takeover and IME composition before every 20-unit chunk and reports exact progress.
+func TestTypeStringsStopsBetweenChunksOnUserTakeover(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+	longText := strings.Repeat("汉", 45) // 3 chunks: 20 + 20 + 5
+
+	// (a) IME composition starts right after chunk 1.
+	var chunks []string
+	unicodeEvent = func(_ int, s string) { chunks = append(chunks, s) }
+	composing = func(int) bool { return len(chunks) >= 1 }
+	err := typeStrings(tg, longText)
+	if err == nil || !strings.Contains(err.Error(), "20 of the 45 characters were typed") {
+		t.Fatalf("expected stop after first 20-char chunk on IME composing, got err=%v chunks=%d", err, len(chunks))
+	}
+	if len(chunks) != 1 {
+		t.Fatalf("expected exactly 1 chunk sent before stop, got %d", len(chunks))
+	}
+
+	// (b) User resumes physical input in the frontmost target app right after chunk 1.
+	chunks = nil
+	composing = func(int) bool { return false }
+	docInFront = func(int) bool { return true }
+	userIdle = func() float64 {
+		if len(chunks) >= 1 {
+			return 0.1
+		}
+		return 5.0
+	}
+	err = typeStrings(tg, longText)
+	if err == nil || !strings.Contains(err.Error(), "user resumed working") || !strings.Contains(err.Error(), "20 of the 45 characters were typed") {
+		t.Fatalf("expected stop after first chunk on user takeover, got err=%v chunks=%d", err, len(chunks))
+	}
+	if len(chunks) != 1 {
+		t.Fatalf("expected exactly 1 chunk sent before stop, got %d", len(chunks))
+	}
+}
+
+// Verifies that when an editor rejects direct insert/splice and the user starts composing
+// while waiting for readback before falling back to key events, zero chunks are sent.
+func TestWritePlainLinesStopsBeforeKeysFallbackOnUserTakeover(t *testing.T) {
+	setupDocEditHooks(t)
+	tg := makeDocTarget()
+	body := &platform.Node{ID: 4, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: "old"}
+
+	seeNode = func(_ target, _ int) (*platform.Node, error) {
+		return &platform.Node{ID: 4, Role: "AXTextArea", TextInput: true, Focused: true, Window: 100, Value: "old"}, nil
+	}
+	userActive := false
+	composing = func(int) bool { return userActive }
+	keysCalls := 0
+	f := &rejectDirectField{
+		onSplice: func() { userActive = true }, // user starts composing during splice/readback wait
+		onKeys:   func(string) { keysCalls++ },
+	}
+	_, _, err := writePlainLines(f, tg, body, "replacement text")
+	if err == nil || !strings.Contains(err.Error(), "nothing was typed") {
+		t.Fatalf("expected abort before keys fallback when user started composing during splice wait, got err=%v keysCalls=%d", err, keysCalls)
+	}
+	if keysCalls != 0 {
+		t.Fatalf("expected 0 key fallback sends after user takeover, got %d", keysCalls)
+	}
+}
+
+type rejectDirectField struct {
+	onSplice func()
+	onKeys   func(string)
+}
+
+func (r *rejectDirectField) insert(string) error { return errors.New("refused") }
+func (r *rejectDirectField) splice(string) error {
+	if r.onSplice != nil {
+		r.onSplice()
+	}
+	return errors.New("refused")
+}
+func (r *rejectDirectField) ready() error        { return nil }
+func (r *rejectDirectField) keys(s string) error { r.onKeys(s); return nil }
+func (r *rejectDirectField) enter() error        { return nil }

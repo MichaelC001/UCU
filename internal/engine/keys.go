@@ -116,6 +116,9 @@ func pressCombo(to int, k KeyCombo) {
 // window for the rest, which fails the call only for what goes on from it (Result.Partial).
 func pressCombos(t target, combos []KeyCombo) (short string, err error) {
 	for i, k := range combos {
+		if err := checkUserTakeover(t); err != nil {
+			return "", fmt.Errorf("%w; %d of the %d keys were pressed, the rest was not", err, i, len(combos))
+		}
 		to, err := t.keyRoute(k.Code, false)
 		if why := (blocked{}); i > 0 && errors.As(err, &why) {
 			return fmt.Sprintf("Only the first %d of the %d keys were pressed: %v", i, len(combos), err), nil
