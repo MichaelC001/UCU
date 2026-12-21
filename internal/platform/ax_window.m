@@ -164,7 +164,7 @@ char *ucu_ax_window_document(int pid, uint32_t wid) {
     @synchronized(ucu_ax_lock(pid)) {
         AXUIElementRef app = AXUIElementCreateApplication(pid);
         AXUIElementSetMessagingTimeout(app, 1.0);
-        AXUIElementRef win = ucu_window_element_own(app, wid);
+        AXUIElementRef win = ucu_window_element(app, wid);
         CFRelease(app);
         if (!win) return NULL;
         id document = ucu_attr(win, kAXDocumentAttribute);
@@ -173,6 +173,21 @@ char *ucu_ax_window_document(int pid, uint32_t wid) {
         if ([document isAbsolutePath]) return ucu_cstr(document);
         NSURL *url = [NSURL URLWithString:document];
         return url.isFileURL ? ucu_cstr(url.path) : NULL;
+    }
+}
+
+int ucu_ax_window_edited(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 1.0);
+        AXUIElementRef win = ucu_window_element(app, wid);
+        CFRelease(app);
+        if (!win) return -1;
+        id edited = ucu_attr(win, CFSTR("AXEdited"));
+        CFRelease(win);
+        if (![edited isKindOfClass:NSNumber.class]) return -1;
+        return [edited boolValue] ? 1 : 0;
     }
 }
 

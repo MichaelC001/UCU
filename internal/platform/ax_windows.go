@@ -932,6 +932,15 @@ func AXWindowPresent(pid int, wid uint32) bool {
 	return err == nil
 }
 
+// AXWindowEdited, AXUnfocus and AXSelectWholeText are macOS-specific helpers for native
+// document dirty-marking and single-line bound text field commits.
+func AXWindowEdited(pid int, wid uint32) (edited, known bool) { return false, false }
+func AXUnfocus(pid int, wid uint32, id int) bool              { return false }
+func AXSelectWholeText(pid int, wid uint32, id int) (int, bool) {
+	return 0, false
+}
+func AXCollapseCaret(pid int, wid uint32, id int) bool { return false }
+
 // AXFocusedWindow is the window the app has its focus in, or 0.
 func AXFocusedWindow(pid int) uint32 {
 	for _, h := range appWindows(pid) {

@@ -585,6 +585,74 @@ int ucu_ax_focus(int pid, uint32_t wid, int ident, char **err) {
     }
 }
 
+int ucu_ax_unfocus(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        if (!el) return 0;
+        if (AXUIElementSetAttributeValue(el, kAXFocusedAttribute, kCFBooleanFalse) == kAXErrorSuccess) {
+            return ![ucu_attr(el, kAXFocusedAttribute) boolValue] ? 1 : 0;
+        }
+        return 0;
+    }
+}
+
+// Selects the full text of a non-password field by its UTF-16 length and verifies the range.
+int ucu_ax_select_whole_text(int pid, uint32_t wid, int ident, int *out_len) {
+    UCU_POOL;
+    if (out_len) *out_len = 0;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        if (!el || ucu_is_secure(el)) return 0;
+        id cur = ucu_attr(el, kAXValueAttribute);
+        NSString *s = [cur isKindOfClass:NSString.class] ? cur : @"";
+        CFIndex len = (CFIndex)s.length;
+        if (out_len) *out_len = (int)len;
+        CFRange full = CFRangeMake(0, len);
+        AXValueRef val = AXValueCreate(kAXValueTypeCFRange, &full);
+        if (!val) return 0;
+        AXError e = AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute, val);
+        CFRelease(val);
+        if (e != kAXErrorSuccess) return len == 0 ? 1 : 0;
+        if (len == 0) return 1;
+        id got = ucu_attr(el, kAXSelectedTextRangeAttribute);
+        CFRange sel = CFRangeMake(-1, -1);
+        if (got && AXValueGetValue((__bridge AXValueRef)got, kAXValueTypeCFRange, &sel)) {
+            return (sel.location == 0 && sel.length == len) ? 1 : 0;
+        }
+        return 0;
+    }
+}
+
+// Collapses any non-empty selection to a zero-length caret so a net-zero edit never
+// overwrites selected text.
+int ucu_ax_collapse_caret(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, NULL, NULL);
+        if (!el || ucu_is_secure(el)) return 0;
+        id got = ucu_attr(el, kAXSelectedTextRangeAttribute);
+        CFRange sel = CFRangeMake(0, 0);
+        if (got && AXValueGetValue((__bridge AXValueRef)got, kAXValueTypeCFRange, &sel)) {
+            if (sel.length == 0) return 1;
+            CFRange caret = CFRangeMake(sel.location + sel.length, 0);
+            AXValueRef val = AXValueCreate(kAXValueTypeCFRange, &caret);
+            if (!val) return 0;
+            AXError e = AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute, val);
+            CFRelease(val);
+            return e == kAXErrorSuccess ? 1 : 0;
+        }
+        id cur = ucu_attr(el, kAXValueAttribute);
+        CFIndex len = [cur isKindOfClass:NSString.class] ? (CFIndex)[(NSString *)cur length] : 0;
+        CFRange caret = CFRangeMake(len, 0);
+        AXValueRef val = AXValueCreate(kAXValueTypeCFRange, &caret);
+        if (!val) return 0;
+        AXError e = AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute, val);
+        CFRelease(val);
+        return e == kAXErrorSuccess ? 1 : 0;
+    }
+}
+
 void ucu_ax_forget(int pid, uint32_t wid) {
     UCU_POOL;
     @synchronized(ucu_ax_lock(pid)) { ucu_registry_drop(pid, wid); }

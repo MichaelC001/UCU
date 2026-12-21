@@ -219,6 +219,11 @@ func (e *Engine) typeText(session string, a typeArgs) (result Result) {
 		e.cursorFail(session)
 		return errorResult("typing failed: %v", err)
 	}
+	var docNote string
+	var docMismatch bool
+	if strings.HasPrefix(method, "accessibility") {
+		docNote, docMismatch = markDocumentEdited(t, node)
+	}
 	e.settleInput(&opt)
 	if opt.quiet {
 	} else if !shown || node == nil {
@@ -253,10 +258,20 @@ func (e *Engine) typeText(session string, a typeArgs) (result Result) {
 			}
 		}
 	}
+	if docNote != "" {
+		note += docNote
+		if docMismatch {
+			opt.verdict = "Result: not confirmed:" + docNote
+		}
+	}
 	if node == nil && !platform.Quiet(t.app.PID) {
 		note += " The app does not tell which element has the focus, so make sure below that the text went where it should; passing the field as element types into that one."
 	}
-	return e.state(t, note+unsent, opt)
+	r := e.state(t, note+unsent, opt)
+	if docMismatch && r.Partial == "" {
+		r.Partial = strings.TrimSpace(docNote)
+	}
+	return r
 }
 
 // nothingReplaced says that text went in next to all a field held before, with what it reads now: an

@@ -16,9 +16,19 @@ const (
 	KeyReturn      = 36
 	KeyTab         = 48
 	KeySpace       = 49
+	KeyDelete      = 51
 	KeyEscape      = 53
 	KeyKeypadEnter = 76
 )
+
+// NeedsDocumentDirtyMark is true on macOS: writing to a native NSDocument text view via
+// accessibility bypasses NSTextInputClient and leaves isDocumentEdited false, so autosave
+// does not persist the change until a net-zero key edit runs.
+const NeedsDocumentDirtyMark = true
+
+// NeedsSingleLineEditCommit is true on macOS: setting AXValue directly on a native
+// single-line text field updates the view without driving SwiftUI or Cocoa bindings.
+const NeedsSingleLineEditCommit = true
 
 // FocusReadsWindow is false: the app is asked which element has the focus.
 const FocusReadsWindow = false

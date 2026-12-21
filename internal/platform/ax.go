@@ -95,6 +95,43 @@ func AXWindowDocument(pid int, wid uint32) (path string, unverified bool) {
 	return takeString(C.ucu_ax_window_document(C.int(pid), C.uint32_t(wid))), false
 }
 
+// AXWindowEdited reports whether the window's document is marked edited, and whether the
+// window exposes that attribute.
+func AXWindowEdited(pid int, wid uint32) (edited, known bool) {
+	if Quiet(pid) {
+		return false, false
+	}
+	v := C.ucu_ax_window_edited(C.int(pid), C.uint32_t(wid))
+	return v == 1, v >= 0
+}
+
+// AXUnfocus clears keyboard focus from an element without pressing Return.
+func AXUnfocus(pid int, wid uint32, id int) bool {
+	if Quiet(pid) {
+		return false
+	}
+	return C.ucu_ax_unfocus(C.int(pid), C.uint32_t(wid), C.int(id)) != 0
+}
+
+// AXSelectWholeText selects the full UTF-16 text range of a non-password field and returns
+// its UTF-16 length and whether the selection took effect.
+func AXSelectWholeText(pid int, wid uint32, id int) (utf16Len int, ok bool) {
+	if Quiet(pid) {
+		return 0, false
+	}
+	var n C.int
+	res := C.ucu_ax_select_whole_text(C.int(pid), C.uint32_t(wid), C.int(id), &n)
+	return int(n), res != 0
+}
+
+// AXCollapseCaret collapses a non-empty text selection to a zero-length caret.
+func AXCollapseCaret(pid int, wid uint32, id int) bool {
+	if Quiet(pid) {
+		return false
+	}
+	return C.ucu_ax_collapse_caret(C.int(pid), C.uint32_t(wid), C.int(id)) != 0
+}
+
 // AXWindowPresent reports whether the app has an accessibility element for a window.
 func AXWindowPresent(pid int, wid uint32) bool {
 	if Quiet(pid) {

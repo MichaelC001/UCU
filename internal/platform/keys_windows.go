@@ -19,9 +19,16 @@ const (
 	KeyReturn      = 0x0D
 	KeyTab         = 0x09
 	KeySpace       = 0x20
+	KeyDelete      = 0x08
 	KeyEscape      = 0x1B
 	KeyKeypadEnter = 0x0D
 )
+
+// NeedsDocumentDirtyMark is false on Windows.
+const NeedsDocumentDirtyMark = false
+
+// NeedsSingleLineEditCommit is false on Windows.
+const NeedsSingleLineEditCommit = false
 
 // ShortcutFlag is the modifier of menu shortcuts (Ctrl+A, Ctrl+V).
 const ShortcutFlag = FlagControl

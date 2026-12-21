@@ -55,12 +55,26 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 	e.begin(t, 0, 0, false, &opt)
 	e.moveCursor(session, n.X+n.W/2, n.Y+n.H/2, t.win.ID)
 	noteEdit(t.app.PID)
-	if err := t.inputFor(n).AXSetValue(n.ID, a.Value); err != nil {
+
+	committed, editErr := setSingleLineByEdit(t, n, a.Value)
+	if editErr != nil {
 		e.cursorFail(session)
-		return errorResult("%v", err)
+		return errorResult("%v", editErr)
+	}
+	var docNote string
+	var docMismatch bool
+	if !committed {
+		if err := t.inputFor(n).AXSetValue(n.ID, a.Value); err != nil {
+			e.cursorFail(session)
+			return errorResult("%v", err)
+		}
+		docNote, docMismatch = markDocumentEdited(t, n)
 	}
 	settleDirect(&opt)
 	note, partial := fmt.Sprintf("Set the value of %s.", describe(n, t, 0, 0)), ""
+	if committed {
+		note = fmt.Sprintf("Set and committed the value of %s.", describe(n, t, 0, 0))
+	}
 	if e.prog == nil || !n.TextInput && !opt.quiet { // of a text a program reads back what it wrote itself
 		other, err := wroteValue(t, n, a.Value)
 		if err != nil {
@@ -73,7 +87,14 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 			opt.verdict = "Result: not confirmed:" + other
 		}
 	}
-	if n.TextInput {
+	if docNote != "" {
+		note += docNote
+		if docMismatch && partial == "" {
+			partial = strings.TrimSpace(docNote)
+			opt.verdict = "Result: not confirmed:" + docNote
+		}
+	}
+	if n.TextInput && !committed {
 		note += " A direct value write may be ignored by " + platform.TypedInto + "; use type_text if the app does not react."
 	}
 	r := e.state(t, note, opt)

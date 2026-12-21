@@ -1,0 +1,46 @@
+# Cua Driver Comparison Improvements Checklist (2026-12-21)
+
+Temporary tracking checklist for the 8 improvements. Remove this file before final merge and note removal in the commit message.
+
+- [x] **1. Mac native document dirty-marking & single-line bound text field commit**
+  - Verified failure before fix with e2e tests (`TestSetValueSwiftUIBinding`, `TestSetValueSingleLineCommitsWithoutSubmit`, `TestDocumentDirtyAfterAXWrite`, `TestDocumentDirtyAfterTypeText`).
+  - Added net-zero space+delete document dirty-marking with multi-window key routing restoration, caret collapse protection, and readback verification.
+  - Routed Mac native non-password single-line text fields (`AXTextField`, `AXSearchField`, `AXComboBox`) in `set_value` through UTF-16 selection, non-IME unicode key input, and Tab/AXUnfocus commit without pressing Return or activating default buttons.
+  - Verified all 5 e2e tests (including UTF-16 surrogate pairs, clearing, and multi-window focus routing) + engine unit tests + Windows cross-vet pass. Pending coordinator's second-model review before merge.
+
+- [ ] **2. Slim tool catalog, on-demand MCP guide resources, and consecutive single-step nudge**
+  - Keep all 34 tools and full capabilities intact; slim verbose tool descriptions and `programDescription` without rigid rules.
+  - Add MCP `resources/list` and `resources/read` serving embedded markdown guides (`run-script`, `gestures`, `browser`, `troubleshooting`) shared with `help()`.
+  - Add per-session consecutive single-step action nudge recommending `run_script` or `batch` (reset on batch/program/60s gap; skipped inside batch/program or on error; cleaned on `EndSession`).
+  - Document the new tool-description and resource structure in `docs/design.md` and `DETAILS.md`.
+  - Verify total tool schema + Codex concatenated size stays comfortably under 40,000 chars and all MCP/engine unit tests pass.
+
+- [ ] **3. Non-blocking cursor flight & optional lossy JPEG screenshot compression**
+  - Remove pre-action blocking wait in `moveCursor` (keep cursor appearance, cubic Bezier curve, and tip alignment untouched; defer click ripple to arrival while in flight so visuals stay crisp).
+  - Add optional JPEG screenshot compression (`screenshot_format`, `screenshot_quality`, config/env support, `auto` mode), keeping lossless PNG for internal OCR, pixel diffing, password dot detection, and annotation.
+  - Auto-detect image MIME type (`image/jpeg` vs `image/png`) in MCP server and file extension in CLI/recorder.
+  - Verify with targeted unit and e2e tests (including OCR accuracy on lossless source and size reduction on JPEG).
+
+- [ ] **4. Mac AX background hover (`AXShowAlternateUI`) & Windows unowned tooltip reading**
+  - Mac: expose `ShowAlternateUI` in element listings, try `AXShowAlternateUI` (up to 6 ancestors) in `hover` before falling back to foreground real pointer; track previous hovered element and collapse via `AXShowDefaultUI` on next hover or session end; require observed element change to treat background hover as succeeded.
+  - Windows: read visible unowned tooltips on the target window's UI thread (known tooltip classes, 100 ms `SendMessageTimeoutW` `WM_GETTEXT`), deduplicate, and include as read-only `AXHelpTag` nodes in window state.
+  - Verify Mac with targeted non-focus e2e test; cross-compile & send Windows test build to Windows Test conversation.
+
+- [ ] **5. Windows hidden Chromium helper window guard during background UIA actions**
+  - In `shielded()` on Windows, when targeting a Chromium/Electron window, temporarily disable and set `WS_EX_NOACTIVATE` on hidden (`!visible`) same-process `Chrome_WidgetWin_*` and `Chrome_RenderWidgetHostHWND` helper windows, always restoring state afterwards.
+  - Verify cross-compile (`GOOS=windows go vet`, `TestAddressesReachTheSystemWhole`) and real Windows verification via Windows Test conversation.
+
+- [ ] **6. Mac covered native popup button silent selection & unowned popup host lookup**
+  - Mac covered native `AXPopUpButton`: when covered by another window (or offscreen) and option begins with ASCII alphanumeric, attempt silent type-ahead selection without opening the menu (guarding against unexpected panels and verifying value readback), falling back smoothly to menu open if unsupported or unsuccessful.
+  - Mac unowned popup windows: when a window id has no direct `AXWindow`, perform a bounded 300 ms hit test at its center and walk ancestors to detect menu/popup and identify its host main window id; handle both `resolveWindow` and `AXSnapshot` cleanly.
+  - Verify with targeted non-focus e2e tests.
+
+- [ ] **7. Unattended isolated VM/Sandbox regression runner & 8-check zero-disturbance sentinel**
+  - Expand Mac e2e sentinel (`watch.swift` + `harness_test.go`) and Windows sentinel (`front.ps1` / `fgwatch.ps1`) to cover all 8 zero-disturbance checks: focus loss, window raise/Z-order, user typing loss/misdirection, real pointer drift >1 px (strict mode), clipboard change, Space/desktop switch, unexpected popup on user app, activation change.
+  - Add unattended macOS VM test runner script reusing existing local Tart VM images (confirm with coordinator before any image download or VM cloning).
+  - Add Windows Sandbox runner config & scripts and run via Windows Test conversation.
+
+- [ ] **8. Mac first-run permission guide panel docked beneath System Settings**
+  - Implement non-activating glass floating permission guide panel tracking System Settings at 30 Hz via permissionless `CGWindowListCopyWindowInfo`, docking cleanly beneath it (narrowing to match, flipping above if near screen bottom, corner fallback if System Settings not found).
+  - Poll permissions at 1 Hz, auto-advancing through Accessibility -> Screen Recording -> Input Monitoring and auto-closing once all granted.
+  - Add Simplified Chinese translations (`go test ./internal/l10n/`), generate offscreen light/dark en/zh-Hans previews, and send screenshots to coordinator for user approval before merge.
