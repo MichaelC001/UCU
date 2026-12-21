@@ -23,6 +23,7 @@ extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identif
 @property(nonatomic, strong) UCUIdCounter *counter;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *elements;  // id -> AXUIElementRef
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *web; // id -> inside web content
+@property(nonatomic, strong) id hoveredElement;                              // AXUIElementRef expanded via AXShowAlternateUI
 - (int)idForElement:(AXUIElementRef)el web:(BOOL)web;
 - (AXUIElementRef)elementForId:(int)ident;
 // Replaces the element set with a fresh walk while keeping ids of surviving elements.
@@ -32,6 +33,7 @@ extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identif
 
 id ucu_ax_lock(int pid); // guards the registries of one app (0: the desktop)
 UCURegistry *ucu_registry(int pid, uint32_t wid);
+UCURegistry *ucu_registry_existing(int pid, uint32_t wid);
 uint32_t ucu_registry_window(int pid, int ident); // the window of the app that gave this id, or 0
 void ucu_registry_drop(int pid, uint32_t wid);
 BOOL ucu_enable_web_accessibility(int pid, AXUIElementRef app); // YES when newly enabled

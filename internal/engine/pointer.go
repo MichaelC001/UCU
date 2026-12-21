@@ -148,12 +148,79 @@ type hoverArgs struct {
 	Seconds float64 `json:"seconds"`
 }
 
-// hover rests the real pointer on a point so the app shows what it shows on hover: a
-// tooltip, a highlighted row, a web page's hover menu or :hover style. Apps track only
-// the real pointer, and only in the active window, so this cannot be done in the
-// background: like foreground=true it waits for the user to pause, brings the app
-// forward, and puts the user's app and pointer back afterwards. The state and the
-// screenshot are taken while the pointer is still there.
+// recordSessionHover remembers the window holding an AXShowAlternateUI expansion for
+// session, collapsing any earlier expansion in another window first.
+func (e *Engine) recordSessionHover(session string, pid int, wid uint32) {
+	e.hoverMu.Lock()
+	var prev hoverRef
+	if e.hovered == nil {
+		e.hovered = map[string]hoverRef{}
+	} else if old, ok := e.hovered[session]; ok && (old.pid != pid || old.wid != wid) {
+		prev = old
+	}
+	e.hovered[session] = hoverRef{pid: pid, wid: wid}
+	e.hoverMu.Unlock()
+	if prev.pid != 0 {
+		platform.AXUnhover(prev.pid, prev.wid)
+	}
+}
+
+// clearSessionHover collapses any AXShowAlternateUI expansion left open by session.
+func (e *Engine) clearSessionHover(session string) {
+	e.hoverMu.Lock()
+	prev, ok := e.hovered[session]
+	delete(e.hovered, session)
+	e.hoverMu.Unlock()
+	if ok && prev.pid != 0 {
+		platform.AXUnhover(prev.pid, prev.wid)
+	}
+}
+
+// tryBackgroundHover attempts to reveal hover-triggered controls via accessibility
+// (AXShowAlternateUI on macOS) without moving the real pointer or taking focus.
+// It succeeds only when the accessibility tree visibly changes within 400 ms;
+// otherwise it restores the default UI and lets hover fall back to the real pointer.
+func (e *Engine) tryBackgroundHover(session string, t target, node *platform.Node, gx, gy float64, a hoverArgs) (Result, bool) {
+	if a.Foreground || node == nil || node.Web {
+		return Result{}, false
+	}
+	beforeSnap, err := treeOf(t.app.PID, t.win.ID, maxNodes, 0, 0)
+	if err != nil || beforeSnap == nil {
+		return Result{}, false
+	}
+	before := listingFrom(beforeSnap)
+	if _, supported, err := platform.AXHover(t.app.PID, t.win.ID, node.ID); !supported || err != nil {
+		return Result{}, false
+	}
+	changed := false
+	for deadline := time.Now().Add(400 * time.Millisecond); ; time.Sleep(50 * time.Millisecond) {
+		afterSnap, snapErr := treeOf(t.app.PID, t.win.ID, maxNodes, 0, 0)
+		if snapErr == nil && afterSnap != nil && !before.diff(listingFrom(afterSnap)).empty() {
+			changed = true
+			break
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+	}
+	if !changed {
+		platform.AXUnhover(t.app.PID, t.win.ID)
+		return Result{}, false
+	}
+	e.recordSessionHover(session, t.app.PID, t.win.ID)
+	opt := a.optsFor(session, true)
+	opt.takesFocus = false
+	if a.Screenshot == nil {
+		opt.shot = shotAlways
+	}
+	e.moveCursor(session, gx, gy, t.win.ID)
+	return e.state(t, fmt.Sprintf("Hovered over %s in the background via accessibility (no focus taken).", describe(node, t, gx, gy)), opt), true
+}
+
+// hover reveals hover-triggered controls or tooltips. On macOS native controls that expose
+// AXShowAlternateUI it tries the background accessibility path first and falls back to the
+// real pointer (waiting for the user to pause, bringing the app forward, and restoring the
+// user's app and pointer afterwards) when unsupported or when no UI change is observed.
 func (e *Engine) hover(session string, a hoverArgs) Result {
 	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
@@ -163,14 +230,17 @@ func (e *Engine) hover(session string, a hoverArgs) Result {
 	if err != nil {
 		return errorResult("%v", err)
 	}
+	if err := t.reached(nil); err != nil {
+		return errorResult("%v", err)
+	}
+	if res, ok := e.tryBackgroundHover(session, t, node, gx, gy, a); ok {
+		return res
+	}
 	dwell := a.Seconds
 	if dwell <= 0 {
 		dwell = 0.6
 	}
 	dwell = math.Min(dwell, 5)
-	if err := t.reached(nil); err != nil {
-		return errorResult("%v", err)
-	}
 	opt := a.optsFor(session, true)
 	opt.takesFocus = true
 	if a.Screenshot == nil {

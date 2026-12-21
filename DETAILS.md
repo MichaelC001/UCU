@@ -208,6 +208,7 @@ internal/
     keybox_windows.go        按键之前核对焦点：不进藏起来的标签页，没有焦点时给窗口的主文本框
     caret_windows.go         文字里的选区和光标：读出来、写完文字后放到刚写的字后面
     ax_windows.go            元素树快照（控件类型映射成 Mac 的角色名，编号按运行时标识稳定）、命中测试、单元素重读与登记清理
+    tooltip_windows.go       Windows 同线程独立悬浮提示小窗读取（100ms 超时）与去重并入元素列表
     ax_edit_windows.go       Windows 元素的动作执行、选区切换、写值、插入文字与后台聚焦
     emoji_windows.go         Qt/微信后台输入表情时的焦点队列修复
     explorer_windows.go      Windows 资源管理器标签页路径、列表选区与剪贴板辅助

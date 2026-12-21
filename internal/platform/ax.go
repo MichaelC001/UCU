@@ -279,6 +279,32 @@ func (t Target) AXPerform(id int, action string) error {
 	return nil
 }
 
+// AXHover reveals hover-triggered UI in the background via AXShowAlternateUI, walking up
+// to 6 ancestors from id. supported is false when no ancestor offers AXShowAlternateUI.
+func AXHover(pid int, wid uint32, id int) (actedID int, supported bool, err error) {
+	if Quiet(pid) {
+		return 0, false, nil
+	}
+	var outID C.int
+	var cerr *C.char
+	rc := C.ucu_ax_hover(C.int(pid), C.uint32_t(wid), C.int(id), &outID, &cerr)
+	if rc == 0 {
+		return 0, false, nil
+	}
+	if rc < 0 {
+		return 0, true, takeError(cerr, "background hover failed")
+	}
+	return int(outID), true, nil
+}
+
+// AXUnhover collapses the element previously expanded by AXHover in this window.
+func AXUnhover(pid int, wid uint32) {
+	if Quiet(pid) {
+		return
+	}
+	C.ucu_ax_unhover(C.int(pid), C.uint32_t(wid))
+}
+
 // AXSetValue writes an element's value attribute, or chooses the option a pop-up button has
 // by that name. The button's menu opens for it and takes the user's keys for a moment, so
 // that waits until they pause.

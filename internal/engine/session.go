@@ -14,6 +14,7 @@ func (e *Engine) EndSession(session string) {
 	if e.cursor {
 		platform.OverlayEnd(session)
 	}
+	e.clearSessionHover(session)
 	e.menus.closeOf(session)
 	e.seenMu.Lock()
 	for _, listings := range e.seen {

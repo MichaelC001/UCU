@@ -113,6 +113,12 @@ UCURegistry *ucu_registry(int pid, uint32_t wid) {
     }
 }
 
+UCURegistry *ucu_registry_existing(int pid, uint32_t wid) {
+    NSString *key = [NSString stringWithFormat:@"%d:%u", pid, wid];
+    NSMutableDictionary *all = ucu_registries();
+    @synchronized(all) { return all[key]; }
+}
+
 uint32_t ucu_registry_window(int pid, int ident) {
     NSString *app = [NSString stringWithFormat:@"%d:", pid];
     NSMutableDictionary *all = ucu_registries();
@@ -124,8 +130,18 @@ uint32_t ucu_registry_window(int pid, int ident) {
 }
 
 void ucu_registry_drop(int pid, uint32_t wid) {
+    NSString *key = [NSString stringWithFormat:@"%d:%u", pid, wid];
     NSMutableDictionary *all = ucu_registries();
-    @synchronized(all) { [all removeObjectForKey:[NSString stringWithFormat:@"%d:%u", pid, wid]]; }
+    id prev = nil;
+    @synchronized(all) {
+        UCURegistry *r = all[key];
+        prev = r.hoveredElement;
+        r.hoveredElement = nil;
+        [all removeObjectForKey:key];
+    }
+    if (prev) {
+        AXUIElementPerformAction((__bridge AXUIElementRef)prev, CFSTR("AXShowDefaultUI"));
+    }
 }
 
 // Chromium and Electron only build their web accessibility tree once asked to.

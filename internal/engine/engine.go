@@ -107,6 +107,13 @@ type core struct {
 	hinted  sync.Map                 // session|app -> shown the app's usage note
 	stores  sync.Map                 // session -> json.RawMessage, what its last program kept for the next
 	nudges  *nudgeTracker            // tracks consecutive single-step calls per session
+	hoverMu sync.Mutex
+	hovered map[string]hoverRef      // session -> window holding an AXShowAlternateUI expansion
+}
+
+type hoverRef struct {
+	pid int
+	wid uint32
 }
 
 // QuietApps watch for automation and act against it (WeChat logs out and blocks screen

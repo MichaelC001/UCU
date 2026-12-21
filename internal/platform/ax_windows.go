@@ -635,6 +635,7 @@ func AXSnapshot(pid int, wid uint32, maxNodes, scope, maxDepth int) (*Snapshot, 
 	for i := range w.nodes {
 		w.nodes[i].Role = reg.roleFor(w.nodes[i].ID, w.nodes[i].Role)
 	}
+	appendUnownedTooltips(h, w)
 	for id, el := range reg.elems {
 		if w.keep[id] != el {
 			el.release()
@@ -932,14 +933,16 @@ func AXWindowPresent(pid int, wid uint32) bool {
 	return err == nil
 }
 
-// AXWindowEdited, AXUnfocus and AXSelectWholeText are macOS-specific helpers for native
-// document dirty-marking and single-line bound text field commits.
+// AXWindowEdited, AXUnfocus, AXSelectWholeText, AXCollapseCaret, AXHover and AXUnhover
+// are macOS-specific helpers; Windows uses UI Automation and real-pointer hover.
 func AXWindowEdited(pid int, wid uint32) (edited, known bool) { return false, false }
 func AXUnfocus(pid int, wid uint32, id int) bool              { return false }
 func AXSelectWholeText(pid int, wid uint32, id int) (int, bool) {
 	return 0, false
 }
-func AXCollapseCaret(pid int, wid uint32, id int) bool { return false }
+func AXCollapseCaret(pid int, wid uint32, id int) bool           { return false }
+func AXHover(pid int, wid uint32, id int) (int, bool, error)     { return 0, false, nil }
+func AXUnhover(pid int, wid uint32)                              {}
 
 // AXFocusedWindow is the window the app has its focus in, or 0.
 func AXFocusedWindow(pid int) uint32 {

@@ -653,6 +653,58 @@ int ucu_ax_collapse_caret(int pid, uint32_t wid, int ident) {
     }
 }
 
+// Reveals hover-triggered UI in the background via AXShowAlternateUI, walking up to 6
+// levels from ident. Collapses any previously expanded element in the same window first.
+// Returns 1 when AXShowAlternateUI succeeded, 0 when unsupported, -1 on error.
+int ucu_ax_hover(int pid, uint32_t wid, int ident, int *out_acted_id, char **err) {
+    UCU_POOL;
+    if (out_acted_id) *out_acted_id = 0;
+    @synchronized(ucu_ax_lock(pid)) {
+        BOOL web = NO;
+        AXUIElementRef el = ucu_lookup(pid, wid, ident, &web, err);
+        if (!el) return -1;
+        id cur = (__bridge id)el;
+        AXUIElementRef target = NULL;
+        for (int i = 0; cur && i < 6; i++) {
+            AXUIElementRef c = (__bridge AXUIElementRef)cur;
+            if ([ucu_actions(c) containsObject:@"AXShowAlternateUI"]) {
+                target = c;
+                break;
+            }
+            NSString *role = ucu_attr(c, kAXRoleAttribute) ?: @"";
+            if ([role isEqualToString:@"AXWindow"] || [role isEqualToString:@"AXApplication"]) break;
+            cur = ucu_attr(c, kAXParentAttribute);
+        }
+        if (!target) return 0;
+        UCURegistry *r = ucu_registry(pid, wid);
+        if (r.hoveredElement && !CFEqual((__bridge CFTypeRef)r.hoveredElement, target)) {
+            AXUIElementPerformAction((__bridge AXUIElementRef)r.hoveredElement, CFSTR("AXShowDefaultUI"));
+            r.hoveredElement = nil;
+        }
+        AXError e = AXUIElementPerformAction(target, CFSTR("AXShowAlternateUI"));
+        if (e != kAXErrorSuccess) {
+            ucu_set_err(err, [NSString stringWithFormat:@"ShowAlternateUI failed (AX error %d)", e]);
+            return -1;
+        }
+        r.hoveredElement = (__bridge id)target;
+        if (out_acted_id) *out_acted_id = [r idForElement:target web:web];
+        return 1;
+    }
+}
+
+// Collapses the element previously expanded by ucu_ax_hover in this window.
+int ucu_ax_unhover(int pid, uint32_t wid) {
+    UCU_POOL;
+    @synchronized(ucu_ax_lock(pid)) {
+        UCURegistry *r = ucu_registry_existing(pid, wid);
+        if (!r || !r.hoveredElement) return 0;
+        AXUIElementRef prev = (__bridge AXUIElementRef)r.hoveredElement;
+        r.hoveredElement = nil;
+        AXUIElementPerformAction(prev, CFSTR("AXShowDefaultUI"));
+        return 1;
+    }
+}
+
 void ucu_ax_forget(int pid, uint32_t wid) {
     UCU_POOL;
     @synchronized(ucu_ax_lock(pid)) { ucu_registry_drop(pid, wid); }

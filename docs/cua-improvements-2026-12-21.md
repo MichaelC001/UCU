@@ -21,10 +21,10 @@ Temporary tracking checklist for the 8 improvements. Remove this file before fin
   - Auto-detected image MIME type (`image/jpeg` vs `image/png`) in MCP server and file extension in CLI/recorder.
   - Verified with `internal/engine` (`TestEncodeOutputImage`, PNG 483 KB -> JPEG q85 137 KB), `internal/mcp` (`TestToolResultImageMIME`, `TestToolCatalogBudget`), e2e `TestMCPJPEGAndOCR` & `TestSwiftUI` (also observed ~29% wall-clock speedup on `TestAppKit` steps vs v0.4.6), and `GOOS=windows go vet ./...`.
 
-- [ ] **4. Mac AX background hover (`AXShowAlternateUI`) & Windows unowned tooltip reading**
-  - Mac: expose `ShowAlternateUI` in element listings, try `AXShowAlternateUI` (up to 6 ancestors) in `hover` before falling back to foreground real pointer; track previous hovered element and collapse via `AXShowDefaultUI` on next hover or session end; require observed element change to treat background hover as succeeded.
-  - Windows: read visible unowned tooltips on the target window's UI thread (known tooltip classes, 100 ms `SendMessageTimeoutW` `WM_GETTEXT`), deduplicate, and include as read-only `AXHelpTag` nodes in window state.
-  - Verify Mac with targeted non-focus e2e test; cross-compile & send Windows test build to Windows Test conversation.
+- [x] **4. Mac AX background hover (`AXShowAlternateUI`) & Windows unowned tooltip reading**
+  - Mac: exposed `ShowAlternateUI` in element listings; added `AXHover`/`AXUnhover` walking up to 6 ancestors, collapsing any previously expanded element via `AXShowDefaultUI` on the next hover, registry drop, or `EndSession`, and verifying element tree changes within 400 ms before treating background hover as succeeded (falling back smoothly to real pointer otherwise).
+  - Windows: added `tooltip_windows.go` reading visible unowned tooltips on the target window's UI thread (`tooltips_class32` and custom tooltip classes excluding shadows) via 100 ms `SendMessageTimeoutW` `WM_GETTEXT`, deduplicating and appending them as read-only `AXHelpTag` nodes in window snapshots.
+  - Verified Mac e2e `TestBackgroundHoverAX` (14.91s, undisturbed), `TestAddressesReachTheSystemWhole`, `GOOS=windows go vet ./...`, and Windows amd64 test binary build (`TestIsTooltipClass`, `TestUnownedTooltipRead`, ready for Windows Test conversation).
 
 - [ ] **5. Windows hidden Chromium helper window guard during background UIA actions**
   - In `shielded()` on Windows, when targeting a Chromium/Electron window, temporarily disable and set `WS_EX_NOACTIVATE` on hidden (`!visible`) same-process `Chrome_WidgetWin_*` and `Chrome_RenderWidgetHostHWND` helper windows, always restoring state afterwards.

@@ -68,6 +68,8 @@ int ucu_ax_foreign(int pid, uint32_t wid, int ident);
 int ucu_ax_select_row(int pid, uint32_t wid, int ident, char **err);
 int ucu_ax_foreign_cancel(int pid, uint32_t wid);
 int ucu_ax_perform(int pid, uint32_t wid, int ident, const char *action, char **err);
+int ucu_ax_hover(int pid, uint32_t wid, int ident, int *out_acted_id, char **err); // 1 acted, 0 unsupported, -1 error
+int ucu_ax_unhover(int pid, uint32_t wid);
 int ucu_ax_set_value(int pid, uint32_t wid, int ident, const char *value, char **err);
 int ucu_ax_focus(int pid, uint32_t wid, int ident, char **err);
 int ucu_ax_unfocus(int pid, uint32_t wid, int ident);

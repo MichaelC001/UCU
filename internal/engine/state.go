@@ -134,9 +134,10 @@ func clip(s string, max int) string {
 }
 
 // Actions not worth listing: pressing is what click does, scrolling is the scroll tool.
+// ShowAlternateUI is kept visible so agents know a control can reveal hover UI in the background.
 var quietActions = map[string]bool{
 	"Press": true, "ShowMenu": true, "Confirm": true, "Raise": true, "Cancel": true, "Pick": true,
-	"ShowDefaultUI": true, "ShowAlternateUI": true, "ScrollLeftByPage": true,
+	"ShowDefaultUI": true, "ScrollLeftByPage": true,
 	"ScrollRightByPage": true, "ScrollUpByPage": true, "ScrollDownByPage": true,
 }
 
