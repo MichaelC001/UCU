@@ -70,7 +70,15 @@ export async function capture(tab) {
     func: () => ({ hidden: document.visibilityState === "hidden", width: innerWidth, height: innerHeight }),
   });
   if (!view || view.hidden) throw new CommandError("not_drawn", "the browser does not draw the page now: its window is covered or on another desktop");
-  const shot = await chrome.tabs.captureVisibleTab(win.id, { format: "png" });
+  // Chrome takes two pictures a second at most (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND,
+  // Chrome 154): a program's picture right before a read's was refused.
+  let shot;
+  for (let tries = 0; !shot; tries++) {
+    shot = await chrome.tabs.captureVisibleTab(win.id, { format: "png" }).catch(async (error) => {
+      if (tries >= 3 || !/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(error?.message)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+  }
   const bitmap = await createImageBitmap(await (await fetch(shot)).blob());
   const canvas = new OffscreenCanvas(view.width || bitmap.width, view.height || bitmap.height);
   canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
