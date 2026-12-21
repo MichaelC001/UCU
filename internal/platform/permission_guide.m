@@ -206,18 +206,10 @@ static NSView *ucu_guide_build_content(NSArray<NSDictionary *> *perms, NSArray<N
     [titleRow.widthAnchor constraintEqualToConstant:textW].active = YES;
 
     NSTextField *detail = ucu_wrapping_label(perm[@"detail"], 12, NSColor.secondaryLabelColor, textW);
-    NSMutableArray<NSView *> *colViews = [NSMutableArray arrayWithObjects:titleRow, detail, nil];
-    if ([perm[@"key"] isEqualToString:@"screen"]) {
-        NSTextField *reopen = ucu_wrapping_label(
-            NSLocalizedString(@"After you turn on screen recording, macOS asks to reopen UCU: choose Quit & Reopen.", nil),
-            11, NSColor.tertiaryLabelColor, textW);
-        [colViews addObject:reopen];
-    }
-    NSStackView *textCol = [NSStackView stackViewWithViews:colViews];
+    NSStackView *textCol = [NSStackView stackViewWithViews:@[titleRow, detail]];
     textCol.orientation = NSUserInterfaceLayoutOrientationVertical;
     textCol.alignment = NSLayoutAttributeLeading;
     textCol.spacing = 4;
-    if (colViews.count > 2) [textCol setCustomSpacing:6 afterView:detail];
     [textCol.widthAnchor constraintEqualToConstant:textW].active = YES;
 
     NSStackView *header = [NSStackView stackViewWithViews:@[icon, textCol]];
