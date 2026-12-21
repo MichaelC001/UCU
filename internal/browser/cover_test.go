@@ -37,6 +37,7 @@ const makeEl = (tag, rect, parent = null) => ({
   querySelector: () => null,
   querySelectorAll: () => [],
   getBoundingClientRect: () => rect,
+  getClientRects: () => [rect],
   contains(other) {
     for (let n = other; n; n = n.parentNode) if (n === this) return true;
     return false;
@@ -293,6 +294,7 @@ const makeBtn = (rowName, toURL, rect) => ({
   toURL,
   scrollIntoView: () => {},
   getBoundingClientRect: () => rect,
+  getClientRects: () => [rect],
   contains(other) { return other === this; },
   matches: (sel) => sel.includes("button"),
   closest(sel) { return this.matches(sel) ? this : null; },
