@@ -263,7 +263,7 @@ func (e *Engine) webDialog(session string, a webDialogArgs) Result {
 	}
 	id := int(a.TabID)
 	if id == 0 && strings.TrimSpace(string(a.Tab)) != "" {
-		resolved, err := e.resolveTabName(session, a.Tab)
+		resolved, err := e.resolveTabName(session, a.Tab, strings.TrimSpace(a.Action) != "")
 		if err != nil {
 			return errorResult("%v", err)
 		}

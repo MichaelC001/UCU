@@ -52,14 +52,15 @@ type webRow struct {
 }
 
 type webTabInfo struct {
-	ID      int    `json:"id"`
-	Title   string `json:"title"`
-	Site    string `json:"site"`
-	URL     string `json:"url,omitempty"`
-	Used    int    `json:"used"` // minutes ago, -1 for never
-	Looking bool   `json:"looking"`
-	Mine    bool   `json:"mine"`
-	Browser string `json:"browser,omitempty"` // while several are connected
+	ID        int    `json:"id"`
+	Title     string `json:"title"`
+	Site      string `json:"site"`
+	URL       string `json:"url,omitempty"`
+	Used      int    `json:"used"` // minutes ago, -1 for never
+	Looking   bool   `json:"looking"`
+	Mine      bool   `json:"mine"`
+	Browser   string `json:"browser,omitempty"`   // while several are connected
+	Ambiguous bool   `json:"ambiguous,omitempty"` // resolved by name from multiple matching tabs
 }
 
 type webDialogInfo struct {
@@ -121,6 +122,14 @@ func (p *program) onPage(op string, a programArgs) (any, error) {
 			return platform.Node{}, err
 		}
 		return nodes[0], nil
+	}
+	switch op {
+	case "click", "fill", "select", "check", "drag", "goto", "close", "answer", "press", "window":
+		if a.Ambiguous {
+			if amb, ok := p.web.ambiguous[tab]; ok {
+				return nil, p.e.ambiguousTabsError(p.session, amb.query, amb.candidates)
+			}
+		}
 	}
 	switch op {
 	case "tabs":
@@ -223,7 +232,12 @@ func (p *program) onPage(op string, a programArgs) (any, error) {
 			return nil, err
 		}
 		if s := p.web.scrolled; s != nil {
-			return map[string]any{"moved": s.Moved, "up": s.Up, "down": s.Down, "left": s.Left, "right": s.Right}, nil
+			out := map[string]any{"moved": s.Moved, "up": s.Up, "down": s.Down, "left": s.Left, "right": s.Right}
+			if s.Incomplete {
+				out["incomplete"] = true
+				p.tell("The list was still loading at the end of scrolling; results may be incomplete")
+			}
+			return out, nil
 		}
 		return map[string]any{"dialog": dialogInfo(p.web.dialog)}, nil
 	case "drag":
@@ -420,11 +434,27 @@ func (p *program) findTab(words string) (any, error) {
 		return nil, fmt.Errorf("no open tab has %q in its title or address; tabs() lists them, openTab(url) opens one", words)
 	}
 	if len(fit) > 1 {
+		var read []browser.ListedTab
+		for _, t := range fit {
+			if p.e.sessionReadTab(p.session, t.ID) {
+				read = append(read, t)
+			}
+		}
+		if len(read) == 1 {
+			return tabInfo(read[0]), nil
+		}
+		if p.web.ambiguous == nil {
+			p.web.ambiguous = map[int]ambiguousTab{}
+		}
+		p.web.ambiguous[fit[0].ID] = ambiguousTab{query: words, candidates: fit}
 		in := ""
 		if slices.ContainsFunc(fit, func(t browser.ListedTab) bool { return t.Browser != fit[0].Browser }) {
 			in = " in " + fit[0].Browser + ", others are in another browser"
 		}
-		p.tell("%d tabs fit %q; the last used was taken: tab %d %q%s", len(fit), words, fit[0].ID, clip(fit[0].Title, 60), in)
+		p.tell("%d tabs fit %q; the last used was taken for reading: tab %d %q%s (use tab(id) before changing one)", len(fit), words, fit[0].ID, clip(fit[0].Title, 60), in)
+		info := tabInfo(fit[0])
+		info.Ambiguous = true
+		return info, nil
 	}
 	return tabInfo(fit[0]), nil
 }

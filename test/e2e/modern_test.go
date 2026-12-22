@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What modern pages do to an agent, on test/pages/modern.html, in a headless browser. Each part
@@ -158,28 +159,187 @@ func TestModernPage(t *testing.T) {
 		call(t, "browser_close", map[string]any{"tab_id": tab})
 	})
 
-	// A page that saves when its dialog closes hears of that in a tab behind another one, in a
-	// component too, and once only: not again when the user comes to the tab. 0.4.7 said the
-	// button was clicked, the dialog closed and nothing was saved (three runs of three, 2026-12-21).
+	// A page that saves when its dialog closes hears Chrome's own trusted close event once
+	// only: in an agent-owned hidden tab via background window paint (covering early document
+	// capture listeners, isTrusted-only listeners, open-then-close, and shadow-DOM dialogs),
+	// without firing a second time when the user later views the tab. In a user-owned hidden
+	// tab, the tab is never moved and UCU reports the deferred close honestly unless the page
+	// already handled it inline.
 	t.Run("DialogCloses", func(t *testing.T) {
 		out := program(t, pageURL("127.0.0.1", "calendar", "calendar"), `
 			const t = openTab(PAGE);
 			t.click("新建日程"); t.fill("标题", "评审"); t.click("取消");
 			t.click("新建日程"); t.click("保存");
-			t.click("清空日程"); t.click("确定清空");`)
+			t.click("新建日程"); t.click("异步保存");
+			t.click("清空日程"); t.click("确定清空");
+			t.click("快捷操作");`)
 		eventually(t, "the page hears its dialogs close", func() bool {
-			return events.count("calendar", "closed") == 2 && events.count("calendar", "cleared") == 1
+			return events.count("calendar", "closed") == 4 && events.count("calendar", "cleared") == 1 &&
+				events.count("calendar", "captured") == 4 && events.count("calendar", "trusted_save") == 4
 		})
-		if ev := reported("calendar", "closed"); ev["choice"] != "save" || ev["title"] != "评审" || ev["hidden"] != true {
-			t.Errorf("the dialog's choice is saved behind another tab: %v\n%s", ev, out)
+		if ev := reported("calendar", "trusted_save"); ev["choice"] != "quick" || ev["trusted"] != true {
+			t.Errorf("open-then-close dialog must fire trusted close: %v\n%s", ev, out)
 		}
-		show := `(async () => { const [tab] = await chrome.tabs.query({ url: "*://*/pages/calendar.html*" }); await chrome.tabs.update(tab.id, { active: true }); return true; })()`
+		// Verify the staged tab returned to its original window (background, inactive).
+		var returned struct {
+			Active  bool
+			Windows int
+		}
+		user.eval(t, `(async () => { const [tab] = await chrome.tabs.query({ url: "*://*/pages/calendar.html?run=calendar*" }); const wins = await chrome.windows.getAll({ windowTypes: ["normal"] }); return { active: tab.active, windows: wins.length }; })()`, &returned)
+		if returned.Active || returned.Windows != 1 {
+			t.Errorf("agent tab should return to the original window inactive after flushing close, got %+v", returned)
+		}
+		shownBefore := events.count("calendar", "shown")
+		show := `(async () => { const [tab] = await chrome.tabs.query({ url: "*://*/pages/calendar.html?run=calendar*" }); await chrome.tabs.update(tab.id, { active: true }); return true; })()`
 		user.eval(t, show, nil)
-		eventually(t, "the tab is shown", func() bool { return events.count("calendar", "shown") == 1 })
-		program(t, "", `const t = tab("日程"); t.click("新建日程"); t.click("取消");`)
-		eventually(t, "the page hears the dialog close in front", func() bool { return events.count("calendar", "closed") >= 3 })
-		if ev := reported("calendar", "closed"); events.count("calendar", "closed") != 3 || events.count("calendar", "cleared") != 1 || ev["trusted"] != true {
-			t.Errorf("each close is heard once, the one in front from Chrome itself: %v", ev)
+		eventually(t, "the tab is shown", func() bool { return events.count("calendar", "shown") > shownBefore })
+		// Showing the tab must NOT fire a second close for any of the four already-closed dialogs.
+		if events.count("calendar", "closed") != 4 || events.count("calendar", "captured") != 4 || events.count("calendar", "trusted_save") != 4 || events.count("calendar", "cleared") != 1 {
+			t.Errorf("showing the tab fired duplicate close events: closed=%d captured=%d trusted=%d cleared=%d",
+				events.count("calendar", "closed"), events.count("calendar", "captured"), events.count("calendar", "trusted_save"), events.count("calendar", "cleared"))
 		}
+		program(t, "", `const t = tab("calendar"); t.click("新建日程"); t.click("取消");`)
+		eventually(t, "the page hears the dialog close in front", func() bool { return events.count("calendar", "closed") >= 5 })
+		if ev := reported("calendar", "closed"); events.count("calendar", "closed") != 5 || events.count("calendar", "captured") != 5 || events.count("calendar", "trusted_save") != 5 || events.count("calendar", "cleared") != 1 || ev["trusted"] != true {
+			t.Errorf("each close is heard once from Chrome itself: %v", ev)
+		}
+
+		// User-owned hidden tab: never moved out of the user's window; deferred native close
+		// is reported when the page did not handle it inline, and silent when handled inline.
+		var userInfo struct{ Tab, Window int }
+		user.eval(t, `chrome.tabs.create({ url: "`+pageURL("127.0.0.1", "calendar", "cal-user")+`", active: false }).then((t) => ({ tab: t.id, window: t.windowId }))`, &userInfo)
+		eventually(t, "user's hidden calendar loads", func() bool { return events.count("cal-user", "load") == 1 })
+		page := call(t, "browser_read", map[string]any{"tab_id": userInfo.Tab})
+		page = call(t, "browser_click", map[string]any{"tab_id": userInfo.Tab, "element": webElement(t, page, "button", "新建日程")})
+		savedOut := call(t, "browser_click", map[string]any{"tab_id": userInfo.Tab, "element": webElement(t, page, "button", "保存")})
+		if !strings.Contains(savedOut, "holds back its close event") {
+			t.Errorf("user hidden tab with deferred dialog close should warn, got:\n%s", savedOut)
+		}
+		var stillThere struct {
+			Window int
+			Active bool
+		}
+		user.eval(t, `chrome.tabs.get(`+strconv.Itoa(userInfo.Tab)+`).then((t) => ({ window: t.windowId, active: t.active }))`, &stillThere)
+		if stillThere.Window != userInfo.Window || stillThere.Active {
+			t.Errorf("user hidden tab was moved or activated: %+v (want window %d, active false)", stillThere, userInfo.Window)
+		}
+		// Inline-handled dialog in user hidden tab must NOT emit the deferred-save warning.
+		page = call(t, "browser_read", map[string]any{"tab_id": userInfo.Tab})
+		page = call(t, "browser_click", map[string]any{"tab_id": userInfo.Tab, "element": webElement(t, page, "button", "直接更新")})
+		inlineOut := call(t, "browser_click", map[string]any{"tab_id": userInfo.Tab, "element": webElement(t, page, "button", "确认更新")})
+		if strings.Contains(inlineOut, "holds back its close event") {
+			t.Errorf("inline-handled dialog should not warn about deferred close:\n%s", inlineOut)
+		}
+		if events.count("cal-user", "inline_done") != 1 {
+			t.Errorf("inline dialog handler did not run")
+		}
+		// When the user later activates their tab, Chrome delivers the trusted close once.
+		user.eval(t, `chrome.tabs.update(`+strconv.Itoa(userInfo.Tab)+`, { active: true })`, nil)
+		eventually(t, "user tab receives trusted close once shown", func() bool {
+			return events.count("cal-user", "trusted_save") == 1 && events.count("cal-user", "captured") == 1
+		})
+		call(t, "browser_close", map[string]any{"tab_id": userInfo.Tab})
+	})
+
+	// Reading rows as the very first operation on a fresh single-frame page must initialize
+	// the element store so clicking a row immediately succeeds.
+	t.Run("RowsFirstClick", func(t *testing.T) {
+		out := program(t, pageURL("127.0.0.1", "orders", "orders-rows-first"), `
+			const t = openTab(PAGE);
+			const rows = t.rows().filter(r => !r.header);
+			t.click(rows[0]);
+			t.close();
+			return rows.length;`)
+		if reported("orders-rows-first", "row_click") == nil {
+			t.Errorf("clicking a row right after initial rows() failed:\n%s", out)
+		}
+	})
+
+	// Delayed infinite-scroll lists (350ms per batch) must collect all 240 rows without
+	// stopping early, and a stalled loader at the end must report incomplete.
+	t.Run("DelayedScrollList", func(t *testing.T) {
+		t0 := time.Now()
+		fastOut := program(t, pageURL("127.0.0.1", "orders", "orders-fast"), `
+			const t = openTab(PAGE);
+			const seen = new Map();
+			do {
+				for (const r of t.rows()) if (!r.header) seen.set(r.id + ":" + r.name, r.name);
+			} while (t.scroll("down", 10).moved);
+			t.close();
+			return seen.size;`)
+		t.Logf("non-delayed 240-row list scroll+collect took %v", time.Since(t0).Round(time.Millisecond))
+		if !strings.Contains(fastOut, "240") || strings.Contains(fastOut, "incomplete") {
+			t.Errorf("non-delayed list with determinate progress bars should collect all 240 rows without incomplete warning, got:\n%s", fastOut)
+		}
+
+		// Virtualized list (only ~16 visible rows in DOM, swapped asynchronously on scroll):
+		// test in both hidden and visible tabs so mid-scroll settle prevents skipping middle rows.
+		tVHidden := time.Now()
+		vHidden := program(t, pageURL("127.0.0.1", "orders", "orders-v-hidden")+"&virtual=1", `
+			const t = openTab(PAGE);
+			const seen = new Map();
+			do {
+				for (const r of t.rows()) if (!r.header && r.cells.length >= 2) seen.set(r.cells[0], r.name);
+			} while (t.scroll("down", 1).moved);
+			t.close();
+			return seen.size;`)
+		t.Logf("virtualized 240-row list (hidden tab) took %v", time.Since(tVHidden).Round(time.Millisecond))
+		if !strings.Contains(vHidden, "240") {
+			t.Errorf("virtualized list in hidden tab must collect all 240 rows, got:\n%s", vHidden)
+		}
+
+		var vTab int
+		user.eval(t, `chrome.tabs.create({ url: "`+pageURL("127.0.0.1", "orders", "orders-v-shown")+`&virtual=1", active: true }).then((t) => t.id)`, &vTab)
+		eventually(t, "visible virtualized list loads", func() bool { return events.count("orders-v-shown", "load") == 1 })
+		tVShown := time.Now()
+		vShown := program(t, "", `
+			const t = tab(`+strconv.Itoa(vTab)+`);
+			const seen = new Map();
+			do {
+				for (const r of t.rows()) if (!r.header && r.cells.length >= 2) seen.set(r.cells[0], r.name);
+			} while (t.scroll("down", 1).moved);
+			return seen.size;`)
+		t.Logf("virtualized 240-row list (visible tab) took %v", time.Since(tVShown).Round(time.Millisecond))
+		if !strings.Contains(vShown, "240") {
+			t.Errorf("virtualized list in visible tab must collect all 240 rows, got:\n%s", vShown)
+		}
+		call(t, "browser_close", map[string]any{"tab_id": vTab})
+
+		t1 := time.Now()
+		out := program(t, pageURL("127.0.0.1", "orders", "orders-delayed")+"&delay=350", `
+			const t = openTab(PAGE);
+			const seen = new Map();
+			do {
+				for (const r of t.rows()) if (!r.header) seen.set(r.id + ":" + r.name, r.name);
+			} while (t.scroll("down", 10).moved);
+			t.close();
+			return seen.size;`)
+		t.Logf("350ms-delayed 240-row list scroll+collect took %v", time.Since(t1).Round(time.Millisecond))
+		if !strings.Contains(out, "240") {
+			t.Errorf("delayed infinite scroll should collect all 240 rows, got:\n%s", out)
+		}
+
+		stallOut := program(t, pageURL("127.0.0.1", "orders", "orders-stalled")+"&delay=200&stall=1", `
+			const t = openTab(PAGE);
+			let last;
+			do {
+				last = t.scroll("down", 20);
+			} while (last.moved);
+			t.close();
+			return last;`)
+		if !strings.Contains(stallOut, `"incomplete":true`) || !strings.Contains(stallOut, "incomplete") {
+			t.Errorf("stalled loader at end must report incomplete, got:\n%s", stallOut)
+		}
+	})
+
+	// Global regex flag /.../g in browser_find must not skip alternating matching lines.
+	t.Run("GlobalRegexFind", func(t *testing.T) {
+		page := call(t, "browser_open", map[string]any{"url": pageURL("127.0.0.1", "orders", "orders-regex")})
+		tab := openedTab(t, page)
+		out := call(t, "browser_find", map[string]any{"tab_id": tab, "text": "/D100[1-6]/g", "limit": 20})
+		if !strings.Contains(out, "Matched 6 of") {
+			t.Errorf("global regex /D100[1-6]/g should match all 6 rows, got:\n%s", out)
+		}
+		call(t, "browser_close", map[string]any{"tab_id": tab})
 	})
 }

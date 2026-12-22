@@ -161,6 +161,7 @@ export function findLines(lines, { text = "", role = "", limit = 15, context = 1
     const lineText = lines[i].text;
     if (roleRe && !roleRe.test(lineText)) continue;
     if (query) {
+      if (matcher) matcher.lastIndex = 0;
       const ok = matcher ? matcher.test(lineText) : lineText.toLowerCase().includes(needle);
       if (!ok) continue;
     }

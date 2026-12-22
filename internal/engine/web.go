@@ -64,17 +64,55 @@ func (e *Engine) webReady() error {
 // webTab readies a command in a tab: agents may act now, the call names a tab, and the
 // site the tab is on is approved (tabAt).
 func (e *Engine) webTab(session string, id flexInt) (browser.At, browser.TabNow, error) {
-	return e.webTabFor(session, id, "")
+	return e.webTabFor(session, id, "", false)
+}
+
+func (e *Engine) noteTabRead(session string, id int) {
+	if session == "" || id == 0 {
+		return
+	}
+	e.webReadMu.Lock()
+	if e.webReadTabs == nil {
+		e.webReadTabs = map[string]map[int]bool{}
+	}
+	if e.webReadTabs[session] == nil {
+		e.webReadTabs[session] = map[int]bool{}
+	}
+	e.webReadTabs[session][id] = true
+	e.webReadMu.Unlock()
+}
+
+func (e *Engine) sessionReadTab(session string, id int) bool {
+	if session == "" || id == 0 {
+		return false
+	}
+	e.webReadMu.Lock()
+	ok := e.webReadTabs[session][id]
+	e.webReadMu.Unlock()
+	return ok
+}
+
+func (e *Engine) forgetTabRead(id int) {
+	if id == 0 {
+		return
+	}
+	e.webReadMu.Lock()
+	for _, tabs := range e.webReadTabs {
+		delete(tabs, id)
+	}
+	e.webReadMu.Unlock()
 }
 
 // webTabFor resolves a tab either by numeric tab_id or by title/URL keyword (or "active"),
 // checks readiness and site approval, and returns where the command may act.
-func (e *Engine) webTabFor(session string, id flexInt, tab flexTab) (browser.At, browser.TabNow, error) {
+// When mutating is true, ambiguous name matches refuse and list candidate tab IDs unless
+// this session has read exactly one of them.
+func (e *Engine) webTabFor(session string, id flexInt, tab flexTab, mutating bool) (browser.At, browser.TabNow, error) {
 	if err := e.webReady(); err != nil {
 		return browser.At{}, browser.TabNow{}, err
 	}
 	if id == 0 {
-		resolved, err := e.resolveTabName(session, tab)
+		resolved, err := e.resolveTabName(session, tab, mutating)
 		if err != nil {
 			return browser.At{}, browser.TabNow{}, err
 		}
@@ -83,9 +121,29 @@ func (e *Engine) webTabFor(session string, id flexInt, tab flexTab) (browser.At,
 	return e.tabAt(session, int(id))
 }
 
+func (e *Engine) ambiguousTabsError(session, name string, candidates []browser.ListedTab) error {
+	var parts []string
+	for _, t := range candidates {
+		where := t.URL
+		if !e.siteAllowed(session, t.Origin) {
+			s, _ := siteOf(t.Origin)
+			where = s.name()
+		}
+		if where != "" {
+			parts = append(parts, fmt.Sprintf("tab %d %q (%s)", t.ID, clip(t.Title, 60), where))
+		} else {
+			parts = append(parts, fmt.Sprintf("tab %d %q", t.ID, clip(t.Title, 60)))
+		}
+	}
+	if e.inProgram() {
+		return fmt.Errorf("%d tabs match %q: %s. Pass tab(id) to choose one", len(candidates), name, strings.Join(parts, "; "))
+	}
+	return fmt.Errorf("%d tabs match %q: %s. Pass tab_id to choose one", len(candidates), name, strings.Join(parts, "; "))
+}
+
 // resolveTabName finds a tab id by exact tab id, title/URL substring, or "active"/"current",
 // matching the same ordering and privacy boundaries as browser_tabs.
-func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
+func (e *Engine) resolveTabName(session string, tab flexTab, mutating bool) (int, error) {
 	name := strings.TrimSpace(string(tab))
 	if name == "" {
 		return 0, errors.New("pass tab_id or tab (title/URL keyword or \"active\")")
@@ -139,15 +197,37 @@ func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
 		}
 		return strings.Contains(plainWords(hay), needle)
 	}
+	pick := func(candidates []browser.ListedTab) (int, error) {
+		if len(candidates) == 1 || !mutating {
+			return candidates[0].ID, nil
+		}
+		var read []browser.ListedTab
+		for _, t := range candidates {
+			if e.sessionReadTab(session, t.ID) {
+				read = append(read, t)
+			}
+		}
+		if len(read) == 1 {
+			return read[0].ID, nil
+		}
+		return 0, e.ambiguousTabsError(session, name, candidates)
+	}
+	var exact, sub []browser.ListedTab
 	for _, t := range tabs {
-		if !kept(t) && !locked(t) && matchExact(t, true) {
-			return t.ID, nil
+		if kept(t) || locked(t) {
+			continue
+		}
+		if matchExact(t, true) {
+			exact = append(exact, t)
+		} else if match(t, true) {
+			sub = append(sub, t)
 		}
 	}
-	for _, t := range tabs {
-		if !kept(t) && !locked(t) && match(t, true) {
-			return t.ID, nil
-		}
+	if len(exact) > 0 {
+		return pick(exact)
+	}
+	if len(sub) > 0 {
+		return pick(sub)
 	}
 	if slices.ContainsFunc(tabs, func(t browser.ListedTab) bool { return locked(t) && !kept(t) }) {
 		titles := e.mayReadTitles(session)
@@ -155,10 +235,22 @@ func (e *Engine) resolveTabName(session string, tab flexTab) (int, error) {
 			return 0, err
 		}
 		if titles {
+			var lockedExact, lockedSub []browser.ListedTab
 			for _, t := range tabs {
-				if !kept(t) && locked(t) && match(t, false) {
-					return t.ID, nil
+				if kept(t) || !locked(t) {
+					continue
 				}
+				if matchExact(t, false) {
+					lockedExact = append(lockedExact, t)
+				} else if match(t, false) {
+					lockedSub = append(lockedSub, t)
+				}
+			}
+			if len(lockedExact) > 0 {
+				return pick(lockedExact)
+			}
+			if len(lockedSub) > 0 {
+				return pick(lockedSub)
 			}
 		}
 	}
@@ -235,7 +327,7 @@ func (e *Engine) webRead(session string, a webReadArgs) Result {
 	if e.prog != nil {
 		e.webSettled(session)
 	}
-	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab, false)
 	if err != nil {
 		return e.webFailed(err)
 	}
@@ -249,6 +341,7 @@ func (e *Engine) webRead(session string, a webReadArgs) Result {
 	if err != nil {
 		return e.webFailed(err)
 	}
+	e.noteTabRead(session, at.TabID)
 	r := Result{Text: pageText(at.TabID, page, "")}
 	if shot != nil {
 		r.Images = [][]byte{e.encodeOutputImage(shot, "", 0)}
@@ -273,7 +366,7 @@ func (e *Engine) webFind(session string, a webFindArgs) Result {
 	if e.prog != nil {
 		e.webSettled(session)
 	}
-	at, _, err := e.webTabFor(session, a.TabID, a.Tab)
+	at, _, err := e.webTabFor(session, a.TabID, a.Tab, false)
 	if err != nil {
 		return e.webFailed(err)
 	}
@@ -296,6 +389,7 @@ func (e *Engine) webFind(session string, a webFindArgs) Result {
 	if err != nil {
 		return e.webFailed(err)
 	}
+	e.noteTabRead(session, at.TabID)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Tab %d: %q — %s\n", at.TabID, clip(found.Title, 80), found.URL)
 	if found.Matches == 0 {
@@ -351,7 +445,7 @@ func (e *Engine) webAct(session string, s webStep) Result {
 			}
 		}
 	} else {
-		at, tab, err = e.webTabFor(session, s.tab, s.tabName)
+		at, tab, err = e.webTabFor(session, s.tab, s.tabName, true)
 	}
 	if err != nil {
 		return e.webFailed(err)
@@ -407,7 +501,20 @@ func (e *Engine) webAct(session string, s webStep) Result {
 
 // webAfter reports an action that went through: what it did, then the page's changes.
 func (e *Engine) webAfter(session string, at browser.At, tab browser.TabNow, done webDone, letBe func(pageDialog)) Result {
-	note := done.note + unseenNote(done.Dialogs, tab.Active) + e.newTabsNote(session, done.Opened)
+	dialogDeferred := ""
+	if done.DialogPending {
+		if !e.flushDialogClose(session, at) && !done.DialogHandledInline {
+			showHow := "browser_show"
+			if e.inProgram() {
+				showHow = "t.window()"
+			}
+			dialogDeferred = " The dialog closed, but the browser holds back its close event while this tab is hidden, so changes may not be saved yet; do not repeat the action—show this tab (" + showHow + ") if it needs to save right away."
+			if e.prog != nil {
+				e.prog.tell("%s", strings.TrimSpace(dialogDeferred))
+			}
+		}
+	}
+	note := done.note + dialogDeferred + unseenNote(done.Dialogs, tab.Active) + e.newTabsNote(session, done.Opened)
 	if p := e.prog; p != nil { // it reads what it wants itself
 		p.web.did(done)
 		return Result{Text: note, IsError: done.failed}
@@ -594,7 +701,7 @@ func (e *Engine) webClick(session string, a webClickArgs) Result {
 	if holding || a.Mode != "" && a.Mode != "page" {
 		tabID := a.TabID
 		if tabID == 0 {
-			id, err := e.resolveTabName(session, a.Tab)
+			id, err := e.resolveTabName(session, a.Tab, true)
 			if err != nil {
 				return e.webFailed(err)
 			}
@@ -712,7 +819,7 @@ func (e *Engine) webScroll(session string, a webScrollArgs) Result {
 		if err == nil && e.prog != nil {
 			e.prog.web.scrolled = &r
 		}
-		return webDone{note: scrolledNote(r, direction, pages), settled: true}, err
+		return webDone{note: scrolledNote(r, direction, pages), settled: !r.Incomplete}, err
 	}})
 }
 
@@ -733,6 +840,9 @@ func scrolledNote(r browser.Scrolled, direction string, pages float64) string {
 	left := " There is nothing more to scroll to."
 	if len(more) > 0 {
 		left = " There is more " + strings.Join(more, " and ") + "."
+	}
+	if r.Incomplete {
+		left += " The list still appears to be loading at the end; results may be incomplete."
 	}
 	if r.Hidden && !r.Down && (direction == "down") {
 		left += " If the page loads more as one scrolls, it may do so only while the tab shows: browser_show."
@@ -756,7 +866,7 @@ func (e *Engine) webNavigate(session string, a webNavigateArgs) Result {
 	if _, ok := siteOf(a.URL); !ok {
 		return errorResult("url must be a full http or https address")
 	}
-	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab, true)
 	if errors.Is(err, errNoSite) {
 		if !emptyTab(tab.URL) {
 			return errorResult("tab %d is not on a web page; only web pages and new tabs can be navigated", at.TabID)
@@ -833,7 +943,7 @@ type webCloseArgs struct {
 }
 
 func (e *Engine) webClose(session string, a webCloseArgs) Result {
-	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab, true)
 	if err != nil {
 		return e.webFailed(err)
 	}
@@ -848,5 +958,6 @@ func (e *Engine) webClose(session string, a webCloseArgs) Result {
 		}
 		return e.webFailed(err)
 	}
+	e.forgetTabRead(at.TabID)
 	return Result{Text: fmt.Sprintf("Closed tab %d.", at.TabID)}
 }

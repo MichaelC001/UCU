@@ -101,6 +101,7 @@ export async function clickElement(expectOrigin, number, ask) {
 
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   __ucu.watch();
+  const watchingDialogs = globalThis.__ucu?.beginDialogWatch?.(el) === true;
   const rect = [...el.getClientRects()].reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a), el.getBoundingClientRect());
   const point = {
     bubbles: true,
@@ -124,9 +125,18 @@ export async function clickElement(expectOrigin, number, ask) {
     for (const end = performance.now() + 25; performance.now() < end; ) await new Promise((resolve) => ((port1.onmessage = resolve), port2.postMessage(0)));
   }
   const why = still("click");
-  if (why?.error === "stopped") return why;
-  if (location.href !== address) return { done: true, opens: null }; // a page that goes on at the press has
-  if (why?.error === "changed") return { error: "turned", message: `${why.message}: it was pressed, and not clicked` };
+  if (why?.error === "stopped") {
+    if (watchingDialogs) await globalThis.__ucu?.endDialogWatch?.();
+    return why;
+  }
+  if (location.href !== address) {
+    if (watchingDialogs) await globalThis.__ucu?.endDialogWatch?.();
+    return { done: true, opens: null }; // a page that goes on at the press has
+  }
+  if (why?.error === "changed") {
+    if (watchingDialogs) await globalThis.__ucu?.endDialogWatch?.();
+    return { error: "turned", message: `${why.message}: it was pressed, and not clicked` };
+  }
   addEventListener("click", intercept);
   addEventListener("submit", intercept);
   try {
@@ -135,7 +145,7 @@ export async function clickElement(expectOrigin, number, ask) {
     removeEventListener("click", intercept);
     removeEventListener("submit", intercept);
   }
-  return { done: true, opens };
+  return { done: true, opens, ...(watchingDialogs ? { watchingDialogs: true } : {}) };
 }
 
 /**
@@ -297,18 +307,30 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
   const key = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
   let why = still("send", holdsIt);
   if (why) return unsent(why);
+  const watchingDialogs = globalThis.__ucu?.beginDialogWatch?.(el) === true;
+  const dropWatch = async () => {
+    if (watchingDialogs) await globalThis.__ucu?.endDialogWatch?.();
+  };
   const pressed = performance.now();
   const proceed = el.dispatchEvent(new KeyboardEvent("keydown", key));
   el.dispatchEvent(new KeyboardEvent("keypress", key));
   el.dispatchEvent(new KeyboardEvent("keyup", key));
   if (performance.now() - pressed > 100) await pause(25);
   // Return in a text area starts a new line; it does not send the form.
-  if (!proceed || !el.isConnected || !el.form || el.tagName === "TEXTAREA") return { ...result(), submitted: true };
+  if (!proceed || !el.isConnected || !el.form || el.tagName === "TEXTAREA") {
+    return { ...result(), submitted: true, ...(watchingDialogs ? { watchingDialogs: true } : {}) };
+  }
   await pause(300, () => !__ucu.sender(el)?.matches(":disabled")); // some pages look at the field first
   why = still("send", holdsIt);
-  if (why) return unsent(why);
+  if (why) {
+    await dropWatch();
+    return unsent(why);
+  }
   const button = __ucu.sender(el);
-  if (button?.matches(":disabled")) return { ...result(), unsent: `the button that sends the form, ${JSON.stringify(ask.expect?.submit || "Submit")}, is disabled` };
+  if (button?.matches(":disabled")) {
+    await dropWatch();
+    return { ...result(), unsent: `the button that sends the form, ${JSON.stringify(ask.expect?.submit || "Submit")}, is disabled` };
+  }
   let wrong = null; // the field that keeps the browser from sending the form
   const refused = (event) => (wrong ??= event.target);
   addEventListener("invalid", refused, true);
@@ -318,14 +340,18 @@ export async function typeIntoElement(expectOrigin, number, text, submit, ask) {
   } finally {
     removeEventListener("invalid", refused, true);
   }
-  if (wrong) return { ...result(), unsent: `the form asks for something first: ${JSON.stringify(wrong.validationMessage.slice(0, 200))}` };
-  return { ...result(), submitted: true };
+  if (wrong) {
+    await dropWatch();
+    return { ...result(), unsent: `the form asks for something first: ${JSON.stringify(wrong.validationMessage.slice(0, 200))}` };
+  }
+  return { ...result(), submitted: true, ...(watchingDialogs ? { watchingDialogs: true } : {}) };
 }
 
 /**
  * Scrolls the page by screens, or element `number`: the region that scrolls by itself it is
  * or is in. A page that does not scroll as a whole has its largest region scrolled instead.
- * Tells whether anything moved and which way there is more.
+ * Tells whether anything moved, which way there is more, and whether it reached the boundary
+ * (so the extension can wait for lazy-loaded rows only at the boundary).
  */
 export async function scrollPage(expectOrigin, direction, pages, number, settleMs = 0) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
@@ -351,42 +377,206 @@ export async function scrollPage(expectOrigin, direction, pages, number, settleM
     }
   }
   if (region !== page) region.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  const scope = region === page ? document : region;
+  const ROW = 'tr,[role="row"],li,[role="listitem"],[role="option"]';
+  const countRows = () => scope.querySelectorAll(ROW).length;
+  const isBusy = (el) => {
+    if (el.checkVisibility?.({ visibilityProperty: true }) === false) return false;
+    if (el.getAttribute?.("aria-busy") === "true") return true;
+    if (el.tagName === "PROGRESS") return !el.hasAttribute("value");
+    if (el.getAttribute?.("role") === "progressbar") return !el.getAttribute("aria-valuenow");
+    return false;
+  };
+  const looksLoading = () => {
+    if (scope !== document && isBusy(scope)) return true;
+    for (const el of scope.querySelectorAll('[aria-busy="true"],[role="progressbar"],progress')) {
+      if (isBusy(el)) return true;
+    }
+    return false;
+  };
+  if (!globalThis.__ucuStill) {
+    const still = { last: globalThis.__ucu?.seen?.last ?? 0 };
+    new MutationObserver(() => (still.last = performance.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    globalThis.__ucuStill = still;
+  }
+  const stillBefore = globalThis.__ucuStill.last;
   const before = across ? region.scrollLeft : region.scrollTop;
   const size = region === page ? (across ? innerWidth : innerHeight) : across ? region.clientWidth : region.clientHeight;
   const by = size * 0.85 * pages * (direction === "up" || direction === "left" ? -1 : 1);
+  const scrollTarget = region === page ? document : region;
+  let scrollFiredAt = 0;
+  const onScroll = () => {
+    if (!scrollFiredAt) scrollFiredAt = performance.now();
+  };
+  if (by && !document.hidden) scrollTarget.addEventListener("scroll", onScroll, { once: true });
   if (by) globalThis.__ucu?.watch?.();
   if (by) region.scrollBy({ [across ? "left" : "top"]: by, behavior: "instant" });
   // Chrome tells a page of its scrolling when it draws it, which it does not while the tab is
   // hidden: a list that loads more at its end would stay as it is.
-  if (by && document.hidden) (region === page ? document : region).dispatchEvent(new Event("scroll", { bubbles: region === page }));
+  if (by && document.hidden) scrollTarget.dispatchEvent(new Event("scroll", { bubbles: region === page }));
   const moved = Math.abs((across ? region.scrollLeft : region.scrollTop) - before) > 1;
+  const checkAtEnd = () => {
+    const up = region.scrollTop > 1;
+    const down = region.scrollTop + region.clientHeight < region.scrollHeight - 1;
+    const left = Math.abs(region.scrollLeft) > 1;
+    const right = Math.abs(region.scrollLeft) + region.clientWidth < region.scrollWidth - 1;
+    const atEnd = (direction === "down" && !down) || (direction === "up" && !up) || (direction === "right" && !right) || (direction === "left" && !left);
+    return { up, down, left, right, atEnd };
+  };
+  let pos = checkAtEnd();
+  const state = (globalThis.__ucuScroll ??= {});
   let mutated = false;
-  if (moved && settleMs > 0) {
-    // Wait briefly for lazy-loaded content triggered by scroll, returning early once
-    // mutations quiet down for 25ms (using MessageChannel so hidden tabs are not throttled).
-    const { port1, port2 } = new MessageChannel();
-    const tick = () => new Promise((resolve) => ((port1.onmessage = resolve), port2.postMessage(0)));
-    const deadline = performance.now() + settleMs;
+  if (moved && !pos.atEnd && settleMs > 0) {
+    // Wait briefly for virtualized lists to swap visible rows after scroll, returning early
+    // once mutations quiet down for 25ms. Use setTimeout in visible tabs so Chrome's rendering
+    // frame (which dispatches the native scroll event) is never starved; if that frame arrives
+    // late, allow a short post-scroll grace window (capped at settleMs + 60ms) so the handler
+    // finishes swapping rows.
+    let tick;
+    if (document.hidden) {
+      const { port1, port2 } = new MessageChannel();
+      tick = () => new Promise((resolve) => ((port1.onmessage = resolve), port2.postMessage(0)));
+    } else {
+      tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const startAt = performance.now();
+    const baseDeadline = startAt + settleMs;
+    const hardDeadline = startAt + settleMs + (document.hidden ? 0 : 60);
     const seen = globalThis.__ucu?.seen;
-    while (performance.now() < deadline) {
+    while (true) {
+      const now = performance.now();
+      const deadline = document.hidden
+        ? baseDeadline
+        : scrollFiredAt === 0
+          ? hardDeadline
+          : Math.min(hardDeadline, Math.max(baseDeadline, scrollFiredAt + 45));
+      if (now >= deadline) break;
       await tick();
-      if (seen && seen.last > 0) {
+      const changedAt = seen && seen.last > 0 ? seen.last : globalThis.__ucuStill.last > stillBefore ? globalThis.__ucuStill.last : 0;
+      if (changedAt > 0) {
         mutated = true;
-        if (performance.now() - seen.last >= 25) break;
+        if (performance.now() - changedAt >= 25) break;
       }
     }
+    pos = checkAtEnd();
   }
+  if (by && !document.hidden) scrollTarget.removeEventListener("scroll", onScroll);
+  const stillNow = globalThis.__ucuStill.last;
+  if (!pos.atEnd) {
+    state.confirmed = null;
+    state.check = null;
+    return { done: true, hidden: document.hidden, region: region !== page, moved, mutated, atEnd: false, up: pos.up, down: pos.down, left: pos.left, right: pos.right };
+  }
+  const extent = across ? region.scrollWidth : region.scrollHeight;
+  const rows = countRows();
+  const loading = looksLoading();
+  const prev = state.confirmed;
+  const recentEnd = Boolean(
+    prev &&
+      prev.region === region &&
+      prev.direction === direction &&
+      prev.extent === extent &&
+      prev.rows === rows &&
+      stillNow <= prev.stillAt &&
+      !loading,
+  );
+  state.check = { region, isPage: region === page, across, direction, pages, extent, rows, stillStart: stillNow };
   return {
     done: true,
     hidden: document.hidden,
     region: region !== page,
     moved,
     mutated,
+    atEnd: true,
+    recentEnd,
+    loading,
+    stillLast: stillNow,
+    up: pos.up,
+    down: pos.down,
+    left: pos.left,
+    right: pos.right,
+  };
+}
+
+/** Re-checks the region of the last scrollPage call for lazy-loaded growth or completion. */
+export function checkScrollEnd(expectOrigin, advanceIfGrew, confirmEnd) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  const state = globalThis.__ucuScroll;
+  const s = state?.check;
+  if (!s?.region?.isConnected) return { gone: true };
+  const { region, isPage, across, direction, pages } = s;
+  const scope = isPage ? document : region;
+  const ROW = 'tr,[role="row"],li,[role="listitem"],[role="option"]';
+  const rows = scope.querySelectorAll(ROW).length;
+  const extent = across ? region.scrollWidth : region.scrollHeight;
+  const isBusy = (el) => {
+    if (el.checkVisibility?.({ visibilityProperty: true }) === false) return false;
+    if (el.getAttribute?.("aria-busy") === "true") return true;
+    if (el.tagName === "PROGRESS") return !el.hasAttribute("value");
+    if (el.getAttribute?.("role") === "progressbar") return !el.getAttribute("aria-valuenow");
+    return false;
+  };
+  let loading = scope !== document && isBusy(scope);
+  if (!loading) {
+    for (const el of scope.querySelectorAll('[aria-busy="true"],[role="progressbar"],progress')) {
+      if (isBusy(el)) {
+        loading = true;
+        break;
+      }
+    }
+  }
+  const stillLast = globalThis.__ucuStill?.last ?? 0;
+  const grew = extent > s.extent + 1 || rows > s.rows;
+  let moved = false;
+  if (grew && advanceIfGrew) {
+    const before = across ? region.scrollLeft : region.scrollTop;
+    const size = isPage ? (across ? innerWidth : innerHeight) : across ? region.clientWidth : region.clientHeight;
+    const by = size * 0.85 * pages * (direction === "up" || direction === "left" ? -1 : 1);
+    if (by) {
+      region.scrollBy({ [across ? "left" : "top"]: by, behavior: "instant" });
+      if (document.hidden) (isPage ? document : region).dispatchEvent(new Event("scroll", { bubbles: isPage }));
+    }
+    moved = Math.abs((across ? region.scrollLeft : region.scrollTop) - before) > 1;
+  }
+  if (confirmEnd) {
+    state.confirmed = { region, direction, extent, rows, stillAt: stillLast };
+  } else if (grew) {
+    state.confirmed = null;
+  }
+  return {
+    grew,
+    moved,
+    loading,
+    stillLast,
+    mutated: stillLast > s.stillStart,
     up: region.scrollTop > 1,
     down: region.scrollTop + region.clientHeight < region.scrollHeight - 1,
     left: Math.abs(region.scrollLeft) > 1,
     right: Math.abs(region.scrollLeft) + region.clientWidth < region.scrollWidth - 1,
   };
+}
+
+/** Completes the hidden-tab native <dialog> close observation after settle ends. */
+export async function finishDialogWatch(expectOrigin) {
+  if (expectOrigin && location.origin !== expectOrigin) return { dialogPending: false, dialogHandledInline: false };
+  const dlg = await globalThis.__ucu?.endDialogWatch?.();
+  return dlg?.pending ? { dialogPending: true, dialogHandledInline: dlg.handledInline === true } : { dialogPending: false, dialogHandledInline: false };
+}
+
+/** Waits for Chrome to paint two frames so deferred native dialog close events fire. */
+export async function waitPaint(expectOrigin) {
+  if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
+  if (document.hidden) return { painted: false };
+  const painted = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 500);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        clearTimeout(timer);
+        resolve(true);
+      }),
+    );
+  });
+  return { painted };
 }
 
 /**

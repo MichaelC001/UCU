@@ -184,15 +184,30 @@ export const linesOf = (items) => items.map((item) => ({ text: lineOf(item), bot
 export async function readRows(args, within) {
   const { tabId, documentId } = args;
   if (documentId || within) {
-    const { rows, loading } = documentId
+    let res = documentId
       ? await runInPage(args, collectRows, [0, within])
       : await numberTop(args, collectRows, (first) => [first, within]);
-    return { rows, loading, unread: 0 };
+    if (res.needInit && !within) {
+      if (documentId) {
+        const frame = [...(await frameTree(tabId)).values()].find((f) => f.documentId === documentId);
+        const slot = frame?.slot ?? 0;
+        await runInPage(args, collectPage, [slot, slot * SLOT + 1, false]);
+        res = await runInPage(args, collectRows, [0, 0]);
+      } else {
+        await numberTop(args, collectPage, (first) => [0, first, false]);
+        res = await numberTop(args, collectRows, (first) => [first, 0]);
+      }
+    }
+    return { rows: res.rows, loading: res.loading, unread: 0 };
   }
   const tree = await frameTree(tabId);
   if ([...tree.values()].every((frame) => frame.frameId === 0)) {
-    const { rows, loading } = await numberTop(args, collectRows, (first) => [first, 0]);
-    return { rows, loading, unread: 0 };
+    let res = await numberTop(args, collectRows, (first) => [first, 0]);
+    if (res.needInit) {
+      await numberTop(args, collectPage, (first) => [0, first, false]);
+      res = await numberTop(args, collectRows, (first) => [first, 0]);
+    }
+    return { rows: res.rows, loading: res.loading, unread: 0 };
   }
   const whole = await readDocuments(args, true); // numbers every document
   // One that loads anew in between has rows that are not known.

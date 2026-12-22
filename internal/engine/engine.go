@@ -109,8 +109,10 @@ type core struct {
 	recMu   sync.Mutex               // serializes StartRecording and StopRecording
 	rec     atomic.Pointer[recorder] // non-nil while recording
 	hinted  sync.Map                 // session|app -> shown the app's usage note
-	stores  sync.Map                 // session -> json.RawMessage, what its last program kept for the next
-	nudges  *nudgeTracker            // tracks consecutive single-step calls per session
+	stores      sync.Map                 // session -> json.RawMessage, what its last program kept for the next
+	nudges      *nudgeTracker            // tracks consecutive single-step calls per session
+	webReadMu   sync.Mutex
+	webReadTabs map[string]map[int]bool // tabs read/opened per session, to disambiguate duplicate tab titles
 	hoverMu sync.Mutex
 	hovered map[string]hoverRef      // session -> window holding an AXShowAlternateUI expansion
 }

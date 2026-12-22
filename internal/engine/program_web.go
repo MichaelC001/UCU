@@ -36,6 +36,12 @@ type webRun struct {
 	recentAt  browser.At
 	recentTab browser.TabNow
 	recentTs  time.Time
+	ambiguous map[int]ambiguousTab // tabs resolved from a duplicate title/keyword in this program
+}
+
+type ambiguousTab struct {
+	query      string
+	candidates []browser.ListedTab
 }
 
 func (w *webRun) noteTab(at browser.At, tab browser.TabNow) {
@@ -163,6 +169,7 @@ func (e *Engine) webLook(session string, a webLookArgs) Result {
 					p.tell("%d embedded page(s) could not be read yet: what is in them is not among the elements", whole.Unread)
 				}
 				p.found = found
+				e.noteTabRead(session, at.TabID)
 				return Result{Text: fmt.Sprintf("%d of %d elements", len(found), len(nodes))}
 			}
 			p.found = found
@@ -451,6 +458,9 @@ func (e *Engine) webRows(session string, a webScrollArgs) Result {
 			e.prog.tell("%d embedded page(s) could not be read yet: rows in them are not among these", whole.Unread)
 			break
 		}
+	}
+	if len(e.prog.web.rows) > 0 || a.TabID != 0 {
+		e.noteTabRead(session, int(a.TabID))
 	}
 	return Result{Text: fmt.Sprintf("%d rows", len(e.prog.web.rows))}
 }

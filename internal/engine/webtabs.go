@@ -271,6 +271,7 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 			if err != nil {
 				return e.webFailed(err)
 			}
+			e.noteTabRead(session, tab.ID)
 			use := usedAgo(*tab)
 			if use != "" {
 				use = ", " + use
@@ -295,6 +296,7 @@ func (e *Engine) webOpen(session string, a webOpenArgs) Result {
 	if err != nil {
 		return errorResult("%v", err)
 	}
+	e.noteTabRead(session, opened.ID)
 	in := ""
 	if name := e.Browser.BrowserOf(opened.ID); name != "" {
 		in = " of " + name
@@ -430,7 +432,7 @@ type webShowArgs struct {
 // window a page is whole: one that shows a site the user keeps agents out of stays with the
 // page tools, which leave that out.
 func (e *Engine) webShow(session string, a webShowArgs) Result {
-	at, tab, err := e.webTabFor(session, a.TabID, a.Tab)
+	at, tab, err := e.webTabFor(session, a.TabID, a.Tab, true)
 	if err != nil {
 		return e.webFailed(err)
 	}

@@ -1670,3 +1670,160 @@ func TestWebFindAndTabKeyword(t *testing.T) {
 		t.Fatalf("webFind with numeric tab failed: %+v", r)
 	}
 }
+
+// Mutating actions by tab name must not silently hit another tab of the same title after
+// the user switches to it: multiple matches stop and list tab IDs, unless this session has
+// read exactly one of them; explicit tab="active" and read-only lookups keep working.
+func TestWebMutateDuplicateTabNames(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": false}`)
+	e := New(ctl)
+	e.cursor = false
+	focusedID := 11
+	sent := fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tabs":
+			return map[string]any{"tabs": []map[string]any{
+				{"tabId": 11, "title": "编辑订单", "url": "https://shop.example/order/1", "origin": "https://shop.example", "active": focusedID == 11, "focused": focusedID == 11, "idle": map[bool]int{true: 0, false: 10}[focusedID == 11]},
+				{"tabId": 12, "title": "编辑订单", "url": "https://shop.example/order/2", "origin": "https://shop.example", "active": focusedID == 12, "focused": focusedID == 12, "idle": map[bool]int{true: 0, false: 5}[focusedID == 12]},
+				{"tabId": 13, "title": "订单汇总", "url": "https://shop.example/summary", "origin": "https://shop.example", "active": false, "focused": false, "idle": 30},
+			}}
+		case "tab":
+			return map[string]any{"tabId": focusedID, "title": "编辑订单", "url": "https://shop.example/order", "origin": "https://shop.example"}
+		case "snapshot":
+			return map[string]any{"title": "编辑订单", "url": "https://shop.example/order/1", "text": "Order 1", "mode": "full"}
+		case "close":
+			return map[string]any{"closed": true}
+		case "navigate":
+			return map[string]any{"url": "https://shop.example/done", "went": true}
+		}
+		return map[string]any{"done": true}
+	})
+
+	// 1. Two tabs share the title and neither has been read in this session: close by name
+	// must stop and list both tab IDs instead of closing either one.
+	before := len(sent())
+	r := e.webClose("s1", webCloseArgs{Tab: "编辑订单"})
+	if !r.IsError || !strings.Contains(r.Text, "11") || !strings.Contains(r.Text, "12") {
+		t.Fatalf("close by ambiguous title must refuse and list candidate tab IDs, got: %+v", r)
+	}
+	for _, cmd := range sent()[before:] {
+		if strings.HasPrefix(cmd, "close ") {
+			t.Fatalf("ambiguous close must not send close command: %s", cmd)
+		}
+	}
+
+	// 2. Navigate by ambiguous title also stops.
+	before = len(sent())
+	r = e.webNavigate("s1", webNavigateArgs{Tab: "编辑订单", URL: "https://shop.example/done"})
+	if !r.IsError || !strings.Contains(r.Text, "11") || !strings.Contains(r.Text, "12") {
+		t.Fatalf("navigate by ambiguous title must refuse and list candidates, got: %+v", r)
+	}
+	for _, cmd := range sent()[before:] {
+		if strings.HasPrefix(cmd, "navigate ") {
+			t.Fatalf("ambiguous navigate must not send navigate command: %s", cmd)
+		}
+	}
+
+	// 3. Unique title match still works directly.
+	r = e.webNavigate("s1", webNavigateArgs{Tab: "订单汇总", URL: "https://shop.example/done"})
+	if r.IsError {
+		t.Fatalf("unique title navigate should succeed, got: %+v", r)
+	}
+
+	// 4. Read-only lookup by ambiguous title still works.
+	r = e.webRead("s1", webReadArgs{Tab: "编辑订单"})
+	if r.IsError {
+		t.Fatalf("read-only webRead on ambiguous title should still succeed, got: %+v", r)
+	}
+
+	// 5. Session s1 has now read tab 11 (and not 12). Even if the user switches focus to
+	// tab 12, mutating by name targets tab 11 (the sole candidate read in this session).
+	focusedID = 12
+	before = len(sent())
+	r = e.webClose("s1", webCloseArgs{Tab: "编辑订单"})
+	if r.IsError {
+		t.Fatalf("close by title when session read only tab 11 should succeed, got: %+v", r)
+	}
+	closed11 := false
+	for _, cmd := range sent()[before:] {
+		if strings.HasPrefix(cmd, "close ") {
+			if !strings.Contains(cmd, `"tabId":11`) {
+				t.Fatalf("expected close on tab 11, got: %s", cmd)
+			}
+			closed11 = true
+		}
+	}
+	if !closed11 {
+		t.Fatalf("expected close command for tab 11, got: %v", sent()[before:])
+	}
+
+	// 6. When a session has read BOTH duplicate tabs, mutating by name must still refuse.
+	focusedID = 11
+	if r = e.webRead("s2", webReadArgs{Tab: "编辑订单"}); r.IsError {
+		t.Fatalf("s2 read tab 11 failed: %+v", r)
+	}
+	focusedID = 12
+	if r = e.webRead("s2", webReadArgs{Tab: "编辑订单"}); r.IsError {
+		t.Fatalf("s2 read tab 12 failed: %+v", r)
+	}
+	r = e.webClose("s2", webCloseArgs{Tab: "编辑订单"})
+	if !r.IsError || !strings.Contains(r.Text, "11") || !strings.Contains(r.Text, "12") {
+		t.Fatalf("close when session read both candidates must refuse, got: %+v", r)
+	}
+
+	// 7. Explicit tab="active" keeps working even with duplicate titles.
+	before = len(sent())
+	r = e.webClose("s2", webCloseArgs{Tab: "active"})
+	if r.IsError {
+		t.Fatalf("explicit tab=active should succeed, got: %+v", r)
+	}
+	closed12 := false
+	for _, cmd := range sent()[before:] {
+		if strings.HasPrefix(cmd, "close ") && strings.Contains(cmd, `"tabId":12`) {
+			closed12 = true
+		}
+	}
+	if !closed12 {
+		t.Fatalf("explicit tab=active should close tab 12, got: %v", sent()[before:])
+	}
+}
+
+// In run_script, duplicate tab titles must still allow non-mutating scroll and hover, and
+// re-acquiring the tab by explicit numeric id in the same script must allow mutations.
+func TestProgramDuplicateTabScrollAndRebindByID(t *testing.T) {
+	ctl := withRules(t, `{"allow": ["site:https://shop.example"], "confirm_risky": false}`)
+	e := New(ctl)
+	e.cursor = false
+	fakeExtension(t, e.Browser, func(command string) map[string]any {
+		switch command {
+		case "tabs":
+			return map[string]any{"tabs": []map[string]any{
+				{"tabId": 11, "title": "编辑订单", "url": "https://shop.example/order/1", "origin": "https://shop.example", "active": true, "focused": true, "idle": 0},
+				{"tabId": 12, "title": "编辑订单", "url": "https://shop.example/order/2", "origin": "https://shop.example", "active": false, "focused": false, "idle": 5},
+			}}
+		case "tab":
+			return map[string]any{"tabId": 11, "title": "编辑订单", "url": "https://shop.example/order/1", "origin": "https://shop.example"}
+		case "elements":
+			return map[string]any{"title": "编辑订单", "url": "https://shop.example/order/1", "items": []map[string]any{
+				{"id": 1, "role": "button", "name": "详情", "x": 10, "y": 10, "w": 40, "h": 20},
+			}}
+		case "scroll":
+			return map[string]any{"done": true, "moved": true, "up": false, "down": true}
+		case "hover":
+			return map[string]any{"done": true}
+		case "close":
+			return map[string]any{"closed": true}
+		}
+		return map[string]any{"done": true}
+	})
+
+	// 1. Scroll and hover on an ambiguous named tab must succeed; close on that same handle
+	// must refuse; re-acquiring by numeric id in the same script must allow close.
+	res := e.Call("s-prog", "test", "run_script", json.RawMessage(`{"code":"const a = tab(\"编辑订单\"); const sc = a.scroll(\"down\", 1); a.hover(\"详情\"); let refused = \"\"; try { a.close(); } catch (e) { refused = e.message; } tab(11).close(); return { moved: sc.moved, refused };"}`))
+	if res.IsError {
+		t.Fatalf("program failed unexpectedly: %+v", res)
+	}
+	if !strings.Contains(res.Text, `"moved":true`) || !strings.Contains(res.Text, "2 tabs match") {
+		t.Fatalf("expected scroll/hover/tab(11).close to work while a.close refused, got:\n%s", res.Text)
+	}
+}

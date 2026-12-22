@@ -114,4 +114,4 @@ var webFormInputs = regexp.MustCompile(`(?m)^\s*\[\d+\] (?:textfield|textarea|po
 
 // collectHint saves the turns an agent spends on scrolling and reading a long list by hand:
 // one of 240 rows that loaded more as it was scrolled took three rounds (2026-12-14).
-const collectHint = "Tip: browser_find searches a long page in one call; to collect or filter all rows of a scrolling list (and optionally write into another app), one run_script loop (`const seen=new Map(); do{for(const r of t.rows())seen.set(r.cells[0]||r.name,r)}while(t.scroll(\"down\",10).moved)`) finishes in one turn without scrolling by hand.\n"
+const collectHint = "Tip: browser_find searches a long page in one call; to collect or filter all rows of a scrolling list (and optionally write into another app), one run_script loop (`const seen=new Map(); do{for(const r of t.rows())if(!r.header)seen.set(r.id+\":\"+r.name,r.name)}while(t.scroll(\"down\",10).moved); const out=[...seen.values()].join(\"\\n\")`) finishes in one turn without merging rows that share a first column.\n"

@@ -423,7 +423,7 @@ func (e *Engine) webDrag(session string, a webDragArgs) Result {
 	}
 	tabID := a.TabID
 	if tabID == 0 {
-		id, err := e.resolveTabName(session, a.Tab)
+		id, err := e.resolveTabName(session, a.Tab, true)
 		if err != nil {
 			return e.webFailed(err)
 		}

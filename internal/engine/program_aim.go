@@ -772,8 +772,9 @@ type programArgs struct {
 	Timeout *float64       `json:"timeout"`
 	Gone    bool           `json:"gone"`
 	Any     bool           `json:"any"`
-	About   string         `json:"about"`
-	Tab     flexInt        `json:"tab"` // of a page (program_web.go)
+	About     string         `json:"about"`
+	Tab       flexInt        `json:"tab"` // of a page (program_web.go)
+	Ambiguous bool           `json:"ambiguous"`
 }
 
 func (a programArgs) with(extra map[string]any) map[string]any {

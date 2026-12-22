@@ -410,6 +410,12 @@ type Acted struct {
 	// Later is in how many milliseconds the last of the timers the page set meanwhile is due:
 	// what it does with what was typed may begin only then.
 	Later float64 `json:"later"`
+	// DialogPending is true when a native <dialog> closed while the tab was hidden and
+	// Chrome has not yet fired its trusted close event.
+	DialogPending bool `json:"dialogPending"`
+	// DialogHandledInline is true when the page already mutated content outside the closed
+	// dialog during the action itself (not waiting for the close event).
+	DialogHandledInline bool `json:"dialogHandledInline"`
 }
 
 // Unseen is a dialog Chrome did not show: an alert, confirm or prompt. Text is the page's.
@@ -468,14 +474,25 @@ func (c Calls) Type(at At, element int, text string, submit bool, settle int, gr
 // Scrolled tells whether a scroll moved anything, whether it was a region of the page that
 // scrolls by itself, and which way there is more.
 type Scrolled struct {
-	Region  bool `json:"region"`
-	Moved   bool `json:"moved"`
-	Mutated bool `json:"mutated"`
-	Up      bool `json:"up"`
-	Down    bool `json:"down"`
-	Left    bool `json:"left"`
-	Right   bool `json:"right"`
-	Hidden  bool `json:"hidden"` // the tab is not showing
+	Region     bool `json:"region"`
+	Moved      bool `json:"moved"`
+	Mutated    bool `json:"mutated"`
+	Incomplete bool `json:"incomplete"`
+	Up         bool `json:"up"`
+	Down       bool `json:"down"`
+	Left       bool `json:"left"`
+	Right      bool `json:"right"`
+	Hidden     bool `json:"hidden"` // the tab is not showing
+}
+
+// WaitPaint waits for Chrome to paint frames in a visible tab so deferred native dialog
+// close events are delivered before the tab is unstaged.
+func (c Calls) WaitPaint(at At) (bool, error) {
+	var r struct {
+		Painted bool `json:"painted"`
+	}
+	_, err := c.do("waitPaint", at, nil, &r)
+	return r.Painted, err
 }
 
 // Scroll scrolls by screens, "up", "down", "left" or "right": the page, or the region an

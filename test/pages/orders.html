@@ -1,24 +1,79 @@
 <!doctype html><html lang="zh"><head><meta charset="utf-8"><title>仓库订单</title><link rel="stylesheet" href="style.css">
-<style>#box { height: 320px; overflow-y: auto; border: 1px solid #ccc; }</style></head><body>
+<style>#box { height: 320px; overflow-y: auto; border: 1px solid #ccc; } .vrow { height: 32px; box-sizing: border-box; }</style></head><body>
 <h1>仓库订单</h1><p>共 240 单，往下滚动时继续加载。</p>
-<div id="box" aria-label="订单列表"><table><thead><tr><th>单号</th><th>客户</th><th>城市</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div id="box" aria-label="订单列表"><table><caption><progress value="45" max="100"></progress> <span role="progressbar" aria-valuenow="60" aria-valuemin="0" aria-valuemax="100">存储 60%</span></caption><thead><tr><th>单号</th><th>客户</th><th>城市</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
 <p id="picked" role="status"></p>
 <script src="common.js"></script>
 <script>
 const people = ["王芳", "李强", "张敏", "刘洋", "陈静", "杨帆", "赵磊", "黄婷"], cities = ["杭州", "成都", "青岛", "西安", "厦门"], states = ["已发货", "待付款", "缺货", "已签收", "已发货", "已签收", "待发货"];
 const body = document.getElementById("rows"), box = document.getElementById("box");
-let shown = 0;
-function more() {
-  for (const end = Math.min(shown + 60, 240); shown < end; shown++) {
-    const i = shown, id = "D" + (1001 + i), tr = document.createElement("tr");
-    for (const text of [id, people[i * 3 % 8], cities[i * 7 % 5], (i * 37 % 900 + 100) + " 元", states[i * 5 % 7]]) tr.insertCell().textContent = text;
-    const button = document.createElement("button");
-    button.textContent = "标记";
-    button.onclick = (e) => { document.getElementById("picked").textContent = `已标记 ${id}`; log("mark", { id }, e); };
-    tr.insertCell().append(button);
-    body.append(tr);
-  }
+const params = new URLSearchParams(location.search);
+const delayMs = Number(params.get("delay")) || 0;
+const stallEnd = params.get("stall") === "1";
+const virtualMode = params.get("virtual") === "1";
+let shown = 0, pending = false;
+function makeRow(i) {
+  const id = "D" + (1001 + i), tr = document.createElement("tr");
+  tr.className = "vrow";
+  tr.onclick = (e) => { if (e.target.tagName !== "BUTTON") log("row_click", { id }, e); };
+  for (const text of [id, people[i * 3 % 8], cities[i * 7 % 5], (i * 37 % 900 + 100) + " 元", states[i * 5 % 7]]) tr.insertCell().textContent = text;
+  const button = document.createElement("button");
+  button.textContent = "标记";
+  button.onclick = (e) => { document.getElementById("picked").textContent = `已标记 ${id}`; log("mark", { id }, e); };
+  tr.insertCell().append(button);
+  return tr;
 }
-more();
-box.addEventListener("scroll", () => { if (box.scrollTop + box.clientHeight > box.scrollHeight - 80) more(); });
+if (virtualMode) {
+  // Keeps only ~16 visible rows in the DOM and swaps them asynchronously on scroll (~15ms).
+  const total = 240, rowH = 32, windowSize = 16;
+  const topPad = document.createElement("tr"), botPad = document.createElement("tr");
+  const topCell = topPad.insertCell(), botCell = botPad.insertCell();
+  topCell.colSpan = 6; botCell.colSpan = 6;
+  topPad.setAttribute("role", "presentation"); botPad.setAttribute("role", "presentation");
+  let swapToken = 0;
+  const renderWindow = () => {
+    const start = Math.max(0, Math.min(total - windowSize, Math.floor(box.scrollTop / rowH) - 2));
+    const end = Math.min(total, start + windowSize);
+    topCell.style.height = (start * rowH) + "px";
+    botCell.style.height = ((total - end) * rowH) + "px";
+    const frag = document.createDocumentFragment();
+    frag.append(topPad);
+    for (let i = start; i < end; i++) frag.append(makeRow(i));
+    frag.append(botPad);
+    body.replaceChildren(frag);
+  };
+  renderWindow();
+  box.addEventListener("scroll", () => {
+    const token = ++swapToken;
+    // Simulate a brief async swap (not throttled in hidden tabs) so mid-scroll settle matters.
+    const { port1, port2 } = new MessageChannel();
+    const waitUntil = performance.now() + 15;
+    const step = () => {
+      if (token !== swapToken) return;
+      if (performance.now() < waitUntil) { port2.postMessage(0); return; }
+      renderWindow();
+    };
+    port1.onmessage = step;
+    port2.postMessage(0);
+  });
+} else {
+  function more() {
+    for (const end = Math.min(shown + 60, 240); shown < end; shown++) body.append(makeRow(shown));
+  }
+  more();
+  box.addEventListener("scroll", () => {
+    if (box.scrollTop + box.clientHeight <= box.scrollHeight - 80) return;
+    if (shown >= 240) {
+      if (stallEnd && !box.getAttribute("aria-busy")) box.setAttribute("aria-busy", "true");
+      return;
+    }
+    if (!delayMs) {
+      more();
+      return;
+    }
+    if (pending) return;
+    pending = true;
+    setTimeout(() => { more(); pending = false; }, delayMs);
+  });
+}
 </script></body></html>

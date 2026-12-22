@@ -15,7 +15,7 @@ import { CommandError, frameOfElement, frameTree, linesOf, originOf, readDocumen
 import { findLines, listing } from "./listing.js";
 import { cancelCall, changesSince, quietFor } from "./collect.js";
 import { instance } from "./numbers.js";
-import { clickElement, coverOf, focusElement, hoverElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement, unusableOf } from "./page.js";
+import { checkScrollEnd, clickElement, coverOf, finishDialogWatch, focusElement, hoverElement, pointOf, pressAlong, scrollPage, spotsOf, subjectOf, typeIntoElement, unusableOf, waitPaint } from "./page.js";
 import { byAgent, front, lastUsed, lookedAt, openedByAgent } from "./used.js";
 import { capture, stage, stagedWindows, unstage } from "./stage.js";
 
@@ -705,30 +705,65 @@ const handlers = {
     const tab = await requireOrigin(args);
     await requireReachable(args);
     let did;
+    let clicked = {};
+    let dlg = null;
     const opened = await keepingNewTabsBehind(tab, args.group, async (adopt) => {
       did = await watchingDialogs(args, async () => {
         job.go();
-        const { opens } = await job.act(args, clickElement, [args.element]);
-        if (opens) job.go();
-        if (opens) adopt((await chrome.tabs.create({ url: opens, active: false, openerTabId: tab.id, windowId: tab.windowId })).id);
-        await settle(args.tabId, args.settle ?? 200);
+        clicked = await job.act(args, clickElement, [args.element]);
+        try {
+          if (clicked.opens) job.go();
+          if (clicked.opens) adopt((await chrome.tabs.create({ url: clicked.opens, active: false, openerTabId: tab.id, windowId: tab.windowId })).id);
+          await settle(args.tabId, args.settle ?? 200);
+        } finally {
+          if (clicked.watchingDialogs) {
+            dlg = await runInPage(args, finishDialogWatch).catch(() => null);
+          }
+        }
       });
     });
-    return { done: true, opened, ...did };
+    return {
+      done: true,
+      opened,
+      ...did,
+      ...(dlg?.dialogPending ? { dialogPending: true, dialogHandledInline: dlg.dialogHandledInline === true } : {}),
+    };
   },
 
   async type(args, job) {
     const tab = await requireOrigin(args);
     let result;
     let did;
+    let dlg = null;
     const opened = await keepingNewTabsBehind(tab, args.group, async () => {
       did = await watchingDialogs(args, async () => {
         job.go();
         result = await job.act(args, typeIntoElement, [args.element, String(args.text ?? ""), args.submit === true]);
-        await settle(args.tabId, args.settle ?? 200);
+        try {
+          await settle(args.tabId, args.settle ?? 200);
+        } finally {
+          if (result?.watchingDialogs) {
+            dlg = await runInPage(args, finishDialogWatch).catch(() => null);
+          }
+        }
       });
     });
-    return { ...result, opened, ...did };
+    if (result?.watchingDialogs) {
+      const { watchingDialogs: _, ...rest } = result;
+      result = rest;
+    }
+    return {
+      ...result,
+      opened,
+      ...did,
+      ...(dlg?.dialogPending ? { dialogPending: true, dialogHandledInline: dlg.dialogHandledInline === true } : {}),
+    };
+  },
+
+  /** Waits for Chrome to paint the tab so deferred native dialog close events fire. */
+  async waitPaint(args) {
+    await requireOrigin(args);
+    return runInPage(args, waitPaint);
   },
 
   /** Gives an element the keyboard, for keys pressed from outside the page. */
@@ -741,7 +776,60 @@ const handlers = {
     await requireOrigin(args);
     job.go();
     const direction = ["up", "left", "right"].includes(args.direction) ? args.direction : "down";
+    const pages = Number(args.pages) || 1;
     const settleMs = args.settle ?? 120;
-    return runInPage(args, scrollPage, [direction, Number(args.pages) || 1, args.element ?? 0, settleMs]);
+    const res = await runInPage(args, scrollPage, [direction, pages, args.element ?? 0, settleMs]);
+    if (!res.atEnd) return res;
+
+    // Only at a scroll boundary: wait with a cap for lazy-loaded rows so normal mid-list
+    // scrolling stays instant while delayed infinite-scroll lists are not truncated.
+    // Hidden tabs throttle page timers up to 1s in Chrome, so allow extra room on first hit.
+    const baseWait = res.recentEnd ? 150 : res.hidden ? 1150 : 600;
+    const maxWait = res.hidden ? 2200 : 1800;
+    const start = Date.now();
+    let lastStill = res.stillLast ?? 0;
+    let lastMutateAt = 0;
+    while (true) {
+      await sleep(60);
+      job.go();
+      const chk = await runInPage(args, checkScrollEnd, [false, false]);
+      if (chk.gone) return res;
+      const now = Date.now();
+      if (chk.stillLast > lastStill) {
+        lastStill = chk.stillLast;
+        lastMutateAt = now;
+      }
+      if (chk.grew) {
+        // Let the batch finish inserting before reading or advancing into it.
+        const quietDeadline = Date.now() + 120;
+        let prevStill = chk.stillLast;
+        while (Date.now() < quietDeadline) {
+          await sleep(40);
+          const q = await runInPage(args, checkScrollEnd, [false, false]);
+          if (q.gone || q.stillLast === prevStill) break;
+          prevStill = q.stillLast;
+        }
+        const fin = await runInPage(args, checkScrollEnd, [!res.moved, false]);
+        return {
+          ...res,
+          moved: res.moved || fin.moved,
+          up: fin.up ?? res.up,
+          down: fin.down ?? res.down,
+          left: fin.left ?? res.left,
+          right: fin.right ?? res.right,
+          incomplete: false,
+        };
+      }
+      const elapsed = now - start;
+      const busy = chk.loading || (lastMutateAt > 0 && now - lastMutateAt < 250);
+      if (elapsed >= baseWait && !busy) {
+        await runInPage(args, checkScrollEnd, [false, true]);
+        return { ...res, up: chk.up, down: chk.down, left: chk.left, right: chk.right, incomplete: false };
+      }
+      if (elapsed >= maxWait) {
+        if (!busy) await runInPage(args, checkScrollEnd, [false, true]);
+        return { ...res, up: chk.up, down: chk.down, left: chk.left, right: chk.right, incomplete: busy };
+      }
+    }
   },
 };

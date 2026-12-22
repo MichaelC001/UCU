@@ -46,29 +46,85 @@ export function collectPage(expectOrigin, slot, first, detail) {
     new MutationObserver(() => (still.last = performance.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     globalThis.__ucuStill = still;
   }
-  // Chrome (154, 2026-12-22) keeps a dialog's close event until it draws the page, which it does
-  // not while the tab is hidden: a page that saves on it saves nothing. Its toggle event is not
-  // held back, so the page is told of the close then, and does not hear the late one as well,
-  // when the tab is shown. Neither event leaves a component, so each root is listened to. What an
-  // extension since updated left here has no runtime.id: the new one's listener tells the page.
-  store.told ??= { roots: new WeakSet(), late: new WeakMap() };
-  const hearDialogs = (root) => {
-    const { roots, late } = store.told;
-    if (roots.has(root)) return;
-    roots.add(root);
-    root.addEventListener("toggle", ({ target, newState, isTrusted }) => {
-      if (!isTrusted || newState !== "closed" || !(target instanceof HTMLDialogElement) || !document.hidden || !chrome.runtime?.id) return;
-      late.set(target, (late.get(target) ?? 0) + 1);
-      target.dispatchEvent(new Event("close"));
-    }, true);
-    root.addEventListener("close", (event) => {
-      const owed = late.get(event.target);
-      if (!event.isTrusted || !owed) return;
-      late.set(event.target, owed - 1);
-      event.stopImmediatePropagation();
-    }, true);
+  // Per-action observer for native <dialog> closes while the tab is hidden: Chrome holds back
+  // the dialog's close event until the tab draws a frame. Nothing is synthesized or suppressed
+  // here; observation spans the post-action settle window and is torn down right after.
+  store.endDialogWatch = async () => {
+    const w = store.dlgWatch;
+    store.dlgWatch = null;
+    if (!w) return { pending: false, handledInline: false };
+    return w();
   };
-  hearDialogs(document);
+  store.beginDialogWatch = (el) => {
+    if (store.dlgWatch) {
+      const stale = store.dlgWatch;
+      store.dlgWatch = null;
+      stale().catch(() => {});
+    }
+    if (!document.hidden) return false;
+    const openBefore = new Set();
+    const roots = new Set([document]);
+    const elRoot = el?.getRootNode?.();
+    if (elRoot instanceof ShadowRoot) roots.add(elRoot);
+    const scan = (scope) => {
+      for (const node of scope.querySelectorAll("*")) {
+        if (node instanceof HTMLDialogElement && node.open) {
+          openBefore.add(node);
+          const r = node.getRootNode();
+          if (r instanceof ShadowRoot) roots.add(r);
+        }
+        if (node.shadowRoot) {
+          roots.add(node.shadowRoot);
+          scan(node.shadowRoot);
+        }
+      }
+    };
+    scan(document);
+    const closed = new Set();
+    const nativeClosed = new Set();
+    const onToggle = (e) => {
+      if (e.isTrusted && e.newState === "closed" && e.target instanceof HTMLDialogElement) closed.add(e.target);
+    };
+    const onClose = (e) => {
+      if (e.isTrusted && e.target instanceof HTMLDialogElement) nativeClosed.add(e.target);
+    };
+    // Only content additions/removals or text changes outside the dialog count as handled inline;
+    // plain attribute/style tweaks (like backdrop classes or button state) do not.
+    const contentNodes = [];
+    const observers = [];
+    for (const root of roots) {
+      root.addEventListener("toggle", onToggle, true);
+      root.addEventListener("close", onClose, true);
+      const obs = new MutationObserver((records) => {
+        for (const rec of records) {
+          if (rec.type === "childList" && (rec.addedNodes.length > 0 || rec.removedNodes.length > 0)) {
+            contentNodes.push(rec.target);
+          } else if (rec.type === "characterData") {
+            contentNodes.push(rec.target.parentNode ?? rec.target);
+          }
+        }
+      });
+      obs.observe(root, { subtree: true, childList: true, characterData: true });
+      observers.push(obs);
+    }
+    store.dlgWatch = async () => {
+      // Let queued dialog toggle tasks (including open-then-close in one handler) land before cleanup.
+      const { port1, port2 } = new MessageChannel();
+      for (let i = 0; i < 2; i++) await new Promise((resolve) => ((port1.onmessage = resolve), port2.postMessage(0)));
+      for (const root of roots) {
+        root.removeEventListener("toggle", onToggle, true);
+        root.removeEventListener("close", onClose, true);
+      }
+      for (const obs of observers) obs.disconnect();
+      for (const d of openBefore) if (!d.open) closed.add(d);
+      const pending = [...closed].filter((d) => !nativeClosed.has(d));
+      if (pending.length === 0) return { pending: false, handledInline: false };
+      const insideAny = (node) => pending.some((d) => d === node || d.contains(node));
+      const handledInline = contentNodes.some((node) => node && !insideAny(node));
+      return { pending: true, handledInline };
+    };
+    return true;
+  };
   for (const [id, el] of store.byId) {
     if (!el.isConnected) store.byId.delete(id);
   }
@@ -390,7 +446,6 @@ export function collectPage(expectOrigin, slot, first, detail) {
     // In the order the page shows them: a component's own nodes, with what its slots take in
     // where they stand.
     const assigned = tag === "SLOT" ? node.assignedNodes() : [];
-    if (node.shadowRoot) hearDialogs(node.shadowRoot);
     const children = node.shadowRoot ? node.shadowRoot.childNodes : assigned.length > 0 ? assigned : node.childNodes;
     for (const child of children) walk(child, quiet);
     if (block) flush();
@@ -425,21 +480,10 @@ export function collectPage(expectOrigin, slot, first, detail) {
  */
 export function collectRows(expectOrigin, first, within) {
   if (expectOrigin && location.origin !== expectOrigin) return { error: "origin_changed", message: "the tab moved to another site" };
-  let store = globalThis.__ucu;
-  if (!store && !within) {
-    store = globalThis.__ucu = { slot: 0, ids: new WeakMap(), byId: new Map(), next: first, secrets: { fields: new WeakSet(), texts: new Set() } };
-    store.hush = (text) => {
-      for (const secret of store.secrets.texts) if (text === secret || secret.length >= 4) text = text.replaceAll(secret, "••••");
-      return text;
-    };
-  }
+  const store = globalThis.__ucu;
+  if (!within && !store?.subject) return { needInit: true };
   const root = within ? store?.byId.get(within) : document;
   if (!store || !root || (within && !root.isConnected)) return { error: "stale_element", message: `element ${within} is gone; read the page again` };
-  store.secrets ??= { fields: new WeakSet(), texts: new Set() };
-  store.hush ??= (text) => {
-    for (const secret of store.secrets.texts) if (text === secret || secret.length >= 4) text = text.replaceAll(secret, "••••");
-    return text;
-  };
   store.next = Math.max(store.next, first);
   const ROW = 'tr,[role="row"],li,[role="listitem"],[role="option"]';
   const clean = (text) => (text ?? "").replace(/\s+/g, " ").trim();

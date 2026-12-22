@@ -22,6 +22,9 @@ func (e *Engine) EndSession(session string) {
 	}
 	e.seenMu.Unlock()
 	e.closeSessionTabs(session)
+	e.webReadMu.Lock()
+	delete(e.webReadTabs, session)
+	e.webReadMu.Unlock()
 	e.clients.Delete(session)
 	e.stores.Delete(session)
 	if e.nudges != nil {

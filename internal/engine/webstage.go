@@ -38,6 +38,10 @@ var webStaged = struct {
 // stageTab shows the session's tab in its own window, or keeps it there, and returns that
 // window.
 func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, error) {
+	return e.stageTabMode(session, at, true)
+}
+
+func (e *Engine) stageTabMode(session string, at browser.At, requireWindow bool) (int, platform.Window, error) {
 	pid := e.Browser.PIDOf(at.TabID)
 	webStaged.Lock()
 	existing := webStaged.of[at.TabID]
@@ -65,6 +69,13 @@ func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, 
 		}
 		return 0, platform.Window{}, err
 	}
+	// Headless browsers have no OS desktop windows, yet Chrome still paints the newly staged
+	// tab window directly. When the caller only needs a paint (e.g. flushing a deferred
+	// dialog close event), skip waiting for a desktop window handle.
+	if !requireWindow && (pid == 0 || len(before) == 0) {
+		order()
+		return pid, platform.Window{}, nil
+	}
 	webStaged.Lock()
 	defer webStaged.Unlock()
 	st := webStaged.of[at.TabID]
@@ -76,6 +87,10 @@ func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, 
 			v = browserWindow(pid, s.Window)
 		}
 		if v.win.ID == 0 {
+			if !requireWindow {
+				order()
+				return pid, platform.Window{}, nil
+			}
 			go e.unstage(at.TabID)
 			return 0, platform.Window{}, fmt.Errorf("the window made for tab %d was not found on the screen", at.TabID)
 		}
@@ -91,6 +106,38 @@ func (e *Engine) stageTab(session string, at browser.At) (int, platform.Window, 
 	}
 	st.back.Reset(stageHold)
 	return st.pid, st.win, nil
+}
+
+// flushDialogClose paints an agent-owned hidden tab in its own background window just long
+// enough for Chrome to deliver a deferred native <dialog> close event, then returns the tab
+// to its original window and group. User tabs are never moved (returns false).
+func (e *Engine) flushDialogClose(session string, at browser.At) bool {
+	webStaged.Lock()
+	alreadyStaged := webStaged.of[at.TabID] != nil
+	webStaged.Unlock()
+	if alreadyStaged {
+		painted, err := e.web(session).WaitPaint(at)
+		return err == nil && painted
+	}
+	_, win, err := e.stageTabMode(session, at, false)
+	if err != nil {
+		return false
+	}
+	defer func() {
+		webStaged.Lock()
+		tracked := webStaged.of[at.TabID] != nil
+		webStaged.Unlock()
+		if tracked {
+			e.unstage(at.TabID)
+		} else {
+			_ = e.Browser.For(context.Background(), nil, nil).Unstage(at.TabID, e.tabGroup(session))
+		}
+	}()
+	if win.ID != 0 {
+		platform.DrawPages(win.ID)
+	}
+	painted, err := e.web(session).WaitPaint(at)
+	return err == nil && painted
 }
 
 // tabWindow is the window a tab is in, at b: the one made for it when it is staged, known by

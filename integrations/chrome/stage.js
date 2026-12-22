@@ -40,9 +40,22 @@ export async function stage(tab, groupId, opened, drawn) {
   }
   // Its group goes with it otherwise, and the next page the agent opens into that group with it
   // (2026-12-19); unstaging puts it back in the group.
-  if (tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) await chrome.tabs.ungroup(tab.id);
-  const win = await chrome.windows.create({ tabId: tab.id, focused: false, ...frame });
-  staged.set(tab.id, { windowId: win.id, from: from.id, index: tab.index });
+  const prevGroup = tab.groupId;
+  if (prevGroup !== chrome.tabGroups.TAB_GROUP_ID_NONE) await chrome.tabs.ungroup(tab.id);
+  let win;
+  try {
+    win = await chrome.windows.create({ tabId: tab.id, focused: false, ...frame }).catch(() =>
+      chrome.windows.create({ tabId: tab.id, focused: false, width: from.width, height: from.height }).catch(() =>
+        chrome.windows.create({ tabId: tab.id, focused: false }),
+      ),
+    );
+  } catch (err) {
+    if (prevGroup !== chrome.tabGroups.TAB_GROUP_ID_NONE) {
+      await chrome.tabs.group({ groupId: prevGroup, tabIds: [tab.id] }).catch(() => {});
+    }
+    throw err;
+  }
+  staged.set(tab.id, { windowId: win.id, from: from.id, index: tab.index, createdFocused: win.focused === true });
   return { windowId: win.id, fresh: true };
 }
 
@@ -52,9 +65,15 @@ export async function unstage(tabId) {
   staged.delete(tabId);
   const tab = s && (await chrome.tabs.get(tabId).catch(() => null));
   if (!tab || tab.windowId !== s.windowId) return false; // closed, or the user took it elsewhere
+  const curWin = await chrome.windows.get(s.windowId).catch(() => null);
+  if (curWin?.focused && !s.createdFocused) return false; // the user focused this tab's window; leave it where they see it
   if (!(await chrome.windows.get(s.from).catch(() => null))) return false;
-  await chrome.tabs.move(tabId, { windowId: s.from, index: s.index });
-  return true;
+  try {
+    await chrome.tabs.move(tabId, { windowId: s.from, index: s.index });
+    return true;
+  } catch {
+    return false; // original window closed or move failed; leave the tab alive where it is
+  }
 }
 
 /**

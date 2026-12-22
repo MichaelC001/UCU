@@ -104,8 +104,8 @@
   };
 
   // A tab of the browser: the functions of an app that a page has, by the same names.
-  const tabFor = (id) => {
-    const on = (op, args) => ask("web." + op, { tab: id, ...args });
+  const tabFor = (id, ambiguous = false) => {
+    const on = (op, args) => ask("web." + op, { tab: id, ...(ambiguous ? { ambiguous: true } : {}), ...args });
     const look = (target, opts) => on("find", { target: aim(target), ...opts });
     const inWindow = (name, instead) => [name, () => { throw new Error(`a tab has no ${name}${instead ? `: ${instead}` : ""}. Its window has: t.window().${name}(...)`); }];
     return Object.freeze({
@@ -143,7 +143,8 @@
   const tab = (which) => {
     if (which && typeof which === "object") which = which.id; // one of tabs()
     if (typeof which === "number") return tabFor(which);
-    return tabFor(ask("web.tab", { value: which === undefined ? "" : String(which) }).id);
+    const got = ask("web.tab", { value: which === undefined ? "" : String(which) });
+    return tabFor(got.id, got.ambiguous === true);
   };
 
   let printed = "";

@@ -1,15 +1,43 @@
 <!doctype html><html lang="zh"><head><meta charset="utf-8"><title>日程</title><link rel="stylesheet" href="style.css"></head><body>
 <h1>日程</h1>
 <button id="new">新建日程</button>
+<button id="quick">快捷操作</button>
+<button id="inline-open">直接更新</button>
+<p id="inline-status"></p>
 <dialog id="dlg"><form method="dialog"><h3>新建日程</h3><label>标题 <input name="title"></label>
-<button value="save">保存</button> <button value="cancel">取消</button></form></dialog>
+<button id="save-btn" value="save">保存</button> <button id="async-save" type="button">异步保存</button> <button value="cancel">取消</button></form></dialog>
+<dialog id="inline-dlg"><form method="dialog"><h3>直接处理</h3>
+<button id="inline-ok" value="ok">确认更新</button></form></dialog>
 <x-confirm></x-confirm>
 <script src="common.js"></script>
 <script>
 // Like most pages with the browser's own dialog: what its button chose is acted on when it closes.
 const dlg = document.getElementById("dlg");
+// Capture listener registered on document before any extension script runs.
+document.addEventListener("close", (e) => {
+  if (e.target === dlg) log("captured", { choice: dlg.returnValue, trusted: e.isTrusted }, e);
+}, true);
 document.getElementById("new").onclick = () => { dlg.returnValue = ""; dlg.showModal(); };
-dlg.addEventListener("close", (e) => log("closed", { choice: dlg.returnValue, title: dlg.querySelector("input").value }, e));
+document.getElementById("quick").onclick = () => { dlg.returnValue = ""; dlg.showModal(); dlg.close("quick"); };
+// Toggling an attribute/class outside the dialog when closing does not mean changes were saved.
+document.getElementById("save-btn").onclick = () => {
+  document.body.dataset.closed = "1";
+  document.getElementById("new").classList.toggle("after-close");
+};
+// Closes the dialog shortly after click once an async fetch completes (inside post-action settle).
+document.getElementById("async-save").onclick = () => {
+  fetch("/pages/style.css?async=1").then(() => dlg.close("async_save"));
+};
+dlg.addEventListener("close", (e) => {
+  log("closed", { choice: dlg.returnValue, title: dlg.querySelector("input").value }, e);
+  if (e.isTrusted) log("trusted_save", { choice: dlg.returnValue, title: dlg.querySelector("input").value }, e);
+});
+const inlineDlg = document.getElementById("inline-dlg");
+document.getElementById("inline-open").onclick = () => inlineDlg.showModal();
+document.getElementById("inline-ok").onclick = () => {
+  document.getElementById("inline-status").textContent = "已更新";
+  log("inline_done", {});
+};
 customElements.define("x-confirm", class extends HTMLElement {
   constructor() {
     super();

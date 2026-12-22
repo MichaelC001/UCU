@@ -15,7 +15,7 @@ Pages: const t=tab("words"|id?) or openTab(url); same plus read({full}) goto clo
 Patterns:
 - Form: const a=app("App"); a.fill(/Age|年龄/i,"9"); a.select(/Camp/i,"Forest"); a.click(/Submit|提交/i); return a.find(/status|已收到/i);
 - Search: const t=tab("url-or-title"); t.click(/Library/); t.fill({role:"textfield"},q,{submit:true}); return t.read();
-- Scroll+filter+copy: const t=tab("Orders"),m=new Map(); do{for(const r of t.rows())if(!r.header)m.set(r.cells[0]||r.name,r)}while(t.scroll("down",10).moved); app("Notes").fill({role:"textarea"},out); return out;
+- Scroll+copy: const t=tab("Orders"),m=new Map(); do{for(const r of t.rows())if(!r.header)m.set(r.id+":"+r.name,r.name)}while(t.scroll("down",10).moved); const out=[...m.values()].join("\n"); app("Notes").fill({role:"textarea"},out); return out;
 Globals: app open tab openTab tabs apps sleepMs(ms) assert print store tool help. Targets: "exact", /regex/, {role,name,value,nth}, element, [x,y]. Sync (no await); 2 min / 200 steps. Guides: help("examples"), help("tab"), ucu://guides/run-script.` + platform.ProgramNote
 
 // programHelps is what help() prints, by function.
