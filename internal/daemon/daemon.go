@@ -52,6 +52,9 @@ type Request struct {
 	// Holds: the connection carries the session for the session's whole life (an MCP
 	// server), so the session ends when the connection closes.
 	Holds bool `json:"holds,omitempty"`
+	// ImageFormats: the client detects returned image formats (PNG vs JPEG) instead of
+	// labeling every screenshot as PNG. Clients that omit it always receive PNG.
+	ImageFormats bool `json:"imageFormats,omitempty"`
 
 	OriginEnv []string        `json:"originEnv,omitempty"` // requests.subscribe
 	Answer    *control.Answer `json:"answer,omitempty"`    // requests.answer

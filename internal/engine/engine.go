@@ -78,6 +78,9 @@ type Engine struct {
 	// lasting is set when the session ends with the agent's connection. The command line's
 	// does not: all its calls share one, from any terminal.
 	lasting bool
+	// pngOnly keeps all returned screenshots lossless PNG for older clients that do not
+	// declare multi-format image detection.
+	pngOnly bool
 	// userExtensionPage is set only for a direct click on Open Extensions in UCU.
 	userExtensionPage bool
 	// using is the app the call has been let into, or a program's last call.
@@ -138,12 +141,27 @@ func New(ctl *control.Controller) *Engine {
 // For is the engine for one call, whose agent waits for it until ctx ends; lasting says
 // that its session ends with its connection.
 func (e *Engine) For(ctx context.Context, lasting bool) *Engine {
-	return &Engine{core: e.core, ctx: ctx, lasting: lasting}
+	return &Engine{core: e.core, ctx: ctx, lasting: lasting, pngOnly: e.pngOnly}
+}
+
+// WithImageFormats controls whether returned screenshots may be encoded in non-PNG
+// formats such as JPEG. When false, output images stay lossless PNG.
+func (e *Engine) WithImageFormats(supported bool) *Engine {
+	return &Engine{
+		core:              e.core,
+		ctx:               e.ctx,
+		prog:              e.prog,
+		inBatch:           e.inBatch,
+		batchProbe:        e.batchProbe,
+		lasting:           e.lasting,
+		pngOnly:           !supported,
+		userExtensionPage: e.userExtensionPage,
+	}
 }
 
 // forBatch returns a per-step engine view sharing core while marking calls as part of a batch.
 func (e *Engine) forBatch() *Engine {
-	return &Engine{core: e.core, ctx: e.ctx, lasting: e.lasting, inBatch: true, batchProbe: &batchProbeCache{}}
+	return &Engine{core: e.core, ctx: e.ctx, lasting: e.lasting, pngOnly: e.pngOnly, inBatch: true, batchProbe: &batchProbeCache{}}
 }
 
 type batchProbeCache struct {

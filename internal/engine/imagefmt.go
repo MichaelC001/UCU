@@ -73,7 +73,7 @@ var encodeJPEG = platform.EncodeJPEG // variable for unit tests
 // returning it to the agent. Internal OCR, pixel diffing, and annotation always run on the
 // original lossless PNG before this point.
 func (e *Engine) encodeOutputImage(pngBytes []byte, argFormat string, argQuality int) []byte {
-	if len(pngBytes) == 0 || IsJPEG(pngBytes) {
+	if len(pngBytes) == 0 || IsJPEG(pngBytes) || (e != nil && e.pngOnly) {
 		return pngBytes
 	}
 	format, quality := e.resolveImageFormat(argFormat, argQuality)

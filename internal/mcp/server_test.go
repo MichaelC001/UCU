@@ -1,12 +1,18 @@
 package mcp
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
+	"net"
+	"os"
 	"strings"
 	"testing"
 
+	"ucu/internal/daemon"
 	"ucu/internal/engine"
+	"ucu/internal/version"
 )
 
 // The handshake and tool listing never touch the daemon.
@@ -149,5 +155,70 @@ func TestToolResultImageMIME(t *testing.T) {
 	content := res["content"].([]map[string]any)
 	if content[1]["mimeType"] != "image/png" || content[2]["mimeType"] != "image/jpeg" {
 		t.Fatalf("unexpected MIME types: %v, %v", content[1]["mimeType"], content[2]["mimeType"])
+	}
+}
+
+// Verifies that the MCP server declares image-format capability to the daemon so the
+// daemon knows this client inspects image MIME types rather than assuming PNG.
+func TestMCPDeclaresImageFormatsToDaemon(t *testing.T) {
+	dir, err := os.MkdirTemp("", "um")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("UCU_HOME", dir)
+	ln, err := net.Listen("unix", daemon.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+
+	sawFlag := make(chan bool, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		dec, enc := json.NewDecoder(conn), json.NewEncoder(conn)
+		for {
+			var req daemon.Request
+			if dec.Decode(&req) != nil {
+				return
+			}
+			if req.Op == "hello" {
+				_ = enc.Encode(daemon.Response{Version: version.Identity()})
+				continue
+			}
+			sawFlag <- req.ImageFormats
+			_ = enc.Encode(daemon.Response{Seq: req.Seq, Result: &engine.Result{Text: "ok"}})
+		}
+	}()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Serve(inR, outW) }()
+
+	lines := bufio.NewReader(outR)
+	writeMsg := func(msg string) string {
+		if _, err := io.WriteString(inW, msg+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		line, err := lines.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		return line
+	}
+	writeMsg(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"test"}}}`)
+	writeMsg(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_apps","arguments":{}}}`)
+	_ = inW.Close()
+	_ = outR.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !<-sawFlag {
+		t.Fatalf("MCP server did not set ImageFormats=true on daemon Request")
 	}
 }

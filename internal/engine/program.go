@@ -123,7 +123,7 @@ func (e *Engine) runScript(session string, a scriptArgs) Result {
 	ctx, cancel := context.WithTimeout(e.ctx, programCall)
 	defer cancel()
 	p := &program{session: session, client: e.clientOf(session), started: time.Now(), kept: map[int64]*rowText{}, refs: map[string]int64{}, before: map[int]map[uint32]platform.Window{}}
-	p.e = &Engine{core: e.core, ctx: ctx, prog: p}
+	p.e = &Engine{core: e.core, ctx: ctx, prog: p, pngOnly: e.pngOnly}
 	var kept json.RawMessage
 	if e.lasting {
 		turn := e.turnOf("program:" + session)

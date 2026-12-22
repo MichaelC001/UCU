@@ -86,4 +86,20 @@ func TestEncodeOutputImage(t *testing.T) {
 	if IsJPEG(e.encodeOutputImage(raw, "png", 0)) {
 		t.Fatalf("explicit png should override env")
 	}
+
+	// Clients that do not declare image-format support (e.g. older MCP processes running
+	// across an auto-update) always receive lossless PNG, even when JPEG is requested or
+	// configured, and through derived engines (For, forBatch).
+	legacy := e.WithImageFormats(false)
+	for _, view := range []*Engine{legacy, legacy.For(e.ctx, true), legacy.forBatch()} {
+		if IsJPEG(view.encodeOutputImage(raw, "", 0)) {
+			t.Fatalf("png-only engine returned JPEG in default mode")
+		}
+		if IsJPEG(view.encodeOutputImage(raw, "jpeg", 85)) {
+			t.Fatalf("png-only engine returned JPEG even with explicit jpeg format")
+		}
+	}
+	if !IsJPEG(legacy.WithImageFormats(true).encodeOutputImage(raw, "", 0)) {
+		t.Fatalf("engine with image formats enabled should allow JPEG")
+	}
 }

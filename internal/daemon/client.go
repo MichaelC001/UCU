@@ -26,6 +26,9 @@ type Client struct {
 	// Holds: this client carries its sessions for their whole life (an MCP server), so the
 	// daemon ends them when the connection closes.
 	Holds bool
+	// ImageFormats: set by callers that inspect returned image bytes (PNG vs JPEG) instead
+	// of assuming every screenshot is PNG.
+	ImageFormats bool
 
 	mu     sync.Mutex // guards link, seq, closed and the link's pending calls
 	link   *link
@@ -46,7 +49,7 @@ const handshake = 5 * time.Second
 // Call runs a tool in the daemon for a session of a client. When ctx ends first, the
 // daemon hears that the agent stopped waiting: what the call asks the user is taken back.
 func (c *Client) Call(ctx context.Context, session, client, tool string, args json.RawMessage) (engine.Result, error) {
-	answer, seq, err := c.send(Request{Session: session, Client: client, Tool: tool, Args: args, Holds: c.Holds})
+	answer, seq, err := c.send(Request{Session: session, Client: client, Tool: tool, Args: args, Holds: c.Holds, ImageFormats: c.ImageFormats})
 	if err != nil {
 		return engine.Result{}, err
 	}

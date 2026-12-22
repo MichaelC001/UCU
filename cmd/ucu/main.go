@@ -178,6 +178,7 @@ func call(args []string) int {
 		client = platform.ClientName(os.Getppid())
 	}
 	var c daemon.Client
+	c.ImageFormats = true
 	defer c.Close()
 	r, err := c.Call(context.Background(), session, client, args[0], raw)
 	if err != nil {

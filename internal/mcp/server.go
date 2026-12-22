@@ -62,6 +62,7 @@ type Server struct {
 func Serve(in io.Reader, out io.Writer) error {
 	s := &Server{out: out, session: fmt.Sprintf("mcp-%d-%d", os.Getpid(), time.Now().UnixNano()), calls: map[string]context.CancelFunc{}}
 	s.client.Holds = true
+	s.client.ImageFormats = true
 	r := bufio.NewReaderSize(in, 1<<20)
 	var wg sync.WaitGroup
 	for {

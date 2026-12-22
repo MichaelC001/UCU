@@ -1,8 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -189,5 +194,123 @@ func TestStopFailsWhenLockStillHeld(t *testing.T) {
 	unlock(lock)
 	if err := c.Stop(); err != nil {
 		t.Fatalf("Stop failed after lock was released: %v", err)
+	}
+}
+
+// Regression test for auto-update compatibility: an older MCP/CLI client that stays running
+// after the daemon updates omits any image-format capability declaration and labels every
+// returned screenshot as image/png. The daemon must return lossless PNG to such requests,
+// never JPEG.
+func TestOldClientWithoutImageFormatsGetsPNG(t *testing.T) {
+	eng := engine.New(nil)
+	// Build a large (>200 KB) photo-like PNG that "auto" mode compresses to JPEG.
+	raw := makeLargePhotoPNG(t, 800, 600)
+	if engine.IsJPEG(raw) {
+		t.Fatal("test fixture must be PNG")
+	}
+	attachFakeBrowserShot(t, eng, raw)
+
+	// Simulate an older client (pre-0.5.0) sending a JSON Request without imageFormats.
+	var oldReq Request
+	if err := json.Unmarshal([]byte(`{"session":"old-mcp","client":"codex","tool":"browser_read","args":{"tab_id":1,"screenshot":true},"holds":true}`), &oldReq); err != nil {
+		t.Fatal(err)
+	}
+	r := runTool(context.Background(), eng, oldReq)
+	if r.IsError || len(r.Images) != 1 {
+		t.Fatalf("unexpected result: isError=%v images=%d text=%s", r.IsError, len(r.Images), r.Text)
+	}
+	if engine.IsJPEG(r.Images[0]) {
+		t.Fatalf("old client without imageFormats declaration received JPEG (%d bytes) instead of PNG", len(r.Images[0]))
+	}
+
+	// A new client that declares ImageFormats=true receives JPEG for the same large photo.
+	newReq := oldReq
+	newReq.ImageFormats = true
+	r2 := runTool(context.Background(), eng, newReq)
+	if r2.IsError || len(r2.Images) != 1 {
+		t.Fatalf("unexpected result for new client: isError=%v images=%d text=%s", r2.IsError, len(r2.Images), r2.Text)
+	}
+	if !engine.IsJPEG(r2.Images[0]) {
+		t.Fatalf("client declaring imageFormats=true should receive JPEG for large photo PNG (%d bytes)", len(raw))
+	}
+
+	// Verify Client.Call transmits ImageFormats on the wire only when opted in.
+	var got []bool
+	fakeDaemon(t, func(req Request, reply func(Response)) {
+		got = append(got, req.ImageFormats)
+		reply(Response{Seq: req.Seq, Result: &engine.Result{Text: "ok"}})
+	})
+	var legacyClient Client
+	defer legacyClient.Close()
+	if _, err := legacyClient.Call(context.Background(), "s", "test", "list_apps", nil); err != nil {
+		t.Fatal(err)
+	}
+	modernClient := Client{ImageFormats: true}
+	defer modernClient.Close()
+	if _, err := modernClient.Call(context.Background(), "s", "test", "list_apps", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] || !got[1] {
+		t.Fatalf("wire ImageFormats flags = %v, want [false true]", got)
+	}
+}
+
+func makeLargePhotoPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	var seed uint32 = 0x12345678
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			seed = seed*1664525 + 1013904223
+			grain := int((seed >> 24) & 7)
+			img.SetNRGBA(x, y, color.NRGBA{
+				R: uint8((x*255/max(1, w) + grain) % 256),
+				G: uint8((y*255/max(1, h) + grain) % 256),
+				B: uint8(((x+y)*255/max(1, w+h) + grain) % 256),
+				A: 255,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func attachFakeBrowserShot(t *testing.T, eng *engine.Engine, shot []byte) {
+	t.Helper()
+	toExt, commands := io.Pipe()
+	replies, fromExt := io.Pipe()
+	t.Cleanup(func() { _ = fromExt.Close() })
+	go eng.Browser.Serve(json.NewDecoder(replies), commands, 0)
+	go func() {
+		dec := json.NewDecoder(toExt)
+		for {
+			var c struct {
+				ID, Command string
+			}
+			if dec.Decode(&c) != nil {
+				return
+			}
+			var res map[string]any
+			switch c.Command {
+			case "hello":
+				res = map[string]any{}
+			case "tab":
+				res = map[string]any{"tabId": 1, "windowId": 1, "active": true, "title": "Photo", "url": "https://example.com/", "origin": "https://example.com"}
+			case "capture":
+				res = map[string]any{"image": shot, "width": 800, "height": 600}
+			case "snapshot":
+				res = map[string]any{"url": "https://example.com/", "title": "Photo", "text": "Hello", "mode": "full"}
+			default:
+				res = map[string]any{"done": true}
+			}
+			line, _ := json.Marshal(map[string]any{"id": c.ID, "ok": true, "result": res})
+			_, _ = fromExt.Write(append(line, '\n'))
+		}
+	}()
+	// Wait briefly for the hub's initial hello handshake to mark the link connected.
+	for deadline := time.Now().Add(2 * time.Second); !eng.Browser.Connected() && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 	}
 }

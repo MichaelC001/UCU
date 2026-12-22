@@ -228,7 +228,7 @@ func runTool(ctx context.Context, eng *engine.Engine, req Request) (r engine.Res
 			r = engine.Result{Text: fmt.Sprintf("UCU failed inside %s (%v); the call may have partly run, so check the app's state before retrying.", req.Tool, p), IsError: true}
 		}
 	}()
-	return eng.For(ctx, req.Holds).Call(req.Session, req.Client, req.Tool, req.Args)
+	return eng.For(ctx, req.Holds).WithImageFormats(req.ImageFormats).Call(req.Session, req.Client, req.Tool, req.Args)
 }
 
 // peerPID is the process at the other end of a unix socket.
