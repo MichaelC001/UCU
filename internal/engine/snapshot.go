@@ -163,6 +163,7 @@ type observation struct {
 // whether the picture is needed; when looking, both are read side by side.
 func (e *Engine) observe(t target, opt stateOpts) observation {
 	if w, err := resolveWindow(t.app, strconv.Itoa(int(t.win.ID))); err == nil {
+		w.PopupOf = t.win.PopupOf
 		t.win = w
 		t.view = NewView(w.X, w.Y, w.W, w.H)
 	}

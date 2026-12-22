@@ -399,7 +399,7 @@ type stateArgs struct {
 }
 
 func (e *Engine) getAppState(session string, a stateArgs) Result {
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := resolveReadTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -450,12 +450,24 @@ func (e *Engine) showUser(t target) error {
 	return platform.Activate(t.app.PID, t.win.ID)
 }
 
+var axWindow = platform.AXWindow // variable for tests
+
 // manageWindow minimizes, restores, moves, resizes, raises or closes a window in the
 // background; raising reorders the app's own windows, unless the focus may change.
 func (e *Engine) manageWindow(session string, a windowArgs) Result {
 	t, err := e.inputTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
+	}
+	if t.win.PopupOf != 0 {
+		return errorResult("window %d is a popup belonging to main window %d; refusing to %s main window %d instead (close the popup through its own controls, or pass window=%d to %s the main window)",
+			t.win.PopupOf, t.win.ID, a.Action, t.win.ID, t.win.ID, a.Action)
+	}
+	if spec := strings.TrimSpace(a.Window); spec != "" {
+		if reqID, perr := strconv.ParseUint(spec, 10, 32); perr == nil && reqID > 0 && uint32(reqID) != t.win.ID {
+			return errorResult("requested window %d resolved to different window %d %q; refusing to %s a different window",
+				reqID, t.win.ID, t.win.Title, a.Action)
+		}
 	}
 	x, y, w, h := a.X, a.Y, a.Width, a.Height
 	if a.Action == "resize" && (w <= 0 || h <= 0) {
@@ -475,7 +487,7 @@ func (e *Engine) manageWindow(session string, a windowArgs) Result {
 	if err := t.beforeAction(nil); err != nil {
 		return errorResult("%v", err)
 	}
-	if err := platform.AXWindow(t.app.PID, t.win.ID, a.Action, x, y, w, h); err != nil {
+	if err := axWindow(t.app.PID, t.win.ID, a.Action, x, y, w, h); err != nil {
 		return errorResult("%v", err)
 	}
 	if a.Action == "raise" {

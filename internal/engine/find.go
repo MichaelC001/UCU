@@ -96,7 +96,7 @@ func (e *Engine) find(session string, a findArgs) Result {
 	if strings.TrimSpace(a.Text) == "" && strings.TrimSpace(a.Role) == "" {
 		return errorResult("pass text, role, or both")
 	}
-	t, err := resolveTarget(a.App, a.Window)
+	t, err := resolveReadTarget(a.App, a.Window)
 	if err != nil {
 		return errorResult("%v", err)
 	}
@@ -243,7 +243,7 @@ func (e *Engine) waitFor(session string, a waitArgs) Result {
 			return errorResult("%v", err)
 		}
 		present, desc, closed := false, "", false
-		t, err := targetNoReopen(a.App, a.Window)
+		t, err := readTargetNoReopen(a.App, a.Window)
 		switch {
 		case err == nil:
 			quiet := platform.Quiet(t.app.PID)

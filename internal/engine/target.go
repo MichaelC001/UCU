@@ -20,9 +20,11 @@ import (
 
 // What an observation sees; variables for tests.
 var (
-	windowsOf = platform.Windows
-	treeOf    = platform.AXSnapshot
-	appRuns   = func(pid int) bool { _, ok := platform.AppByPID(pid); return ok }
+	appsOf          = platform.Apps
+	windowsOf       = platform.Windows
+	popupHostWindow = platform.PopupHostWindow
+	treeOf          = platform.AXSnapshot
+	appRuns         = func(pid int) bool { _, ok := platform.AppByPID(pid); return ok }
 )
 
 // windowsBefore is windowsOf for what comes ahead of an action, where the same question is asked
@@ -102,16 +104,26 @@ func (t target) inputFor(n *platform.Node) platform.Target {
 // That includes an app whose window was closed and kept for later: the window is still
 // listed, off screen, but the app has no accessibility element for it.
 func resolveTarget(appSpec, windowSpec string) (target, error) {
-	t, err := targetNoReopen(appSpec, windowSpec)
+	return resolveTargetMode(appSpec, windowSpec, false)
+}
+
+// resolveReadTarget resolves a window for read-only inspection, allowing an unowned popup
+// window id to borrow its host main window so the popup and host state can be read.
+func resolveReadTarget(appSpec, windowSpec string) (target, error) {
+	return resolveTargetMode(appSpec, windowSpec, true)
+}
+
+func resolveTargetMode(appSpec, windowSpec string, allowPopupHost bool) (target, error) {
+	t, err := targetNoReopenMode(appSpec, windowSpec, allowPopupHost)
 	var none noWindowError
 	switch {
 	case errors.As(err, &none):
 		if reopen(none.app) {
-			return targetNoReopen(appSpec, windowSpec)
+			return targetNoReopenMode(appSpec, windowSpec, allowPopupHost)
 		}
 	case err == nil && windowSpec == "" && !t.win.Onscreen && !platform.AXWindowPresent(t.app.PID, t.win.ID):
 		if reopen(t.app) {
-			return targetNoReopen(appSpec, windowSpec)
+			return targetNoReopenMode(appSpec, windowSpec, allowPopupHost)
 		}
 	}
 	if err == nil {
@@ -123,11 +135,21 @@ func resolveTarget(appSpec, windowSpec string) (target, error) {
 // targetNoReopen finds the app and its window as they are, never asking the app for a
 // window: for polling, recording, and reading an app back after starting it.
 func targetNoReopen(appSpec, windowSpec string) (target, error) {
+	return targetNoReopenMode(appSpec, windowSpec, false)
+}
+
+// readTargetNoReopen is targetNoReopen for read-only polling that may borrow a popup's
+// host main window.
+func readTargetNoReopen(appSpec, windowSpec string) (target, error) {
+	return targetNoReopenMode(appSpec, windowSpec, true)
+}
+
+func targetNoReopenMode(appSpec, windowSpec string, allowPopupHost bool) (target, error) {
 	app, err := resolveApp(appSpec)
 	if err != nil {
 		return target{}, err
 	}
-	win, err := windowIn(app, windowSpec, windowsBefore)
+	win, err := windowIn(app, windowSpec, windowsBefore, allowPopupHost)
 	if err != nil {
 		return target{}, err
 	}
@@ -205,7 +227,7 @@ func runningNow(apps []platform.App) string {
 
 func resolveApp(spec string) (platform.App, error) {
 	spec = strings.TrimSpace(spec)
-	apps, err := platform.Apps()
+	apps, err := appsOf()
 	if err != nil {
 		return platform.App{}, err
 	}
@@ -334,26 +356,32 @@ func hostedAlert(all []platform.Window) (platform.Window, bool) {
 }
 
 func resolveWindow(app platform.App, spec string) (platform.Window, error) {
-	return windowIn(app, spec, windowsOf)
+	return windowIn(app, spec, windowsOf, false)
 }
 
-func windowIn(app platform.App, spec string, list func(pid int) ([]platform.Window, error)) (platform.Window, error) {
+func windowIn(app platform.App, spec string, list func(pid int) ([]platform.Window, error), allowPopupHost bool) (platform.Window, error) {
 	all, err := list(app.PID)
 	if err != nil {
 		return platform.Window{}, err
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Order < all[j].Order })
 	if spec = strings.TrimSpace(spec); spec != "" {
-		if w, ok := windowNamed(all, spec); ok {
-			return w, nil
-		}
 		if id, err := strconv.ParseUint(spec, 10, 32); err == nil && id > 0 {
-			if host := platform.PopupHostWindow(app.PID, uint32(id)); host != 0 {
-				if w, ok := windowNamed(all, strconv.FormatUint(uint64(host), 10)); ok {
+			if w, ok := windowByID(all, uint32(id)); ok {
+				return w, nil
+			}
+			if host := popupHostWindow(app.PID, uint32(id)); host != 0 {
+				if !allowPopupHost {
+					return platform.Window{}, fmt.Errorf("window %d is a popup belonging to main window %d; refusing to redirect this action to main window %d (use get_app_state with window=%d to read it, or act on the popup's own controls / pass window=%d to act on the main window)", id, host, host, id, host)
+				}
+				if w, ok := windowByID(all, host); ok {
 					w.PopupOf = uint32(id)
 					return w, nil
 				}
 			}
+		}
+		if w, ok := windowNamed(all, spec); ok {
+			return w, nil
 		}
 		return platform.Window{}, fmt.Errorf("%s has no window matching %q; use list_windows", app.Name, spec)
 	}
@@ -397,6 +425,15 @@ func offscreenWindow(app platform.App, wins []platform.Window) (platform.Window,
 		}
 	}
 	return titled[0], nil
+}
+
+func windowByID(all []platform.Window, id uint32) (platform.Window, bool) {
+	for _, w := range all {
+		if usableWindow(w) && w.ID == id {
+			return w, true
+		}
+	}
+	return platform.Window{}, false
 }
 
 // windowNamed finds the window a spec names: the one with that id, else the first whose

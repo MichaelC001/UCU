@@ -18,9 +18,9 @@ import (
 var (
 	seeTarget = func(app, window string, first bool) (target, error) {
 		if first {
-			return resolveTarget(app, window)
+			return resolveReadTarget(app, window)
 		}
-		return targetNoReopen(app, window)
+		return readTargetNoReopen(app, window)
 	}
 	seeNodes = func(t target) (*platform.Snapshot, error) {
 		return platform.AXSnapshot(t.app.PID, t.win.ID, programNodes, 0, 0)
