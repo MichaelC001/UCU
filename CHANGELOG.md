@@ -2,6 +2,40 @@
 
 Each release's notes, newest first. `scripts/release.sh --publish` uses the section of the version it publishes. The format is described (in Chinese) in [docs/release.md](docs/release.md).
 
+## 0.5.0
+
+On Windows, the UCU window offers this version: click to install it.
+
+- Improved speed: UCU waits less after each step, goes straight to the tab the agent names, and leads the agent to do several steps in one call.
+- Improved usage: the descriptions agents read at the start are a third shorter.
+- Improved handing over: when you take over the window the agent is typing in, it stops.
+- Added finding text anywhere in a long web page without scrolling through it.
+- Added a permission guide on the Mac that stays below System Settings and shows what to turn on.
+- Added choosing from pop-up menus and showing what appears on hover in the background on the Mac.
+- Added reading the tooltips of Windows apps.
+- Fixed a dialog on a page in a background tab closing without saving.
+- Fixed the agent acting on the wrong page when several tabs have the same name: it now chooses by number.
+- Fixed lists that load more as they are scrolled being collected only in part when the next rows came slowly.
+- Fixed documents the agent edited on the Mac not being marked as edited, which could lose the change when closing, and values in some single-line fields not taking effect.
+- Fixed the address bar of File Explorer losing the first characters in the background, which could open the default browser.
+- Fixed hidden windows of Chromium apps on Windows coming to the front during background work.
+
+Windows 版会在 UCU 窗口里提醒这个新版，点一下就能安装。
+
+- 提升了速度：每一步之后等得更短，智能体指名的标签页直接就能找到，并引导智能体一次做完几步。
+- 提升了用量：智能体开始时要读的说明少了三分之一。
+- 提升了接手：智能体正在打字的窗口被你接过去用时，它会停下。
+- 添加了在长网页里直接查找文字，不用一屏一屏地滚动。
+- 添加了 Mac 上的权限引导：停在“系统设置”下方，告诉你要打开哪一项。
+- 添加了 Mac 上在后台选择弹出菜单，以及在后台显示悬停后才出现的内容。
+- 添加了读取 Windows 应用的悬停提示。
+- 修复了后台标签页里的对话框关上了却没有保存的问题。
+- 修复了几个标签页同名时智能体可能操作错网页的问题，现在会按编号选定。
+- 修复了边滚动边加载的列表，后面的内容来得慢时只收集到一部分的问题。
+- 修复了 Mac 上智能体改过的文稿没有标为“已编辑”、关闭时可能丢失改动的问题，以及某些单行输入框填的值不生效的问题。
+- 修复了在后台操作 Windows 文件资源管理器时，地址栏丢掉开头几个字、可能打开默认浏览器的问题。
+- 修复了 Windows 上在后台操作时，Chromium 应用的隐藏窗口跑到前面的问题。
+
 ## 0.4.7
 
 On Windows, the UCU window offers this version: click to install it.
