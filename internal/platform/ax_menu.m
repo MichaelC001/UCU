@@ -91,7 +91,7 @@ static BOOL ucu_shows_item(AXUIElementRef popup, NSString *title) {
     return [value isKindOfClass:NSString.class] && ucu_menu_matches(value, title);
 }
 
-static int ucu_ascii_keycode(unichar ch) {
+int ucu_ascii_keycode(uint16_t ch) {
     switch (ch) {
         case 'a': return kVK_ANSI_A; case 'b': return kVK_ANSI_B; case 'c': return kVK_ANSI_C;
         case 'd': return kVK_ANSI_D; case 'e': return kVK_ANSI_E; case 'f': return kVK_ANSI_F;
@@ -112,118 +112,67 @@ static int ucu_ascii_keycode(unichar ch) {
     }
 }
 
-static NSSet<NSNumber *> *ucu_app_window_ids(int pid) {
+char *ucu_app_onscreen_windows_json(int pid) {
+    UCU_POOL;
     NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
-    NSMutableSet<NSNumber *> *ids = [NSMutableSet set];
+    NSMutableArray<NSNumber *> *ids = [NSMutableArray array];
     for (NSDictionary *w in list) {
         if ([w[(id)kCGWindowOwnerPID] intValue] == pid) {
             [ids addObject:w[(id)kCGWindowNumber]];
         }
     }
-    return ids;
+    return ucu_json(ids);
 }
 
-static BOOL ucu_popup_opened_menu(int pid, AXUIElementRef popup) {
+static BOOL ucu_popup_opened_menu_app(AXUIElementRef app, AXUIElementRef popup) {
     for (id kid in ucu_menu_kids(popup)) {
         if ([ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute) isEqual:@"AXMenu"]) return YES;
     }
-    AXUIElementRef app = AXUIElementCreateApplication(pid);
-    BOOL open = NO;
     for (id kid in ucu_menu_kids(app)) {
-        if ([ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute) isEqual:@"AXMenu"]) { open = YES; break; }
+        if ([ucu_attr((__bridge AXUIElementRef)kid, kAXRoleAttribute) isEqual:@"AXMenu"]) return YES;
     }
-    CFRelease(app);
-    return open;
+    return NO;
 }
 
-// Attempts silent type-ahead selection on a covered native NSPopUpButton without opening
-// its menu (which would draw over the user's foreground window and grab keyboard focus).
-// Requires an option starting with an ASCII letter or digit and sends only the leading
-// non-space ASCII prefix (spaces open the popup menu). Returns 1 on verified selection,
-// 0 to fall back to the menu-open path.
-int ucu_choose_item_silent(int pid, uint32_t wid, AXUIElementRef popup, NSString *title) {
-    if (ucu_shows_item(popup, title)) return 1;
-    NSString *trimmed = [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (trimmed.length == 0) return 0;
-    unichar first = [trimmed characterAtIndex:0];
-    BOOL alnum = (first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z') || (first >= '0' && first <= '9');
-    if (!alnum) return 0;
-
-    // Collect leading non-space ASCII prefix (up to 12 chars) with valid keycodes.
-    NSMutableArray<NSNumber *> *chars = [NSMutableArray array];
-    NSMutableArray<NSNumber *> *codes = [NSMutableArray array];
-    NSString *lower = trimmed.lowercaseString;
-    NSUInteger limit = MIN((NSUInteger)12, lower.length);
-    for (NSUInteger i = 0; i < limit; i++) {
-        unichar ch = [lower characterAtIndex:i];
-        int kc = ucu_ascii_keycode(ch);
-        if (kc < 0) break; // stop before spaces or non-ASCII characters
-        [chars addObject:@(ch)];
-        [codes addObject:@(kc)];
-    }
-    if (chars.count == 0) return 0;
-
-    NSSet<NSNumber *> *beforeWins = ucu_app_window_ids(pid);
-    uint32_t prevKeyWin = 0;
-    if (ucu_frontmost_pid() != pid) {
-        prevKeyWin = ucu_ax_keys_to(pid, wid, 0);
-        if (prevKeyWin != 0 && prevKeyWin != wid) {
-            if (ucu_ax_keys_to(pid, wid, 1) != 0) return 0;
-        }
-    }
-    void (^restoreKeyWin)(void) = ^{
-        if (prevKeyWin != 0 && prevKeyWin != wid && ucu_frontmost_pid() != pid) {
-            ucu_ax_keys_to(pid, prevKeyWin, 1);
-        }
-    };
-
-    ucu_key_window(pid, wid);
-    usleep(5000);
-    if (AXUIElementSetAttributeValue(popup, kAXFocusedAttribute, kCFBooleanTrue) != kAXErrorSuccess) {
-        restoreKeyWin();
-        return 0;
-    }
-    for (int i = 0; i < 5; i++) {
-        if ([ucu_attr(popup, kAXFocusedAttribute) boolValue]) break;
-        usleep(5000);
-    }
-
-    // Abort if focusing unexpectedly opened a menu or auxiliary window.
-    if (ucu_popup_opened_menu(pid, popup) || ![ucu_app_window_ids(pid) isSubsetOfSet:beforeWins]) {
-        ucu_ax_close_menus(pid);
-        restoreKeyWin();
-        return 0;
-    }
-
-    for (NSUInteger i = 0; i < chars.count; i++) {
-        unichar ch = (unichar)[chars[i] unsignedShortValue];
-        int kc = [codes[i] intValue];
-        ucu_key_event(pid, kc, 0, 1, ch);
-        usleep(5000);
-        ucu_key_event(pid, kc, 0, 0, ch);
-        usleep(10000);
-        if (ucu_popup_opened_menu(pid, popup) || ![ucu_app_window_ids(pid) isSubsetOfSet:beforeWins]) {
-            ucu_ax_close_menus(pid);
-            restoreKeyWin();
-            return 0;
-        }
-    }
-
-    // AppKit commits NSPopUpButton type-ahead after ~1.0 s of pause (measured 1.05 s on macOS 27.2).
-    for (int i = 0; i < 80; i++) {
-        if (ucu_shows_item(popup, title)) {
-            restoreKeyWin();
-            return 1;
-        }
-        if (ucu_popup_opened_menu(pid, popup) || (i % 3 == 0 && ![ucu_app_window_ids(pid) isSubsetOfSet:beforeWins])) {
-            ucu_ax_close_menus(pid);
-            restoreKeyWin();
-            return 0;
-        }
-        usleep(20000);
-    }
-    restoreKeyWin();
+int ucu_popup_shows_item(AXUIElementRef popup, NSString *title) {
     return ucu_shows_item(popup, title) ? 1 : 0;
+}
+
+int ucu_popup_menu_open(int pid, AXUIElementRef popup) {
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    if (!app) return 0;
+    AXUIElementSetMessagingTimeout(app, 0.3f);
+    BOOL open = ucu_popup_opened_menu_app(app, popup);
+    CFRelease(app);
+    return open ? 1 : 0;
+}
+
+// Positively verifies that keyboard focus belongs to popup inside wid: popup reports
+// AXFocused == YES, app keys do not go to another window, AXFocusedWindow matches wid,
+// AXFocusedUIElement equals popup inside wid, and no menu is open. Fails closed (0) when
+// any attribute is missing or unreadable.
+int ucu_popup_is_focused(int pid, uint32_t wid, AXUIElementRef popup) {
+    id own = ucu_attr(popup, kAXFocusedAttribute);
+    if (![own isKindOfClass:NSNumber.class] || ![own boolValue]) return 0;
+    if (ucu_ax_keys_to(pid, wid, 0) != 0) return 0;
+
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    if (!app) return 0;
+    AXUIElementSetMessagingTimeout(app, 0.3f);
+    BOOL ok = NO;
+    id focusedWin = ucu_attr(app, kAXFocusedWindowAttribute);
+    uint32_t fwid = focusedWin ? ucu_window_id_of((__bridge AXUIElementRef)focusedWin) : 0;
+    if (fwid == wid) {
+        id focusedEl = ucu_attr(app, kAXFocusedUIElementAttribute);
+        if (focusedEl && CFEqual((__bridge CFTypeRef)focusedEl, popup)) {
+            uint32_t elWid = ucu_window_id_of((__bridge AXUIElementRef)focusedEl);
+            if (elWid == wid && !ucu_popup_opened_menu_app(app, popup)) {
+                ok = YES;
+            }
+        }
+    }
+    CFRelease(app);
+    return ok ? 1 : 0;
 }
 
 // The menu must open for it: its button takes no value, and has no items before. It has the

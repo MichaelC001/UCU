@@ -401,12 +401,10 @@ func (t Target) AXSetValue(id int, value string) error {
 	}
 	if n.Role == "AXPopUpButton" && !n.Web {
 		if WindowRectCovered(pid, wid, n.X, n.Y, n.W, n.H) && startsWithASCIIAlnum(value) {
-			if err := t.check(); err != nil {
+			ok, err := t.choosePopupSilent(id, value)
+			if err != nil {
 				return err
 			}
-			c, free := cstr(value)
-			ok := C.ucu_ax_choose_silent(C.int(pid), C.uint32_t(wid), C.int(id), c) != 0
-			free()
 			if ok {
 				return nil
 			}

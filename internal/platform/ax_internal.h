@@ -82,7 +82,9 @@ int ucu_window_rect_covered(int pid, uint32_t wid, double x, double y, double w,
 // ax_window.m: resolves an unowned popup window id (menu/popover) to its host main window id.
 uint32_t ucu_popup_host_window(int pid, uint32_t wid, AXUIElementRef *out_popup);
 
-// ax_menu.m: silent type-ahead selection for covered native pop-up buttons; 1 chosen, 0 fallback.
-int ucu_choose_item_silent(int pid, uint32_t wid, AXUIElementRef popup, NSString *title);
+// ax_menu.m: helpers for silent type-ahead selection on covered native pop-up buttons.
+int ucu_popup_shows_item(AXUIElementRef popup, NSString *title);
+int ucu_popup_is_focused(int pid, uint32_t wid, AXUIElementRef popup);
+int ucu_popup_menu_open(int pid, AXUIElementRef popup);
 
 #endif

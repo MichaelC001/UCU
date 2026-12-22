@@ -475,8 +475,7 @@ int ucu_ax_perform(int pid, uint32_t wid, int ident, const char *action, char **
     }
 }
 
-int ucu_ax_choose_silent(int pid, uint32_t wid, int ident, const char *value) {
-    UCU_POOL;
+static AXUIElementRef ucu_lookup_popup_retained(int pid, uint32_t wid, int ident) {
     AXUIElementRef el = NULL;
     BOOL web = NO;
     @synchronized(ucu_ax_lock(pid)) {
@@ -485,9 +484,32 @@ int ucu_ax_choose_silent(int pid, uint32_t wid, int ident, const char *value) {
             el = (AXUIElementRef)CFRetain(found);
         }
     }
+    return el;
+}
+
+int ucu_ax_popup_shows(int pid, uint32_t wid, int ident, const char *value) {
+    UCU_POOL;
+    AXUIElementRef el = ucu_lookup_popup_retained(pid, wid, ident);
     if (!el) return 0;
-    NSString *s = [NSString stringWithUTF8String:value];
-    int ok = ucu_choose_item_silent(pid, wid, el, s);
+    int ok = ucu_popup_shows_item(el, [NSString stringWithUTF8String:value]);
+    CFRelease(el);
+    return ok;
+}
+
+int ucu_ax_popup_focused(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    AXUIElementRef el = ucu_lookup_popup_retained(pid, wid, ident);
+    if (!el) return 0;
+    int ok = ucu_popup_is_focused(pid, wid, el);
+    CFRelease(el);
+    return ok;
+}
+
+int ucu_ax_popup_menu_open(int pid, uint32_t wid, int ident) {
+    UCU_POOL;
+    AXUIElementRef el = ucu_lookup_popup_retained(pid, wid, ident);
+    if (!el) return 0;
+    int ok = ucu_popup_menu_open(pid, el);
     CFRelease(el);
     return ok;
 }

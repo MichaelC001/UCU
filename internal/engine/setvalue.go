@@ -73,7 +73,18 @@ func (e *Engine) setValue(session string, a setValueArgs) Result {
 			e.cursorFail(session)
 			return errorResult("%v; nothing was written", err)
 		}
-		if err := t.inputFor(n).AXSetValue(n.ID, a.Value); err != nil {
+		pt := t.inputFor(n)
+		prevBefore := pt.Before
+		pt.Before = func() error {
+			if err := checkUserTakeover(t); err != nil {
+				return err
+			}
+			if prevBefore != nil {
+				return prevBefore()
+			}
+			return nil
+		}
+		if err := pt.AXSetValue(n.ID, a.Value); err != nil {
 			e.cursorFail(session)
 			return errorResult("%v", err)
 		}

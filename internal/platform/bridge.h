@@ -97,7 +97,11 @@ int ucu_belongs_to(int pid, uint32_t wid, uint32_t other); // whether a window i
 int ucu_ax_is_list(int pid, uint32_t wid); // a window that is nothing but a list
 uint32_t ucu_ax_popup_host(int pid, uint32_t wid); // host main window id for an unowned popup window, or 0
 int ucu_window_rect_covered(int pid, uint32_t wid, double x, double y, double w, double h);
-int ucu_ax_choose_silent(int pid, uint32_t wid, int ident, const char *value);
+int ucu_ax_popup_shows(int pid, uint32_t wid, int ident, const char *value);
+int ucu_ax_popup_focused(int pid, uint32_t wid, int ident);
+int ucu_ax_popup_menu_open(int pid, uint32_t wid, int ident);
+char *ucu_app_onscreen_windows_json(int pid);
+int ucu_ascii_keycode(uint16_t ch);
 uint32_t ucu_ax_keys_to(int pid, uint32_t wid, int change); // the other window that takes the keys, or 0
 int ucu_ax_window(int pid, uint32_t wid, const char *action, double x, double y, double w, double h, char **err);
 int ucu_ax_window_minimized(int pid, uint32_t wid);
