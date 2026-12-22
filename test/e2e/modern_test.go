@@ -199,7 +199,10 @@ func TestModernPage(t *testing.T) {
 				events.count("calendar", "closed"), events.count("calendar", "captured"), events.count("calendar", "trusted_save"), events.count("calendar", "cleared"))
 		}
 		program(t, "", `const t = tab("calendar"); t.click("新建日程"); t.click("取消");`)
-		eventually(t, "the page hears the dialog close in front", func() bool { return events.count("calendar", "closed") >= 5 })
+		// The page reports each listener by a request of its own.
+		eventually(t, "the page hears the dialog close in front", func() bool {
+			return events.count("calendar", "closed") >= 5 && events.count("calendar", "captured") >= 5 && events.count("calendar", "trusted_save") >= 5
+		})
 		if ev := reported("calendar", "closed"); events.count("calendar", "closed") != 5 || events.count("calendar", "captured") != 5 || events.count("calendar", "trusted_save") != 5 || events.count("calendar", "cleared") != 1 || ev["trusted"] != true {
 			t.Errorf("each close is heard once from Chrome itself: %v", ev)
 		}
